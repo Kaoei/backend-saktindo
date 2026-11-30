@@ -1326,11 +1326,11 @@
                                 <div class="col-md-4">
                                     <label class="form-label small fw-semibold text-dark">Format Font / Ketajaman</label>
                                     <select name="font_mode" id="fakturFontMode" class="form-select form-select-sm">
-                                        <option value="standard" selected>Mode Standar Grafis (Arial - Tulisan Tebal, Padat & Jelas)</option>
+                                        <option value="standard" selected>Mode Standar Grafis (Tahoma - Tulisan Tebal, Padat & Jelas)</option>
                                         <option value="dotmatrix">Mode Monospace (Consolas / Courier New)</option>
                                     </select>
                                     <div class="form-text text-muted" style="font-size: 11px;">
-                                        Rekomendasi Epson LX-310: Gunakan <strong>Mode Standar Grafis (Arial)</strong> agar ketukan jarum pita padat, tebal, dan tidak putus-putus.
+                                        Rekomendasi Epson LX-310: Gunakan <strong>Mode Standar Grafis (Tahoma)</strong> agar ketukan jarum pita padat, tebal, dan tidak putus-putus.
                                     </div>
                                 </div>
                                 <div class="col-md-3">

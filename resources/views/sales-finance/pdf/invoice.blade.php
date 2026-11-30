@@ -189,14 +189,14 @@
 
         body {
             @if($fontMode === 'dotmatrix')
-                font-family: Arial, 'Segoe UI', Tahoma, 'Consolas', 'Courier New', Courier, sans-serif !important;
+                font-family: Tahoma, Verdana, 'Segoe UI', Arial, 'Consolas', 'Courier New', Courier, sans-serif !important;
                 font-size: 10px;
                 font-weight: 700 !important;
                 color: #000000 !important;
                 -webkit-font-smoothing: antialiased !important;
                 text-rendering: geometricPrecision !important;
             @else
-                font-family: Arial, 'Segoe UI', Tahoma, Helvetica, sans-serif !important;
+                font-family: Tahoma, Verdana, 'Segoe UI', Arial, Helvetica, sans-serif !important;
                 font-size: 10px;
                 font-weight: 700 !important;
                 color: #000000 !important;
@@ -436,7 +436,7 @@
                 <div>
                     <strong style="color: #38bdf8; font-size: 14px;">🖨️ Mode Cetak Epson LX-310 (Direct Browser Print)</strong>
                     <div style="font-size: 12px; color: #cbd5e1; margin-top: 2px;">
-                        Ukuran: <strong>Continuous Form 8.5" x 5.5" (Bagi 2)</strong> &bull; Font: <strong>Solid Monospace</strong> (Anti-Keropos & Pekat Tanpa Dithering)
+                        Ukuran: <strong>Continuous Form 8.5" x 5.5" (Bagi 2)</strong> &bull; Font: <strong>Tahoma Tebal &amp; Padat</strong> (Anti-Pecah &amp; Tajam Tanpa Dithering)
                     </div>
                 </div>
                 <div style="display: flex; gap: 8px;">
@@ -578,8 +578,8 @@
             $displayItems = $consolidatedItems->values();
             $rowCount = count($displayItems);
             
-            // Full sampai bawah: hitung tinggi spacer agar garis vertikal mengisi penuh area tengah halaman
-            $targetHeightPx = ($paperSize === 'continuous_half') ? 165 : 300;
+            // Full sampai paling bawah: hitung tinggi spacer agar garis vertikal mengisi penuh sampai batas bawah halaman
+            $targetHeightPx = ($paperSize === 'continuous_half') ? 255 : 360;
             $usedHeightPx = $rowCount * 22;
             $spacerHeightPx = max(20, $targetHeightPx - $usedHeightPx);
         @endphp
