@@ -116,7 +116,9 @@
 
     // Entity / Nama Toko
     $taxType = $invoice->tax_type ?? $order?->sales_type ?? 'sjb_pajak';
-    $isJs = in_array($taxType, ['js', 'non_pajak']);
+    $isJs = in_array($taxType, ['js', 'non_pajak', 'js_non_pajak'])
+        || ($order?->sales_type === 'js')
+        || (!empty($c['company_name']) && str_contains(strtoupper($c['company_name']), 'JAYA SAKTI'));
     $defaultCompanyName = $isJs ? 'JAYA SAKTI' : 'PT. SAKTINDO JAYA BERSAMA';
     $companyName = !empty($c['company_name']) ? $c['company_name'] : $defaultCompanyName;
     $companyAddress = !empty($c['company_address']) ? $c['company_address'] : ($isJs 
@@ -126,8 +128,9 @@
     $bankAccountDetails = !empty($c['bank_account_details']) ? $c['bank_account_details'] : "BCA KENARI . REK NO. 068.3055678";
 
     // Logo Perusahaan dari Web Customization (Sidebar Logo)
+    // Sesuai arahan pengguna: Pada nota JS, logo Saktindo dihapus agar tidak pecah/buram pada printer dot-matrix
     $logoBase64 = null;
-    if ($showLogo) {
+    if ($showLogo && !$isJs) {
         $sidebarLogoSetting = \App\Models\WebSetting::getValue('sidebar_logo_path');
         $possibleLogoPaths = [];
 
@@ -167,17 +170,17 @@
     <style>
         @page {
             @if($paperSize === 'continuous_half')
-                size: 8.5in 5.5in landscape;
-                margin: 6mm 8mm 5mm 8mm;
+                size: 8.5in 5.5in;
+                margin: 4mm 14mm 3mm 14mm;
             @elseif($paperSize === 'continuous_full')
-                size: 8.5in 11in portrait;
-                margin: 6mm 8mm 6mm 8mm;
+                size: 8.5in 11in;
+                margin: 5mm 14mm 5mm 14mm;
             @elseif($paperSize === 'a4_landscape')
                 size: 297mm 210mm landscape;
-                margin: 6mm 10mm 6mm 10mm;
+                margin: 6mm 12mm 6mm 12mm;
             @else
                 size: 210mm 297mm portrait;
-                margin: 6mm 10mm 6mm 10mm;
+                margin: 6mm 12mm 6mm 12mm;
             @endif
         }
 
@@ -262,10 +265,10 @@
         .customer-box {
             border: 1.5px solid #000000;
             width: 100%;
-            min-height: 42px;
+            min-height: 46px;
             text-align: left;
             padding: 4px 6px;
-            font-size: 9.5px;
+            font-size: 10px;
             font-weight: 700;
             line-height: 1.25;
             background: #ffffff;
@@ -273,13 +276,15 @@
 
         .customer-name {
             font-weight: 900;
-            font-size: 10px;
-            margin-bottom: 1px;
+            font-size: 12.5px;
+            letter-spacing: 0.3px;
+            margin-bottom: 2px;
+            color: #000000;
         }
 
         .ref-table {
             width: 100%;
-            margin-top: 4px;
+            margin-top: 3px;
             border-collapse: collapse;
             font-size: 10px;
             font-weight: 700;
@@ -297,7 +302,7 @@
         .items-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 4px;
+            margin-top: 3px;
             table-layout: fixed;
             font-size: 10px;
             font-weight: 700;
@@ -350,7 +355,7 @@
 
         .subtotal-table {
             width: 100%;
-            margin-top: 4px;
+            margin-top: 3px;
             border-collapse: collapse;
             font-size: 10.5px;
             font-weight: 800;
@@ -358,7 +363,7 @@
 
         .bottom-section {
             width: 100%;
-            margin-top: 5px;
+            margin-top: 3px;
             border-collapse: collapse;
         }
 
@@ -373,7 +378,7 @@
         }
 
         .signature-space {
-            height: 38px;
+            height: 32px;
         }
 
         .signature-name {
@@ -394,12 +399,12 @@
             font-size: 12.5px;
             border-bottom: 2px solid #000000;
             padding-bottom: 2px;
-            margin-top: 34px;
+            margin-top: 28px;
         }
 
         .footer-table {
             width: 100%;
-            margin-top: 5px;
+            margin-top: 3px;
             border-collapse: collapse;
         }
 
@@ -579,9 +584,15 @@
             $rowCount = count($displayItems);
             
             // Full sampai paling bawah: hitung tinggi spacer agar garis vertikal mengisi penuh sampai batas bawah halaman
-            $targetHeightPx = ($paperSize === 'continuous_half') ? 255 : 360;
-            $usedHeightPx = $rowCount * 22;
-            $spacerHeightPx = max(20, $targetHeightPx - $usedHeightPx);
+            $targetHeightPx = ($paperSize === 'continuous_half') ? 170 : 360;
+            $estimatedLines = 0;
+            foreach ($displayItems as $it) {
+                $nameLen = strlen($it['name'] ?? '');
+                $lines = max(1, (int)ceil($nameLen / 36));
+                $estimatedLines += $lines;
+            }
+            $usedHeightPx = $estimatedLines * 18;
+            $spacerHeightPx = max(10, $targetHeightPx - $usedHeightPx);
         @endphp
         <table class="items-table">
             <thead>
