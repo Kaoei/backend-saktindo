@@ -171,16 +171,16 @@
         @page {
             @if($paperSize === 'continuous_half')
                 size: 8.5in 5.5in;
-                margin: 4mm 14mm 3mm 14mm;
+                margin: 0;
             @elseif($paperSize === 'continuous_full')
                 size: 8.5in 11in;
-                margin: 5mm 14mm 5mm 14mm;
+                margin: 0;
             @elseif($paperSize === 'a4_landscape')
                 size: 297mm 210mm landscape;
-                margin: 6mm 12mm 6mm 12mm;
+                margin: 0;
             @else
                 size: 210mm 297mm portrait;
-                margin: 6mm 12mm 6mm 12mm;
+                margin: 0;
             @endif
         }
 
@@ -409,8 +409,37 @@
         }
 
         .page-container {
+            padding: 5px;
             page-break-inside: avoid;
         }
+
+        @if($isHtmlPrint && $paperSize === 'continuous_half')
+        .page-container {
+            width: 100%;
+            height: 526px;
+            padding: 5px;
+            display: flex;
+            flex-direction: column;
+        }
+        .header-table, .ref-table, .subtotal-table, .bottom-section, .footer-table {
+            flex-shrink: 0;
+        }
+        .items-flex-wrapper {
+            flex: 1 1 auto;
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+        .items-flex-wrapper .items-table {
+            height: 100%;
+        }
+        .items-flex-wrapper .items-table tr.spacer-row {
+            height: 100%;
+        }
+        .items-flex-wrapper .items-table tr.spacer-row td {
+            height: auto !important;
+        }
+        @endif
 
         @media print {
             .no-print {
@@ -594,6 +623,7 @@
             $usedHeightPx = $estimatedLines * 18;
             $spacerHeightPx = max(10, $targetHeightPx - $usedHeightPx);
         @endphp
+        <div class="items-flex-wrapper">
         <table class="items-table">
             <thead>
                 <tr>
@@ -628,6 +658,7 @@
                 </tr>
             </tbody>
         </table>
+        </div>
 
         {{-- SUBTOTAL / TERBILANG --}}
         <table class="subtotal-table">
