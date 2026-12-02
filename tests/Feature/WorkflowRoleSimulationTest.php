@@ -443,4 +443,59 @@ class WorkflowRoleSimulationTest extends TestCase
             ]);
         $respCredit->assertSessionHasErrors('customer_id');
     }
+
+    public function test_nearby_store_so_created_with_invoice_status_auto_creates_invoice_and_warehouse_task(): void
+    {
+        $users = $this->seedRoles();
+
+        $supplier = Supplier::create([
+            'id' => 'SUP-NS-001',
+            'name' => 'Supplier Nearby',
+            'phone' => '0812444555',
+        ]);
+
+        $product = SupplierProduct::create([
+            'id' => 'PRD-NS-001',
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-NS-001',
+            'item_name' => 'INDC236 SPOTLIGHT ROUND 5W 65K',
+            'unit' => 'pcs',
+            'purchase_price' => 30000,
+            'selling_price' => 50000,
+            'stock' => 20,
+        ]);
+
+        $this->actingAs($users['sales'])
+            ->post(route('sales-finance.store'), [
+                'customer_id' => '',
+                'customer_name' => 'LANCAR ABADI',
+                'customer_po_number' => '66082',
+                'order_date' => now()->toDateString(),
+                'order_status' => 'invoice',
+                'sales_type' => 'nearby_store',
+                'items' => [[
+                    'product_code' => $product->id,
+                    'unit' => 'pcs',
+                    'quantity' => 2,
+                    'unit_price' => 50000,
+                ]],
+            ])
+            ->assertRedirect();
+
+        $so = SalesOrder::where('customer_name', 'LANCAR ABADI')->latest('id')->firstOrFail();
+        $this->assertEquals('nearby_store', $so->sales_type);
+        $this->assertEquals('invoiced', $so->order_status);
+        $this->assertNotNull($so->invoice_id);
+        $this->assertNotNull($so->warehouse_task_reference);
+
+        $task = WarehouseTask::where('sales_order_id', $so->id)->first();
+        $this->assertNotNull($task);
+        $this->assertEquals($so->invoice_id, $task->invoice_id);
+        $this->assertEquals('waiting', $task->status);
+
+        $this->actingAs($users['gudang'])
+            ->get(route('warehouse-task.index'))
+            ->assertStatus(200)
+            ->assertSee($task->id);
+    }
 }

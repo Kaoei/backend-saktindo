@@ -164,6 +164,10 @@ class SalesFinanceController extends Controller
                 ]);
             }
 
+            if (in_array($order->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
+                $this->ensureInvoiceAndWarehouseTaskForOrder($order);
+            }
+
             return $order;
         });
 
@@ -382,6 +386,10 @@ class SalesFinanceController extends Controller
                 $salesOrder,
                 $items
             );
+
+            if (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
+                $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder);
+            }
         });
 
         ActivityLogger::log(
@@ -4097,6 +4105,75 @@ private function findActiveMergedInvoice(
     | DOCUMENT NUMBER
     |--------------------------------------------------------------------------
     */
+
+    private function ensureInvoiceAndWarehouseTaskForOrder(SalesOrder $order): void
+    {
+        $existingInvoice = null;
+        if (!empty($order->invoice_id)) {
+            $existingInvoice = Invoice::query()->find($order->invoice_id);
+        }
+        if (!$existingInvoice) {
+            $existingInvoice = Invoice::query()->where('sales_order_id', $order->id)->latest('id')->first();
+        }
+
+        if (!$existingInvoice) {
+            $taxAmount = round((float) ($order->tax_amount ?? 0), 2);
+            $subtotal = round((float) ($order->subtotal ?? 0), 2);
+            $grandTotal = round((float) ($order->grand_total ?? ($subtotal + $taxAmount)), 2);
+
+            $taxType = $taxAmount > 0
+                ? 'sjb_pajak'
+                : ($order->sales_type === 'js' ? 'js' : 'sjb_non_pajak');
+
+            $isWalkIn = Master_customer::isWalkInCustomerName($order->customer_name)
+                || Master_customer::isWalkInCustomerName($order->customer?->nama_customer);
+
+            $existingInvoice = Invoice::query()->create([
+                'sales_order_id' => $order->id,
+                'invoice_number' => $this->nextDocumentNumber('INV'),
+                'invoice_type' => 'normal',
+                'tax_type' => $taxType,
+                'faktur_number' => $this->nextFakturNumber($taxType),
+                'invoice_date' => now()->toDateString(),
+                'due_date' => null,
+                'status' => $isWalkIn ? 'paid' : 'outstanding',
+                'subtotal' => $subtotal,
+                'tax_amount' => $taxAmount,
+                'grand_total' => $grandTotal,
+                'paid_amount' => $isWalkIn ? $grandTotal : 0,
+                'outstanding_amount' => $isWalkIn ? 0 : $grandTotal,
+            ]);
+
+            if ($isWalkIn && $grandTotal > 0) {
+                InvoicePayment::query()->create([
+                    'invoice_id' => $existingInvoice->id,
+                    'payment_number' => $this->nextDocumentNumber('PAY'),
+                    'payment_date' => now()->toDateString(),
+                    'method' => 'cash',
+                    'receiving_account' => $taxType === 'js' ? 'js' : 'sjb',
+                    'amount' => $grandTotal,
+                    'notes' => 'Pelunasan otomatis customer Walk-In / Cash',
+                ]);
+            }
+        }
+
+        $warehouseTask = WarehouseTask::query()->firstOrCreate(
+            ['invoice_id' => $existingInvoice->id],
+            [
+                'id' => WarehouseTask::generateId(),
+                'sales_order_id' => $order->id,
+                'assigned_to' => null,
+                'status' => 'waiting',
+                'note' => 'Auto task dari Sales Order ' . $order->id,
+            ]
+        );
+
+        $order->update([
+            'invoice_id' => $existingInvoice->id,
+            'order_status' => 'invoiced',
+            'warehouse_task_reference' => $warehouseTask->id,
+        ]);
+    }
 
     private function nextDocumentNumber(
         string $prefix
