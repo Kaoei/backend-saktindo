@@ -26,9 +26,20 @@
     if (!function_exists('terbilangRupiah')) {
         function terbilangRupiah($angka): string
         {
-            $nominal = (int) round((float) $angka);
-            if ($nominal === 0) return 'Nol Rupiah';
-            $hasil = trim(preg_replace('/\s+/', ' ', terbilangWords($nominal)));
+            $val = round((float) $angka, 2);
+            if ($val == 0.0) return 'Nol Rupiah';
+            $formatted = number_format(abs($val), 2, '.', '');
+            [$intStr, $decStr] = explode('.', $formatted);
+            $intPart = (int) $intStr;
+            $decPart = (int) $decStr;
+            $hasil = $intPart === 0 ? 'Nol' : trim(preg_replace('/\s+/', ' ', terbilangWords($intPart)));
+            if ($decPart > 0) {
+                $decKata = $decStr[0] === '0'
+                    ? 'Nol ' . trim(preg_replace('/\s+/', ' ', terbilangWords((int) $decStr[1])))
+                    : trim(preg_replace('/\s+/', ' ', terbilangWords($decPart)));
+                $hasil .= ' Koma ' . $decKata;
+            }
+            if ($val < 0) $hasil = 'Minus ' . $hasil;
             return $hasil ? $hasil . ' Rupiah' : 'Nol Rupiah';
         }
     }
@@ -709,10 +720,18 @@
                     </div>
                 </td>
 
-                {{-- KANAN: Total Rp --}}
+                {{-- KANAN: PPN (jika ada) & Total Rp --}}
                 <td style="width: 26%; vertical-align: top;">
                     <div class="total-box">
-                        <div class="total-line">
+                        @if($taxAmount > 0 || $isSjbPajak)
+                            <table style="width: 100%; border-collapse: collapse; margin-top: 8px; margin-bottom: 2px; font-weight: 800; font-size: 10.5px;">
+                                <tr>
+                                    <td style="text-align: left; padding: 0;">PPN 11%</td>
+                                    <td style="text-align: right; padding: 0;">{{ number_format($taxAmount, 2, ',', '.') }}</td>
+                                </tr>
+                            </table>
+                        @endif
+                        <div class="total-line" style="{{ ($taxAmount > 0 || $isSjbPajak) ? 'margin-top: 4px;' : '' }}">
                             <span>Total Rp.</span>
                             <span>{{ number_format($grandTotal, 2, ',', '.') }}</span>
                         </div>

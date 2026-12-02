@@ -123,5 +123,36 @@ class InvoiceTerbilangTest extends TestCase
         $response->assertStatus(200);
         $response->assertSee('Seratus Lima Puluh Ribu Rupiah');
     }
+
+    public function test_terbilang_decimal_matches_displayed_amount_without_rounding_mismatch(): void
+    {
+        $this->assertEquals(
+            'Empat Ratus Satu Ribu Sembilan Ratus Sembilan Puluh Sembilan Koma Delapan Puluh Lima Rupiah',
+            terbilangRupiah(401999.85)
+        );
+        $this->assertEquals(
+            'Seratus Ribu Koma Nol Lima Rupiah',
+            terbilangRupiah(100000.05)
+        );
+    }
+
+    public function test_invoice_sjb_pajak_displays_ppn_line_and_matching_total(): void
+    {
+        $this->invoice->update([
+            'tax_type' => 'sjb_pajak',
+            'subtotal' => 401999.85,
+            'tax_amount' => 44219.98,
+            'grand_total' => 446219.83,
+        ]);
+
+        $response = $this->actingAs($this->user)
+            ->get(route('sales-finance.invoices.pdf', [$this->invoice, 'action' => 'print_html']));
+
+        $response->assertStatus(200);
+        $response->assertSee('PPN 11%');
+        $response->assertSee('44.219,98');
+        $response->assertSee('446.219,83');
+        $response->assertSee('Empat Ratus Empat Puluh Enam Ribu Dua Ratus Sembilan Belas Koma Delapan Puluh Tiga Rupiah');
+    }
 }
 

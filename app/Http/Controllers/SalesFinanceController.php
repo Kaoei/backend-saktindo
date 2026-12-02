@@ -933,15 +933,13 @@ class SalesFinanceController extends Controller
 
                     $taxAmount =
                         $data['tax_type'] === 'sjb_pajak'
-                            ? (
-                                (float) $salesOrder->subtotal
-                                * 0.11
-                            )
-                            : 0;
+                            ? round((float) $salesOrder->subtotal * 0.11, 2)
+                            : 0.0;
 
-                    $grandTotal =
-                        (float) $salesOrder->subtotal
-                        + $taxAmount;
+                    $grandTotal = round(
+                        (float) $salesOrder->subtotal + $taxAmount,
+                        2
+                    );
 
                     $invoice = Invoice::query()->create([
                         'sales_order_id' => $salesOrder->id,

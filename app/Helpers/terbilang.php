@@ -44,11 +44,30 @@ if (!function_exists('terbilangRupiah')) {
      */
     function terbilangRupiah($angka): string
     {
-        $nominal = (int) round((float) $angka);
-        if ($nominal === 0) {
+        $val = round((float) $angka, 2);
+        if ($val == 0.0) {
             return 'Nol Rupiah';
         }
-        $kata = trim(preg_replace('/\s+/', ' ', terbilangAngka($nominal)));
+
+        $isNegative = $val < 0;
+        $formatted = number_format(abs($val), 2, '.', '');
+        [$intStr, $decStr] = explode('.', $formatted);
+        $intPart = (int) $intStr;
+        $decPart = (int) $decStr;
+
+        $kata = $intPart === 0 ? 'Nol' : trim(preg_replace('/\s+/', ' ', terbilangAngka($intPart)));
+
+        if ($decPart > 0) {
+            $decKata = $decStr[0] === '0'
+                ? 'Nol ' . trim(preg_replace('/\s+/', ' ', terbilangAngka((int) $decStr[1])))
+                : trim(preg_replace('/\s+/', ' ', terbilangAngka($decPart)));
+            $kata .= ' Koma ' . $decKata;
+        }
+
+        if ($isNegative) {
+            $kata = 'Minus ' . $kata;
+        }
+
         return $kata ? $kata . ' Rupiah' : 'Nol Rupiah';
     }
 }

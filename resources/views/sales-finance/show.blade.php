@@ -1761,6 +1761,27 @@ $(function() {
         return '';
     }
 
+    function formatTerbilangRupiahJS(angka) {
+        var val = Math.round((Number(angka) || 0) * 100) / 100;
+        if (val === 0) return 'Nol Rupiah';
+        var isNeg = val < 0;
+        var fixed = Math.abs(val).toFixed(2);
+        var parts = fixed.split('.');
+        var intPart = parseInt(parts[0], 10);
+        var decStr = parts[1];
+        var decPart = parseInt(decStr, 10);
+
+        var kata = intPart === 0 ? 'Nol' : angkaTerbilang(intPart).replace(/\s+/g, ' ').trim();
+        if (decPart > 0) {
+            var decKata = decStr[0] === '0'
+                ? 'Nol ' + angkaTerbilang(parseInt(decStr[1], 10)).replace(/\s+/g, ' ').trim()
+                : angkaTerbilang(decPart).replace(/\s+/g, ' ').trim();
+            kata += ' Koma ' + decKata;
+        }
+        if (isNeg) kata = 'Minus ' + kata;
+        return kata ? kata + ' Rupiah' : 'Nol Rupiah';
+    }
+
     function recalculateFakturTotals() {
         var subtotal = 0;
         $('#fakturItemsBody .faktur-item-row').each(function(i, row) {
@@ -1779,17 +1800,13 @@ $(function() {
             subtotal += rowTotal;
         });
 
+        subtotal = Math.round(subtotal * 100) / 100;
         $('#fakturSubtotalInput').val(subtotal);
         var tax = parseFloat($('#fakturTaxInput').val()) || 0;
-        var grandTotal = subtotal + tax;
+        var grandTotal = Math.round((subtotal + tax) * 100) / 100;
         $('#fakturGrandTotalInput').val(grandTotal);
 
-        var terbilang = angkaTerbilang(grandTotal);
-        if (terbilang) {
-            $('#fakturTerbilangInput').val(terbilang + ' Rupiah');
-        } else {
-            $('#fakturTerbilangInput').val('Nol Rupiah');
-        }
+        $('#fakturTerbilangInput').val(formatTerbilangRupiahJS(grandTotal));
     }
 
     $(document).on('input', '.item-qty, .item-price, .item-d1, .item-d2', function() {
@@ -1799,25 +1816,22 @@ $(function() {
     $('#fakturTaxInput').on('input', function() {
         var subtotal = parseFloat($('#fakturSubtotalInput').val()) || 0;
         var tax = parseFloat($(this).val()) || 0;
-        var grandTotal = subtotal + tax;
+        var grandTotal = Math.round((subtotal + tax) * 100) / 100;
         $('#fakturGrandTotalInput').val(grandTotal);
-        var terbilang = angkaTerbilang(grandTotal);
-        $('#fakturTerbilangInput').val(terbilang ? terbilang + ' Rupiah' : 'Nol Rupiah');
+        $('#fakturTerbilangInput').val(formatTerbilangRupiahJS(grandTotal));
     });
 
     $('#fakturSubtotalInput').on('input', function() {
         var subtotal = parseFloat($(this).val()) || 0;
         var tax = parseFloat($('#fakturTaxInput').val()) || 0;
-        var grandTotal = subtotal + tax;
+        var grandTotal = Math.round((subtotal + tax) * 100) / 100;
         $('#fakturGrandTotalInput').val(grandTotal);
-        var terbilang = angkaTerbilang(grandTotal);
-        $('#fakturTerbilangInput').val(terbilang ? terbilang + ' Rupiah' : 'Nol Rupiah');
+        $('#fakturTerbilangInput').val(formatTerbilangRupiahJS(grandTotal));
     });
 
     $('#fakturGrandTotalInput').on('input', function() {
         var grandTotal = parseFloat($(this).val()) || 0;
-        var terbilang = angkaTerbilang(grandTotal);
-        $('#fakturTerbilangInput').val(terbilang ? terbilang + ' Rupiah' : 'Nol Rupiah');
+        $('#fakturTerbilangInput').val(formatTerbilangRupiahJS(grandTotal));
     });
 
     // Tambah baris barang
