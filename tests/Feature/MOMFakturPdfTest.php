@@ -172,7 +172,7 @@ class MOMFakturPdfTest extends TestCase
         $responseHtml = $this->actingAs($user)->post(route('sales-finance.invoices.pdf', $invoice), $customPayload);
         $responseHtml->assertStatus(200);
         $responseHtml->assertSee('Mode Cetak Epson LX-310');
-        $responseHtml->assertSee('size: 8.5in 5.5in', false);
+        $responseHtml->assertDontSee('size: 8.5in 5.5in', false);
         $responseHtml->assertSee('Courier New', false);
         $responseHtml->assertSee('window.print()', false);
     }

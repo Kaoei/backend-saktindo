@@ -169,7 +169,10 @@
     <title>Faktur {{ $invoiceNumber }}</title>
     <style>
         @page {
-            @if($paperSize === 'continuous_half')
+            @if($isHtmlPrint)
+                {{-- Pada mode Direct Browser Print, jangan kunci size di @page agar dropdown Layout (Portrait / Landscape) tetap muncul di Chrome/Edge --}}
+                margin: 0;
+            @elseif($paperSize === 'continuous_half')
                 size: 8.5in 5.5in;
                 margin: 0;
             @elseif($paperSize === 'continuous_full')
