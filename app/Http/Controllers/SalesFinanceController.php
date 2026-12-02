@@ -942,6 +942,9 @@ class SalesFinanceController extends Controller
                         2
                     );
 
+                    $isWalkIn = Master_customer::isWalkInCustomerName($salesOrder->customer_name)
+                        || Master_customer::isWalkInCustomerName($salesOrder->customer?->nama_customer);
+
                     $invoice = Invoice::query()->create([
                         'sales_order_id' => $salesOrder->id,
                         'invoice_number' =>
@@ -958,7 +961,7 @@ class SalesFinanceController extends Controller
                         'due_date' =>
                             $data['due_date'] ?? null,
                         'status' =>
-                            'outstanding',
+                            $isWalkIn ? 'paid' : 'outstanding',
                         'subtotal' =>
                             $salesOrder->subtotal,
                         'tax_amount' =>
@@ -966,10 +969,22 @@ class SalesFinanceController extends Controller
                         'grand_total' =>
                             $grandTotal,
                         'paid_amount' =>
-                            0,
+                            $isWalkIn ? $grandTotal : 0,
                         'outstanding_amount' =>
-                            $grandTotal,
+                            $isWalkIn ? 0 : $grandTotal,
                     ]);
+
+                    if ($isWalkIn && $grandTotal > 0) {
+                        InvoicePayment::query()->create([
+                            'invoice_id' => $invoice->id,
+                            'payment_number' => $this->nextDocumentNumber('PAY'),
+                            'payment_date' => $data['invoice_date'],
+                            'method' => 'cash',
+                            'receiving_account' => $data['tax_type'] === 'js' ? 'js' : 'sjb',
+                            'amount' => $grandTotal,
+                            'notes' => 'Pelunasan otomatis customer Walk-In / Cash',
+                        ]);
+                    }
 
                     $salesOrder->update([
                         'invoice_id' =>

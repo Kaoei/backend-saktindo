@@ -343,6 +343,26 @@ class WorkflowRoleSimulationTest extends TestCase
             ]);
         $respCash->assertSessionDoesntHaveErrors('customer_id');
 
+        // Generating Invoice for Walk-In / CASH must auto-settle (paid) with InvoicePayment
+        $walkInSo = SalesOrder::where('customer_name', 'CASH')->latest('id')->firstOrFail();
+        $this->actingAs($users['sales'])
+            ->post(route('sales-finance.invoice.generate', $walkInSo), [
+                'tax_type' => 'sjb_non_pajak',
+                'invoice_date' => now()->toDateString(),
+            ])
+            ->assertRedirect(route('sales-finance.show', $walkInSo));
+
+        $walkInSo->refresh();
+        $walkInInvoice = Invoice::findOrFail($walkInSo->invoice_id);
+        $this->assertEquals('paid', $walkInInvoice->status);
+        $this->assertEquals(20000.0, (float) $walkInInvoice->paid_amount);
+        $this->assertEquals(0.0, (float) $walkInInvoice->outstanding_amount);
+        $this->assertDatabaseHas('invoice_payments', [
+            'invoice_id' => $walkInInvoice->id,
+            'method' => 'cash',
+            'amount' => 20000.0,
+        ]);
+
         // Regular credit customer with 3 unpaid invoices SHOULD still be blocked
         $creditCust = Master_customer::create([
             'id' => 'CUST-KREDIT-01',
