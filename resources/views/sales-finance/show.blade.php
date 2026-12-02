@@ -1343,7 +1343,7 @@
                                 <div class="col-md-3">
                                     <label class="form-label small fw-semibold text-dark">Opsi Cetak Logo</label>
                                     <div class="form-check form-switch mt-2">
-                                        <input class="form-check-input" type="checkbox" name="show_logo" id="fakturShowLogo" value="1" checked>
+                                        <input class="form-check-input" type="checkbox" name="show_logo" id="fakturShowLogo" value="1">
                                         <label class="form-check-label small" for="fakturShowLogo">Sertakan Logo Perusahaan</label>
                                     </div>
                                     <div class="form-text text-muted" style="font-size: 11px;">

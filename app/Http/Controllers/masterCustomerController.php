@@ -67,7 +67,7 @@ class masterCustomerController extends Controller
             'alamat' => 'nullable|string',
             'kota' => 'nullable|string|max:100',
             'npwp' => 'nullable|string|max:50',
-            'tipe_customer' => 'nullable|in:perorangan,perusahaan',
+            'tipe_customer' => 'nullable|string|max:100',
             'termin' => 'nullable|integer|min:0',
             'limit_piutang' => 'nullable|numeric|min:0',
         ], [
@@ -135,7 +135,7 @@ class masterCustomerController extends Controller
             'alamat' => 'nullable|string',
             'kota' => 'nullable|string|max:100',
             'npwp' => 'nullable|string|max:50',
-            'tipe_customer' => 'nullable|in:perorangan,perusahaan',
+            'tipe_customer' => 'nullable|string|max:100',
             'termin' => 'nullable|integer|min:0',
             'limit_piutang' => 'nullable|numeric|min:0',
         ]);

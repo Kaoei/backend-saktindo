@@ -423,7 +423,7 @@
         }
 
         .page-container {
-            padding: 5px;
+            padding: 5px 8mm;
             page-break-inside: avoid;
         }
 
@@ -431,7 +431,7 @@
         .page-container {
             width: 100%;
             height: 526px;
-            padding: 5px;
+            padding: 5px 8mm;
             display: flex;
             flex-direction: column;
         }
@@ -678,8 +678,10 @@
         <table class="subtotal-table">
             <tr>
                 <td style="width: 72%; vertical-align: top;">
-                    <span class="label-bold">Terbilang :</span>
-                    {{ $terbilangText }}
+                    <div style="min-height: 24px; line-height: 1.3;">
+                        <span class="label-bold">Terbilang :</span>
+                        {{ $terbilangText }}
+                    </div>
                 </td>
                 <td style="width: 28%; text-align: right; vertical-align: top; font-weight: 900; font-size: 11px;">
                     {{ number_format($subtotal > 0 ? $subtotal : $grandTotal, 2, ',', '.') }}

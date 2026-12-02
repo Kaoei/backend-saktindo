@@ -201,12 +201,26 @@
                         </select>
                     </div>
                     <div class="col-md-3 mb-3">
-                        <label class="form-label">Tipe Sales <span class="text-danger">*</span></label>
-                        <select name="sales_type" class="form-select @error('sales_type') is-invalid @enderror" required>
-                            <option value="" disabled @selected(!old('sales_type', $order->sales_type))>-- Pilih Tipe --</option>
-                            <option value="js" @selected(old('sales_type', $order->sales_type) === 'js')>JS</option>
-                            <option value="sjb" @selected(old('sales_type', $order->sales_type) === 'sjb')>SJB</option>
-                            <option value="nearby_store" @selected(old('sales_type', $order->sales_type) === 'nearby_store')>Nearby Store (Cabang/Toko Terdekat)</option>
+                        @php
+                            $salesTypes = \App\Models\WebSetting::getOptionList('sales_types', [
+                                'js' => 'JS',
+                                'sjb' => 'SJB',
+                                'nearby_store' => 'Nearby Store (Cabang/Toko Terdekat)',
+                            ]);
+                            $currentSalesType = old('sales_type', $order->sales_type);
+                            if ($currentSalesType && !isset($salesTypes[$currentSalesType])) {
+                                $salesTypes[$currentSalesType] = strtoupper(str_replace('_', ' ', $currentSalesType));
+                            }
+                        @endphp
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label class="form-label mb-0">Tipe Sales <span class="text-danger">*</span></label>
+                            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" data-bs-toggle="modal" data-bs-target="#optionManagerModal-sales_types">+ Tambah / Edit</button>
+                        </div>
+                        <select name="sales_type" id="sales_type_select" class="form-select @error('sales_type') is-invalid @enderror" required>
+                            <option value="" disabled @selected(!$currentSalesType)>-- Pilih Tipe --</option>
+                            @foreach($salesTypes as $stKey => $stLabel)
+                                <option value="{{ $stKey }}" @selected($currentSalesType === $stKey)>{{ $stLabel }}</option>
+                            @endforeach
                         </select>
                         <div class="form-text text-muted" style="font-size: 11px;">
                             Pilih <strong>Nearby Store</strong> jika pemenuhan/pengiriman barang bersumber dari stok cabang fisik terdekat dari lokasi pelanggan.
@@ -543,6 +557,13 @@
         </div>
     </div>
 </div>
+
+<x-option-type-manager
+    group="sales_types"
+    selectId="sales_type_select"
+    title="Kelola Tipe Sales"
+    :options="$salesTypes"
+/>
 @endsection
 
 @push('scripts')

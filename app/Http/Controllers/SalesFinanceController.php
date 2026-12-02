@@ -3419,7 +3419,8 @@ private function findActiveMergedInvoice(
             'sales_type' =>
                 [
                     'nullable',
-                    'in:js,sjb,nearby_store',
+                    'string',
+                    'max:100',
                 ],
 
             'order_status' =>
@@ -4223,7 +4224,7 @@ private function findActiveMergedInvoice(
             'computer_name' => $request->input('computer_name', 'JAYA'),
             'paper_size' => $request->input('paper_size', 'continuous_half'),
             'font_mode' => $request->input('font_mode', 'dotmatrix'),
-            'show_logo' => $request->has('show_logo') ? $request->boolean('show_logo') : true,
+            'show_logo' => $request->has('show_logo') ? $request->boolean('show_logo') : false,
         ];
 
         // Mode Cetak Langsung Browser (Direct HTML Print dengan window.print)

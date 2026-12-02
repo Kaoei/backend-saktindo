@@ -203,6 +203,9 @@ Route::middleware('auth')->group(function () {
         ->middleware('permission:roles.manage')
         ->name('web-customization.update');
 
+    Route::post('/option-types', [WebCustomizationController::class, 'saveOptionType'])
+        ->name('option-types.save');
+
     // Product Management Routes
     Route::get('/products/download-template', [App\Http\Controllers\ProductController::class, 'downloadTemplate'])->name('products.download-template');
     Route::post('/products/import', [App\Http\Controllers\ProductController::class, 'import'])->name('products.import');

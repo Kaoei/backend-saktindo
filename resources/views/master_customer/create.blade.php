@@ -90,12 +90,19 @@
                         </div>
 
                         <div class="col-md-4 mb-3">
-                            <label class="form-label">Tipe Customer <span class="text-danger">*</span></label>
+                            @php
+                                $customerTypes = \App\Models\WebSetting::getOptionList('customer_types', ['perorangan' => 'Perorangan', 'perusahaan' => 'Perusahaan']);
+                            @endphp
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label mb-0">Tipe Customer <span class="text-danger">*</span></label>
+                                <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" data-bs-toggle="modal" data-bs-target="#optionManagerModal-customer_types">+ Tambah / Edit</button>
+                            </div>
 
-                            <select name="tipe_customer" class="form-select @error('tipe_customer') is-invalid @enderror" required>
+                            <select name="tipe_customer" id="tipe_customer_select" class="form-select @error('tipe_customer') is-invalid @enderror" required>
                                 <option value="">-- Pilih Tipe --</option>
-                                <option value="perorangan" {{ old('tipe_customer') == 'perorangan' ? 'selected' : '' }}>Perorangan</option>
-                                <option value="perusahaan" {{ old('tipe_customer') == 'perusahaan' ? 'selected' : '' }}>Perusahaan</option>
+                                @foreach($customerTypes as $typeKey => $typeLabel)
+                                    <option value="{{ $typeKey }}" {{ old('tipe_customer') == $typeKey ? 'selected' : '' }}>{{ $typeLabel }}</option>
+                                @endforeach
                             </select>
 
                             @error('tipe_customer') <div class="invalid-feedback">{{ $message }}</div> @enderror
@@ -140,5 +147,12 @@
     </div>
 
 </div>
+
+<x-option-type-manager
+    group="customer_types"
+    selectId="tipe_customer_select"
+    title="Kelola Tipe Customer"
+    :options="$customerTypes"
+/>
 
 @endsection

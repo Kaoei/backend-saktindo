@@ -71,4 +71,25 @@ class WebSetting extends Model
         static::query()->updateOrCreate(['key' => $key], ['value' => $value]);
         self::clearCache();
     }
+
+    /**
+     * Ambil daftar opsi key=>label (mis. customer_types, sales_types) dengan fallback default.
+     */
+    public static function getOptionList(string $key, array $defaults): array
+    {
+        $raw = static::getValue($key);
+        if (is_string($raw) && $raw !== '') {
+            $decoded = json_decode($raw, true);
+            if (is_array($decoded) && !empty($decoded)) {
+                return $decoded;
+            }
+        }
+
+        return $defaults;
+    }
+
+    public static function saveOptionList(string $key, array $options): void
+    {
+        static::setValue($key, json_encode($options, JSON_UNESCAPED_UNICODE));
+    }
 }

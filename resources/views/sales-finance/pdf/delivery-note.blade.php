@@ -17,17 +17,17 @@
         .section-title { margin: 4px 0 2px; font-size: 6.5px; font-weight: 700; color: #4b5563; text-transform: uppercase; }
         .meta td { border: 0; padding: .8px 0; vertical-align: top; }
         .meta .label { width: 31px; color: #6b7280; }
-        .customer { border: 1px solid #d1d5db; background: #f9fafb; padding: 3px; margin-top: 3px; }
-        .customer-name { font-size: 7.8px; font-weight: 700; color: #111827; }
-        .items { margin-top: 4px; border: 1px solid #111827; }
-        .items th { background: #111827; color: #ffffff; border: 0; padding: 2.5px 2px; font-size: 6.3px; text-transform: uppercase; }
-        .items td { border-top: 1px solid #d1d5db; padding: 2.5px 2px; vertical-align: top; }
-        .items tbody tr:nth-child(even) td { background: #f9fafb; }
-        .product-name { font-weight: 700; color: #111827; }
+        .customer { border: 1px solid #000000; background: #ffffff; padding: 3px; margin-top: 3px; }
+        .customer-name { font-size: 7.8px; font-weight: 700; color: #000000; }
+        .items { margin-top: 4px; border: 1px solid #000000; }
+        .items th { background: #ffffff; color: #000000; border-bottom: 1.5px solid #000000; padding: 2.5px 2px; font-size: 6.5px; font-weight: 700; text-transform: uppercase; }
+        .items td { border-top: 1px solid #9ca3af; padding: 2.5px 2px; vertical-align: top; }
+        .items tbody tr:nth-child(even) td { background: #ffffff; }
+        .product-name { font-weight: 700; color: #000000; }
         .right { text-align: right; }
         .center { text-align: center; }
-        .muted { color: #6b7280; }
-        .note { border-left: 2px solid #111827; background: #f9fafb; padding: 2px 3px; margin-top: 4px; }
+        .muted { color: #374151; }
+        .note { border-left: 2px solid #000000; background: #ffffff; padding: 2px 3px; margin-top: 4px; }
         .summary { margin-top: 3px; }
         .summary td { border: 0; padding: .5px 0; }
         .signatures { margin-top: 5px; table-layout: fixed; }
@@ -71,8 +71,8 @@
             <tr>
                 <td class="label">Tipe</td>
                 <td>: {{ ucfirst($invoice?->invoice_type ?: '-') }}</td>
-                <td class="label">Faktur</td>
-                <td>: {{ $invoice?->faktur_number ?: '-' }}</td>
+                <td class="label">No. PO</td>
+                <td>: {{ $customer?->customer_po_number ?: (($order ?? null)?->customer_po_number ?: ($invoice?->salesOrder?->customer_po_number ?: '-')) }}</td>
             </tr>
         </table>
 
@@ -138,7 +138,7 @@
         @endif
 
         <table class="signatures">
-            <tr><td>PIC Sales</td><td>PIC Gudang</td><td>Penerima</td></tr>
+            <tr><td>Hormat Kami</td><td>Checker</td><td>Penerima</td></tr>
             <tr><td><div class="sign-box"></div></td><td><div class="sign-box"></div></td><td><div class="sign-box"></div></td></tr>
             <tr><td>{{ $deliveryNote->pic_sales ?: '-' }}</td><td>{{ $deliveryNote->pic_gudang ?: '-' }}</td><td></td></tr>
         </table>
