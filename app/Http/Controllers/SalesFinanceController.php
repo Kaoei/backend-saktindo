@@ -4100,17 +4100,42 @@ private function findActiveMergedInvoice(
     private function nextDocumentNumber(
         string $prefix
     ): string {
+        $ym = now()->format('Ym');
+        $pattern = "{$prefix}-{$ym}-%";
 
-        return $prefix
-            . '-'
-            . now()->format(
-                'YmdHis'
-            )
-            . '-'
-            . random_int(
-                100,
-                999
-            );
+        $existingNumbers = match ($prefix) {
+            'INV' => Invoice::query()->where('invoice_number', 'like', $pattern)->pluck('invoice_number'),
+            'PAY' => InvoicePayment::query()->where('payment_number', 'like', $pattern)->pluck('payment_number'),
+            'SJ' => DeliveryNote::query()->where('delivery_note_number', 'like', $pattern)->pluck('delivery_note_number'),
+            default => collect(),
+        };
+
+        $maxSeq = 0;
+        foreach ($existingNumbers as $num) {
+            if (preg_match('/-(\d+)$/', (string) $num, $m)) {
+                $seq = (int) $m[1];
+                if ($seq > $maxSeq) {
+                    $maxSeq = $seq;
+                }
+            }
+        }
+
+        // Untuk INV, jika belum ada yang memakai format INV-YYYYMM-XXXX, lanjutkan dari nomor urut ID terakhir bulan ini
+        if ($prefix === 'INV' && $maxSeq === 0) {
+            $existingIds = Invoice::query()->where('id', 'like', "INV-{$ym}-%")->pluck('id');
+            foreach ($existingIds as $idVal) {
+                if (preg_match('/-(\d+)$/', (string) $idVal, $m)) {
+                    $seq = (int) $m[1];
+                    if ($seq > $maxSeq) {
+                        $maxSeq = $seq;
+                    }
+                }
+            }
+        }
+
+        $nextSeq = str_pad((string) ($maxSeq + 1), 4, '0', STR_PAD_LEFT);
+
+        return "{$prefix}-{$ym}-{$nextSeq}";
     }
 
     private function nextFakturNumber(

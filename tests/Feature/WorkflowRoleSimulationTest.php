@@ -357,11 +357,37 @@ class WorkflowRoleSimulationTest extends TestCase
         $this->assertEquals('paid', $walkInInvoice->status);
         $this->assertEquals(20000.0, (float) $walkInInvoice->paid_amount);
         $this->assertEquals(0.0, (float) $walkInInvoice->outstanding_amount);
+        $this->assertMatchesRegularExpression('/^INV-\d{6}-\d{4}$/', $walkInInvoice->invoice_number);
         $this->assertDatabaseHas('invoice_payments', [
             'invoice_id' => $walkInInvoice->id,
             'method' => 'cash',
             'amount' => 20000.0,
         ]);
+
+        // Second invoice generated must increment sequentially (+1)
+        $so2 = SalesOrder::create([
+            'customer_name' => 'CASH',
+            'customer_po_number' => 'PO-CASH-SEQ-2',
+            'po_date' => now()->toDateString(),
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'sjb',
+            'order_status' => 'confirmed',
+            'stock_status' => 'available',
+            'subtotal' => 20000,
+            'tax_amount' => 0,
+            'grand_total' => 20000,
+        ]);
+        $this->actingAs($users['sales'])
+            ->post(route('sales-finance.invoice.generate', $so2), [
+                'tax_type' => 'sjb_non_pajak',
+                'invoice_date' => now()->toDateString(),
+            ])
+            ->assertRedirect(route('sales-finance.show', $so2));
+        $so2->refresh();
+        $inv2 = Invoice::findOrFail($so2->invoice_id);
+        preg_match('/-(\d+)$/', $walkInInvoice->invoice_number, $m1);
+        preg_match('/-(\d+)$/', $inv2->invoice_number, $m2);
+        $this->assertEquals(((int) $m1[1]) + 1, (int) $m2[1]);
 
         // Regular credit customer with 3 unpaid invoices SHOULD still be blocked
         $creditCust = Master_customer::create([
