@@ -57,6 +57,13 @@
 
 @section('content')
 @php
+    $fmtRp = static function ($value): string {
+        $num = round((float) $value, 2);
+        $decimals = abs($num - round($num)) > 0.0001 ? 2 : 0;
+        return 'Rp ' . number_format($num, $decimals, ',', '.');
+    };
+@endphp
+@php
     $invoice = $order->invoice
         ?? \App\Models\Invoice::where('sales_order_id', $order->id)->latest('id')->first()
         ?? $order->invoices?->first();
@@ -185,23 +192,23 @@
                                     <td class="text-end">{{ number_format(max(0, (float) $item->quantity - (float) $item->delivered_qty), 2, ',', '.') }}</td>
                                     <td class="text-end">{{ number_format((float) $item->available_stock, 2, ',', '.') }}</td>
                                     <td><span class="badge {{ $item->stock_status === 'pending' ? 'bg-light-warning' : ($item->stock_status === 'available' ? 'bg-light-success' : 'bg-light-secondary') }}">{{ ucfirst($item->stock_status) }}</span></td>
-                                    <td class="text-end">Rp {{ number_format((float) $item->unit_price, 0, ',', '.') }}</td>
+                                    <td class="text-end">{{ $fmtRp($item->unit_price) }}</td>
                                     <td class="text-center"><span class="badge bg-light-primary text-primary">{{ $discText }}</span></td>
-                                    <td class="text-end">Rp {{ number_format((float) $item->line_total, 0, ',', '.') }}</td>
+                                    <td class="text-end">{{ $fmtRp($item->line_total) }}</td>
                                 </tr>
                             @endforeach
                         </tbody>
                         <tfoot>
-                            <tr><th colspan="8" class="text-end">Subtotal</th><th class="text-end">Rp {{ number_format((float) $order->subtotal, 0, ',', '.') }}</th></tr>
+                            <tr><th colspan="8" class="text-end">Subtotal</th><th class="text-end">{{ $fmtRp($order->subtotal) }}</th></tr>
                             @if((float)($order->discount_amount ?? 0) > 0)
-                                <tr><th colspan="8" class="text-end text-danger">Diskon Tambahan</th><th class="text-end text-danger">- Rp {{ number_format((float) $order->discount_amount, 0, ',', '.') }}</th></tr>
+                                <tr><th colspan="8" class="text-end text-danger">Diskon Tambahan</th><th class="text-end text-danger">- {{ $fmtRp($order->discount_amount) }}</th></tr>
                             @endif
-                            <tr><th colspan="8" class="text-end">Pajak (PPN)</th><th class="text-end">Rp {{ number_format((float) $order->tax_amount, 0, ',', '.') }}</th></tr>
-                            <tr><th colspan="8" class="text-end fw-bold fs-6">Grand Total</th><th class="text-end fw-bold text-primary fs-6">Rp {{ number_format((float) $order->grand_total, 0, ',', '.') }}</th></tr>
+                            <tr><th colspan="8" class="text-end">Pajak (PPN)</th><th class="text-end">{{ $fmtRp($order->tax_amount) }}</th></tr>
+                            <tr><th colspan="8" class="text-end fw-bold fs-6">Grand Total</th><th class="text-end fw-bold text-primary fs-6">{{ $fmtRp($order->grand_total) }}</th></tr>
                             @if((float)($order->dp_amount ?? 0) > 0 || (float)($order->dp_paid ?? 0) > 0)
                                 @php $dpVal = (float)($order->dp_amount ?: $order->dp_paid); @endphp
-                                <tr><th colspan="8" class="text-end text-muted">Uang Muka (DP)</th><th class="text-end text-muted">Rp {{ number_format($dpVal, 0, ',', '.') }}</th></tr>
-                                <tr><th colspan="8" class="text-end text-danger fw-bold">Sisa Tagihan</th><th class="text-end text-danger fw-bold">Rp {{ number_format(max(0, (float)$order->grand_total - $dpVal), 0, ',', '.') }}</th></tr>
+                                <tr><th colspan="8" class="text-end text-muted">Uang Muka (DP)</th><th class="text-end text-muted">{{ $fmtRp($dpVal) }}</th></tr>
+                                <tr><th colspan="8" class="text-end text-danger fw-bold">Sisa Tagihan</th><th class="text-end text-danger fw-bold">{{ $fmtRp(max(0, (float)$order->grand_total - $dpVal)) }}</th></tr>
                             @endif
                         </tfoot>
                     </table>
@@ -415,8 +422,8 @@
                             </div>
                         </div>
                         <div class="col-6 col-sm-4 col-md-2"><div class="text-muted small">Tanggal</div>{{ optional($invoice->invoice_date)->format('d M Y') }}</div>
-                        <div class="col-6 col-sm-4 col-md-2"><div class="text-muted small">Terbayar</div>Rp {{ number_format((float) $invoice->paid_amount, 0, ',', '.') }}</div>
-                        <div class="col-6 col-sm-4 col-md-2"><div class="text-muted small">Outstanding</div>Rp {{ number_format((float) $invoice->outstanding_amount, 0, ',', '.') }}</div>
+                        <div class="col-6 col-sm-4 col-md-2"><div class="text-muted small">Terbayar</div>{{ $fmtRp($invoice->paid_amount) }}</div>
+                        <div class="col-6 col-sm-4 col-md-2"><div class="text-muted small">Outstanding</div>{{ $fmtRp($invoice->outstanding_amount) }}</div>
                         @if($invoice->tax_type === 'sjb_pajak')
                         <div class="col-12 col-sm-8 col-md-4">
                             <div class="text-muted small">No. Faktur Pajak</div>
