@@ -3841,17 +3841,10 @@ private function findActiveMergedInvoice(
 
     private function productOptions()
     {
-        return SupplierProduct::query()
-            ->where(
-                'status',
-                'active'
-            )
-            ->with([
-                'gudangProducts.rack',
-            ])
-            ->orderBy(
-                'item_name'
-            )
+        $products = SupplierProduct::query()
+            ->where('status', 'active')
+            ->with(['gudangProducts.rack'])
+            ->orderBy('item_name')
             ->get([
                 'id',
                 'sku',
@@ -3859,11 +3852,20 @@ private function findActiveMergedInvoice(
                 'item_name',
                 'unit',
                 'last_purchase_price',
-            ])
-            ->map(
-                function ($product) {
+            ]);
 
-                    $cat = Product::where('seller_sku', $product->sku)->first();
+        $skus = $products->pluck('sku')->filter()->unique()->values();
+        $catalogBySku = $skus->isNotEmpty()
+            ? Product::query()
+                ->whereIn('seller_sku', $skus)
+                ->get(['seller_sku', 'variation_value'])
+                ->keyBy('seller_sku')
+            : collect();
+
+        return $products->map(
+                function ($product) use ($catalogBySku) {
+
+                    $cat = $product->sku ? $catalogBySku->get($product->sku) : null;
                     if ($cat && !empty($cat->variation_value)) {
                         $vVal = trim($cat->variation_value);
                         if ($vVal !== '' && !str_contains(strtolower($product->item_name), strtolower($vVal))) {
