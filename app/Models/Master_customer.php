@@ -93,7 +93,11 @@ class Master_customer extends Model
             return false;
         }
 
-        foreach (['CASH', 'WALK IN', 'WALK-IN', 'WALKIN', 'UMUM', 'TUNAI', 'CUSTOMER GENERAL'] as $keyword) {
+        if (str_contains($normalized, 'WALK IN') || str_contains($normalized, 'WALK-IN') || str_contains($normalized, 'WALKIN')) {
+            return true;
+        }
+
+        foreach (['CASH', 'UMUM', 'TUNAI', 'CUSTOMER GENERAL'] as $keyword) {
             if ($normalized === $keyword || str_starts_with($normalized, $keyword . ' ')) {
                 return true;
             }
