@@ -275,4 +275,126 @@ class WorkflowRoleSimulationTest extends TestCase
             ->assertStatus(200)
             ->assertSee($task->id);
     }
+
+    public function test_walk_in_cash_customer_is_not_blocked_by_unpaid_limit_while_credit_customer_is_blocked(): void
+    {
+        $users = $this->seedRoles();
+
+        $supplier = Supplier::create([
+            'id' => 'SUP-WI-001',
+            'name' => 'Supplier WalkIn',
+            'phone' => '0812333444',
+        ]);
+
+        $product = SupplierProduct::create([
+            'id' => 'PRD-WI-001',
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-WI-001',
+            'item_name' => 'Lampu WalkIn 10W',
+            'unit' => 'pcs',
+            'purchase_price' => 10000,
+            'selling_price' => 20000,
+            'stock' => 100,
+        ]);
+
+        // Create 3 unpaid invoices for 'CASH' (walk-in)
+        for ($i = 1; $i <= 3; $i++) {
+            $so = SalesOrder::create([
+                'customer_name' => 'CASH',
+                'customer_po_number' => "PO-CASH-$i",
+                'po_date' => now()->toDateString(),
+                'order_date' => now()->toDateString(),
+                'sales_type' => 'sjb',
+                'order_status' => 'invoiced',
+                'subtotal' => 20000,
+                'tax_amount' => 0,
+                'grand_total' => 20000,
+            ]);
+            Invoice::create([
+                'sales_order_id' => $so->id,
+                'invoice_number' => "INV-CASH-$i",
+                'invoice_type' => 'normal',
+                'tax_type' => 'sjb_non_pajak',
+                'invoice_date' => now()->toDateString(),
+                'status' => 'outstanding',
+                'subtotal' => 20000,
+                'tax_amount' => 0,
+                'grand_total' => 20000,
+                'paid_amount' => 0,
+                'outstanding_amount' => 20000,
+            ]);
+        }
+
+        // Walk-in / CASH should NOT be blocked
+        $respCash = $this->actingAs($users['sales'])
+            ->post(route('sales-finance.store'), [
+                'customer_id' => '',
+                'customer_name' => 'CASH',
+                'is_walk_in' => '1',
+                'order_date' => now()->toDateString(),
+                'order_status' => 'invoice',
+                'sales_type' => 'sjb',
+                'items' => [[
+                    'product_code' => $product->id,
+                    'unit' => 'pcs',
+                    'quantity' => 1,
+                    'unit_price' => 20000,
+                ]],
+            ]);
+        $respCash->assertSessionDoesntHaveErrors('customer_id');
+
+        // Regular credit customer with 3 unpaid invoices SHOULD still be blocked
+        $creditCust = Master_customer::create([
+            'id' => 'CUST-KREDIT-01',
+            'nama_customer' => 'PT Kredit Macet',
+            'nomor_hp' => '0819998887',
+            'email' => 'kredit@test.com',
+            'alamat' => 'Jl. Kredit No. 1',
+            'kota' => 'Jakarta',
+        ]);
+
+        for ($i = 1; $i <= 3; $i++) {
+            $so = SalesOrder::create([
+                'customer_id' => $creditCust->id,
+                'customer_name' => $creditCust->nama_customer,
+                'customer_po_number' => "PO-KR-$i",
+                'po_date' => now()->toDateString(),
+                'order_date' => now()->toDateString(),
+                'sales_type' => 'sjb',
+                'order_status' => 'invoiced',
+                'subtotal' => 20000,
+                'tax_amount' => 0,
+                'grand_total' => 20000,
+            ]);
+            Invoice::create([
+                'sales_order_id' => $so->id,
+                'invoice_number' => "INV-KR-$i",
+                'invoice_type' => 'normal',
+                'tax_type' => 'sjb_non_pajak',
+                'invoice_date' => now()->toDateString(),
+                'status' => 'outstanding',
+                'subtotal' => 20000,
+                'tax_amount' => 0,
+                'grand_total' => 20000,
+                'paid_amount' => 0,
+                'outstanding_amount' => 20000,
+            ]);
+        }
+
+        $respCredit = $this->actingAs($users['sales'])
+            ->post(route('sales-finance.store'), [
+                'customer_id' => $creditCust->id,
+                'customer_name' => $creditCust->nama_customer,
+                'order_date' => now()->toDateString(),
+                'order_status' => 'invoice',
+                'sales_type' => 'sjb',
+                'items' => [[
+                    'product_code' => $product->id,
+                    'unit' => 'pcs',
+                    'quantity' => 1,
+                    'unit_price' => 20000,
+                ]],
+            ]);
+        $respCredit->assertSessionHasErrors('customer_id');
+    }
 }

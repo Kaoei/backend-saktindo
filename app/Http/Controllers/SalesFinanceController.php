@@ -120,12 +120,13 @@ class SalesFinanceController extends Controller
         }
 
         $data['customer_name'] = $customerName ?: ($data['customer_name'] ?? 'Customer General');
+        $isWalkIn = $request->boolean('is_walk_in') || Master_customer::isWalkInCustomerName($data['customer_name']);
 
         if (empty($data['customer_po_number'])) {
             $data['customer_po_number'] = 'PO-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -5));
         }
 
-        if ($unpaidInvoicesCount >= 3) {
+        if (!$isWalkIn && $unpaidInvoicesCount >= 3) {
             return back()->withInput()->withErrors([
                 'customer_id' => "Client '{$customerName}' masih memiliki {$unpaidInvoicesCount} tagihan/invoice yang belum lunas. Pembuatan Sales Order baru diblokir sampai dilakukan pelunasan (maksimal 2 tagihan belum lunas)."
             ]);

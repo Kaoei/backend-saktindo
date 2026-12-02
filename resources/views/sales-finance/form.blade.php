@@ -155,7 +155,13 @@
                     </div>
                     <div class="col-md-4 mb-3">
                         <label class="form-label">Nama Customer</label>
-                        <input type="text" name="customer_name" class="form-control @error('customer_name') is-invalid @enderror" value="{{ old('customer_name', $order->customer_name) }}">
+                        <input type="text" name="customer_name" id="customer_name_input" class="form-control @error('customer_name') is-invalid @enderror" value="{{ old('customer_name', $order->customer_name) }}">
+                        <div class="form-check form-switch mt-1">
+                            <input class="form-check-input" type="checkbox" id="is_walk_in_toggle" name="is_walk_in" value="1" {{ old('is_walk_in') ? 'checked' : '' }}>
+                            <label class="form-check-label small text-muted" for="is_walk_in_toggle">
+                                Customer Walk-In / Cash (tanpa batas piutang)
+                            </label>
+                        </div>
                     </div>
                     <div class="col-md-4 mb-3">
                         <label class="form-label">Nomor PI / PO Customer</label>
@@ -935,11 +941,22 @@
                 $('input[name="customer_name"]').val(name);
             }
 
-            if (isBlocked) {
+            if (isBlocked && !$('#is_walk_in_toggle').is(':checked')) {
                 $('#customer-unpaid-badge').text(unpaid);
                 $('#customer-block-alert').slideDown(150);
                 $('button[type="submit"]').prop('disabled', true);
             } else {
+                $('#customer-block-alert').slideUp(150);
+                $('button[type="submit"]').prop('disabled', false);
+            }
+        });
+
+        $('#is_walk_in_toggle').on('change', function() {
+            if ($(this).is(':checked')) {
+                $('#customer_select').val('').trigger('change');
+                if (!$('#customer_name_input').val().trim()) {
+                    $('#customer_name_input').val('CASH');
+                }
                 $('#customer-block-alert').slideUp(150);
                 $('button[type="submit"]').prop('disabled', false);
             }

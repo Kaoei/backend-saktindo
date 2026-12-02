@@ -86,8 +86,28 @@ class Master_customer extends Model
         return (float) $this->getUnpaidInvoicesQuery()->sum('outstanding_amount');
     }
 
+    public static function isWalkInCustomerName(?string $name): bool
+    {
+        $normalized = strtoupper(trim((string) $name));
+        if ($normalized === '') {
+            return false;
+        }
+
+        foreach (['CASH', 'WALK IN', 'WALK-IN', 'WALKIN', 'UMUM', 'TUNAI', 'CUSTOMER GENERAL'] as $keyword) {
+            if ($normalized === $keyword || str_starts_with($normalized, $keyword . ' ')) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function getIsBlockedForSoAttribute(): bool
     {
+        if (self::isWalkInCustomerName($this->nama_customer)) {
+            return false;
+        }
+
         return $this->unpaid_invoices_count >= 3;
     }
 }
