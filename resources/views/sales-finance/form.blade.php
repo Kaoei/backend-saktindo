@@ -476,6 +476,7 @@
                                 {{-- PPN 11% --}}
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <div class="form-check mb-0">
+                                        <input type="hidden" name="apply_ppn" value="0">
                                         <input class="form-check-input" type="checkbox" id="ppn_toggle" name="apply_ppn" value="1" {{ old('apply_ppn', $order->tax_amount > 0 ? '1' : '') == '1' ? 'checked' : '' }}>
                                         <label class="form-check-label text-muted" for="ppn_toggle">PPn (11%)</label>
                                     </div>
@@ -503,7 +504,6 @@
                                     <span class="fw-semibold text-danger">Sisa Tagihan</span>
                                     <span id="summary-sisa" class="fw-semibold text-danger">Rp 0</span>
                                 </div>
-                                <input type="hidden" name="apply_ppn" id="apply_ppn_hidden" value="0">
                             </div>
                         </div>
                     </div>
