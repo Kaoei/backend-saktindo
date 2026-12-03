@@ -498,4 +498,89 @@ class WorkflowRoleSimulationTest extends TestCase
             ->assertStatus(200)
             ->assertSee($task->id);
     }
+
+    public function test_apply_ppn_on_create_and_update_syncs_sales_order_and_invoice(): void
+    {
+        $users = $this->seedRoles();
+
+        $supplier = Supplier::create([
+            'id' => 'SUP-PPN-001',
+            'name' => 'Supplier PPN',
+            'phone' => '0812666777',
+        ]);
+
+        $product = SupplierProduct::create([
+            'id' => 'PRD-PPN-001',
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-PPN-001',
+            'item_name' => 'Stop Kontak PPN',
+            'unit' => 'pcs',
+            'purchase_price' => 50000,
+            'selling_price' => 100000,
+            'stock' => 50,
+        ]);
+
+        $customer = Master_customer::create([
+            'id' => 'CUST-PPN-01',
+            'nama_customer' => 'PT. BANNISTER TEST',
+            'nomor_hp' => '0817778889',
+            'email' => 'ppn@test.com',
+            'alamat' => 'Jl. Pajak',
+            'kota' => 'Jakarta',
+        ]);
+
+        // 1. Create SO without PPN
+        $this->actingAs($users['sales'])
+            ->post(route('sales-finance.store'), [
+                'customer_id' => $customer->id,
+                'customer_name' => $customer->nama_customer,
+                'customer_po_number' => 'PO-PPN-001',
+                'order_date' => now()->toDateString(),
+                'order_status' => 'invoice',
+                'sales_type' => 'sjb_pajak',
+                'apply_ppn' => '0',
+                'items' => [[
+                    'product_code' => $product->id,
+                    'unit' => 'pcs',
+                    'quantity' => 10,
+                    'unit_price' => 100000,
+                ]],
+            ])
+            ->assertRedirect();
+
+        $so = SalesOrder::where('customer_po_number', 'PO-PPN-001')->firstOrFail();
+        $inv = Invoice::findOrFail($so->invoice_id);
+        $this->assertEquals(0.0, (float) $so->tax_amount);
+        $this->assertEquals(0.0, (float) $inv->tax_amount);
+
+        // 2. Update SO with apply_ppn = 1 -> Invoice must also sync PPN 11%
+        $this->actingAs($users['sales'])
+            ->put(route('sales-finance.update', $so), [
+                'customer_id' => $customer->id,
+                'customer_name' => $customer->nama_customer,
+                'customer_po_number' => 'PO-PPN-001',
+                'order_date' => now()->toDateString(),
+                'order_status' => 'invoice',
+                'sales_type' => 'sjb_pajak',
+                'apply_ppn' => '1',
+                'items' => [[
+                    'product_code' => $product->id,
+                    'unit' => 'pcs',
+                    'quantity' => 10,
+                    'unit_price' => 100000,
+                ]],
+            ])
+            ->assertRedirect();
+
+        $so->refresh();
+        $inv->refresh();
+
+        $this->assertEquals(110000.0, (float) $so->tax_amount);
+        $this->assertEquals(1110000.0, (float) $so->grand_total);
+        $this->assertEquals('sjb_pajak', $inv->tax_type);
+        $this->assertNotNull($inv->faktur_number);
+        $this->assertEquals(110000.0, (float) $inv->tax_amount);
+        $this->assertEquals(1110000.0, (float) $inv->grand_total);
+        $this->assertEquals(1110000.0, (float) $inv->outstanding_amount);
+    }
 }

@@ -4116,15 +4116,15 @@ private function findActiveMergedInvoice(
             $existingInvoice = Invoice::query()->where('sales_order_id', $order->id)->latest('id')->first();
         }
 
+        $taxAmount = round((float) ($order->tax_amount ?? 0), 2);
+        $subtotal = round((float) ($order->subtotal ?? 0), 2);
+        $grandTotal = round((float) ($order->grand_total ?? ($subtotal + $taxAmount)), 2);
+
+        $taxType = $taxAmount > 0
+            ? 'sjb_pajak'
+            : ($order->sales_type === 'js' ? 'js' : 'sjb_non_pajak');
+
         if (!$existingInvoice) {
-            $taxAmount = round((float) ($order->tax_amount ?? 0), 2);
-            $subtotal = round((float) ($order->subtotal ?? 0), 2);
-            $grandTotal = round((float) ($order->grand_total ?? ($subtotal + $taxAmount)), 2);
-
-            $taxType = $taxAmount > 0
-                ? 'sjb_pajak'
-                : ($order->sales_type === 'js' ? 'js' : 'sjb_non_pajak');
-
             $isWalkIn = Master_customer::isWalkInCustomerName($order->customer_name)
                 || Master_customer::isWalkInCustomerName($order->customer?->nama_customer);
 
@@ -4155,6 +4155,22 @@ private function findActiveMergedInvoice(
                     'notes' => 'Pelunasan otomatis customer Walk-In / Cash',
                 ]);
             }
+        } elseif (($existingInvoice->invoice_type ?? 'normal') === 'normal' && $existingInvoice->status !== 'cancelled') {
+            $paid = (float) ($existingInvoice->paid_amount ?? 0);
+            $outstanding = round(max(0, $grandTotal - $paid), 2);
+            $fakturNumber = $taxType === 'sjb_pajak'
+                ? ($existingInvoice->faktur_number ?: $this->nextFakturNumber('sjb_pajak'))
+                : null;
+
+            $existingInvoice->update([
+                'tax_type' => $taxType,
+                'faktur_number' => $fakturNumber,
+                'subtotal' => $subtotal,
+                'tax_amount' => $taxAmount,
+                'grand_total' => $grandTotal,
+                'outstanding_amount' => $outstanding,
+                'status' => $outstanding <= 0 ? 'paid' : 'outstanding',
+            ]);
         }
 
         $warehouseTask = WarehouseTask::query()->firstOrCreate(
