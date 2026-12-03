@@ -49,6 +49,8 @@ class SalesFinanceController extends Controller
 
    private function renderSalesFinanceList(string $scope = 'draft')
    {
+       $statusFilter = request()->query('status');
+
        $query = SalesOrder::query()
            ->with([
                'items',
@@ -60,25 +62,44 @@ class SalesFinanceController extends Controller
            ->latest();
 
        if ($scope === 'draft') {
-           $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
+           $activeStatus = $statusFilter ?: 'draft';
+           if ($activeStatus === 'draft') {
+               $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } elseif ($activeStatus !== 'all') {
+               $query->where('order_status', $activeStatus);
+           }
            $pageScopeTitle = 'Order & Invoice (Draft)';
        } elseif ($scope === 'js') {
-           $query->whereIn('order_status', ['invoiced', 'completed', 'delivered'])
-               ->where(function ($q) {
-                   $q->whereHas('invoice', fn ($iq) => $iq->where('tax_type', 'js'))
-                       ->orWhere(function ($sq) {
-                           $sq->whereDoesntHave('invoice')->where('sales_type', 'js');
-                       });
-               });
+           $activeStatus = $statusFilter ?: 'all';
+           $query->where(function ($q) {
+               $q->whereHas('invoice', fn ($iq) => $iq->where('tax_type', 'js'))
+                   ->orWhere(function ($sq) {
+                       $sq->whereDoesntHave('invoice')->where('sales_type', 'js');
+                   });
+           });
+           if ($activeStatus === 'draft') {
+               $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } elseif ($activeStatus === 'all') {
+               $query->whereIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } else {
+               $query->where('order_status', $activeStatus);
+           }
            $pageScopeTitle = 'Invoice JS';
        } else {
-           $query->whereIn('order_status', ['invoiced', 'completed', 'delivered'])
-               ->where(function ($q) {
-                   $q->whereHas('invoice', fn ($iq) => $iq->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']))
-                       ->orWhere(function ($sq) {
-                           $sq->whereDoesntHave('invoice')->where('sales_type', '!=', 'js');
-                       });
-               });
+           $activeStatus = $statusFilter ?: 'all';
+           $query->where(function ($q) {
+               $q->whereHas('invoice', fn ($iq) => $iq->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']))
+                   ->orWhere(function ($sq) {
+                       $sq->whereDoesntHave('invoice')->where('sales_type', '!=', 'js');
+                   });
+           });
+           if ($activeStatus === 'draft') {
+               $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } elseif ($activeStatus === 'all') {
+               $query->whereIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } else {
+               $query->where('order_status', $activeStatus);
+           }
            $pageScopeTitle = 'Invoice SJB';
        }
 
@@ -110,7 +131,8 @@ class SalesFinanceController extends Controller
            'totalOutstanding',
            'pendingStockOrders',
            'scope',
-           'pageScopeTitle'
+           'pageScopeTitle',
+           'activeStatus'
        ));
    }
  public function create()

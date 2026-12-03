@@ -364,6 +364,14 @@
                         <a href="{{ route('sales-finance.invoices.js') }}" class="btn {{ ($scope ?? '') === 'js' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice JS</a>
                         <a href="{{ route('sales-finance.invoices.sjb') }}" class="btn {{ ($scope ?? '') === 'sjb' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice SJB</a>
                     </div>
+                    <form method="GET" action="{{ url()->current() }}" class="d-inline-flex align-items-center gap-1">
+                        <select name="status" class="form-select form-select-sm" onchange="this.form.submit()" title="Filter Status Order">
+                            <option value="all" @selected(($activeStatus ?? 'all') === 'all')>{{ ($scope ?? 'draft') === 'draft' ? 'Semua Status' : 'Invoiced & Completed' }}</option>
+                            <option value="draft" @selected(($activeStatus ?? '') === 'draft')>Draft Saja</option>
+                            <option value="invoiced" @selected(($activeStatus ?? '') === 'invoiced')>Invoiced Saja</option>
+                            <option value="completed" @selected(($activeStatus ?? '') === 'completed')>Completed Saja</option>
+                        </select>
+                    </form>
                 </div>
 
 
