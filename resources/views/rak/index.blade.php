@@ -97,21 +97,21 @@
 
                                     <td class="text-end">
                                         <a href="{{ route('stock-cards.index', ['gudang_type' => $rak->gudang, 'rack_id' => $rak->rak_kode]) }}"
-                                           class="text-primary me-2" title="Lihat Kartu Stok Rak Ini">
-                                            <i class="feather icon-book-open f-18"></i>
+                                           class="btn btn-sm btn-outline-primary py-0 px-2 me-1" title="Lihat Kartu Stok Rak Ini">
+                                            <i class="feather icon-book-open me-1"></i>Kartu Stok
                                         </a>
 
                                         <a href="{{ route('rak.edit', $rak->rak_kode) }}"
-                                           class="text-success me-2" title="Edit Rak">
-                                            <i class="feather icon-edit f-18"></i>
+                                           class="btn btn-sm btn-outline-success py-0 px-2 me-1" title="Edit Rak">
+                                            <i class="feather icon-edit me-1"></i>Edit
                                         </a>
 
                                         <button type="button"
-                                                class="btn p-0 border-0 bg-transparent text-danger btn-delete-rak"
+                                                class="btn btn-sm btn-outline-danger py-0 px-2 btn-delete-rak"
                                                 data-rak-name="{{ $rak->rak_kode }}"
                                                 data-rak-action="{{ route('rak.destroy', $rak->rak_kode) }}"
-                                                title="Hapus Rak">
-                                            <i class="feather icon-trash-2 f-18"></i>
+                                                title="Delete Rak">
+                                            <i class="feather icon-trash-2 me-1"></i>Delete
                                         </button>
                                     </td>
                                 </tr>

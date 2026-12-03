@@ -125,8 +125,9 @@ class WarehouseTaskController extends Controller
         $warehouseTask->load(['salesOrder.items', 'invoice.salesOrders.items']);
         $salesOrders = SalesOrder::with('items')->latest()->get();
         $invoices = Invoice::latest()->get();
+        $racks = \App\Models\Rak::orderBy('rak_kode')->get();
 
-        return view('warehouse-task.edit', compact('warehouseTask', 'salesOrders', 'invoices'));
+        return view('warehouse-task.edit', compact('warehouseTask', 'salesOrders', 'invoices', 'racks'));
     }
 
     public function update(Request $request, WarehouseTask $warehouseTask)
@@ -137,6 +138,8 @@ class WarehouseTaskController extends Controller
             'assigned_to' => 'nullable|string|max:255',
             'status' => 'required|in:waiting,process,completed',
             'note' => 'nullable|string',
+            'item_racks' => 'nullable|array',
+            'item_racks.*' => 'nullable|string|max:100',
         ]);
 
         $warehouseTask->update([
@@ -146,6 +149,14 @@ class WarehouseTaskController extends Controller
             'status' => $request->status,
             'note' => $request->note,
         ]);
+
+        if ($request->has('item_racks') && is_array($request->item_racks)) {
+            foreach ($request->item_racks as $itemId => $rackId) {
+                \App\Models\SalesOrderItem::where('id', $itemId)->update([
+                    'rack_id' => $rackId !== '' ? $rackId : null,
+                ]);
+            }
+        }
 
         return redirect()
             ->route('warehouse-task.index')

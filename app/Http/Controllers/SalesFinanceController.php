@@ -33,45 +33,86 @@ class SalesFinanceController extends Controller
     */
 
    public function index()
-{
-    $orders = SalesOrder::query()
-        ->with([
-            'items',
-            'invoice.deliveryNote',
-            'invoice.payments',
-            'invoice.warehouseTask',
-        ])
-        ->whereNull('merged_into_sales_order_id')
-        ->latest()
-        ->get();
+   {
+       return $this->renderSalesFinanceList('draft');
+   }
 
-    $customers = Master_customer::orderBy('nama_customer')->get();
+   public function invoicesJs()
+   {
+       return $this->renderSalesFinanceList('js');
+   }
 
-    $totalSalesOrders = SalesOrder::query()->count();
+   public function invoicesSjb()
+   {
+       return $this->renderSalesFinanceList('sjb');
+   }
 
-    $outstandingInvoices = Invoice::query()
-        ->whereNull('merged_into_invoice_id')
-        ->where('status', 'outstanding')
-        ->where('outstanding_amount', '>', 0);
+   private function renderSalesFinanceList(string $scope = 'draft')
+   {
+       $query = SalesOrder::query()
+           ->with([
+               'items',
+               'invoice.deliveryNote',
+               'invoice.payments',
+               'invoice.warehouseTask',
+           ])
+           ->whereNull('merged_into_sales_order_id')
+           ->latest();
 
-    $invoiceOutstandingCount = (clone $outstandingInvoices)->count();
+       if ($scope === 'draft') {
+           $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
+           $pageScopeTitle = 'Order & Invoice (Draft)';
+       } elseif ($scope === 'js') {
+           $query->whereIn('order_status', ['invoiced', 'completed', 'delivered'])
+               ->where(function ($q) {
+                   $q->whereHas('invoice', fn ($iq) => $iq->where('tax_type', 'js'))
+                       ->orWhere(function ($sq) {
+                           $sq->whereDoesntHave('invoice')->where('sales_type', 'js');
+                       });
+               });
+           $pageScopeTitle = 'Invoice JS';
+       } else {
+           $query->whereIn('order_status', ['invoiced', 'completed', 'delivered'])
+               ->where(function ($q) {
+                   $q->whereHas('invoice', fn ($iq) => $iq->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']))
+                       ->orWhere(function ($sq) {
+                           $sq->whereDoesntHave('invoice')->where('sales_type', '!=', 'js');
+                       });
+               });
+           $pageScopeTitle = 'Invoice SJB';
+       }
 
-    $totalOutstanding = (clone $outstandingInvoices)->sum('outstanding_amount');
+       $orders = $query->get();
 
-    $pendingStockOrders = SalesOrder::query()
-        ->whereNull('merged_into_sales_order_id')
-        ->where('stock_status', 'pending')
-        ->count();
+       $customers = Master_customer::orderBy('nama_customer')->get();
 
-    return view('sales-finance.index', compact(
-        'orders',
-        'customers',
-        'totalSalesOrders',
-        'invoiceOutstandingCount',
-        'totalOutstanding',
-        'pendingStockOrders'
-    ));
-}
+       $totalSalesOrders = SalesOrder::query()->count();
+
+       $outstandingInvoices = Invoice::query()
+           ->whereNull('merged_into_invoice_id')
+           ->where('status', 'outstanding')
+           ->where('outstanding_amount', '>', 0);
+
+       $invoiceOutstandingCount = (clone $outstandingInvoices)->count();
+
+       $totalOutstanding = (clone $outstandingInvoices)->sum('outstanding_amount');
+
+       $pendingStockOrders = SalesOrder::query()
+           ->whereNull('merged_into_sales_order_id')
+           ->where('stock_status', 'pending')
+           ->count();
+
+       return view('sales-finance.index', compact(
+           'orders',
+           'customers',
+           'totalSalesOrders',
+           'invoiceOutstandingCount',
+           'totalOutstanding',
+           'pendingStockOrders',
+           'scope',
+           'pageScopeTitle'
+       ));
+   }
  public function create()
     {
         return view('sales-finance.form', [
@@ -716,7 +757,7 @@ class SalesFinanceController extends Controller
                     // Buat Invoice Baru
                     $newInvoice = Invoice::create([
                         'sales_order_id' => $salesOrder->id,
-                        'invoice_number' => $this->nextDocumentNumber('INV'),
+                        'invoice_number' => $this->nextInvoiceNumberByTaxType($targetTaxType),
                         'invoice_type' => $oldInvoice->invoice_type ?: 'normal',
                         'tax_type' => $targetTaxType,
                         'faktur_number' => $newFakturNumber,
@@ -956,7 +997,9 @@ class SalesFinanceController extends Controller
                     $invoice = Invoice::query()->create([
                         'sales_order_id' => $salesOrder->id,
                         'invoice_number' =>
-                            $this->nextDocumentNumber('INV'),
+                            $this->nextInvoiceNumberByTaxType(
+                                $data['tax_type']
+                            ),
                         'invoice_type' => 'normal',
                         'tax_type' =>
                             $data['tax_type'],
@@ -2002,8 +2045,8 @@ class SalesFinanceController extends Controller
                                     $mergedSalesOrder->id,
 
                                 'invoice_number' =>
-                                    $this->nextDocumentNumber(
-                                        'INV-COMB'
+                                    $this->nextInvoiceNumberByTaxType(
+                                        $request->tax_type
                                     ),
 
                                 'invoice_type' =>
@@ -2296,7 +2339,8 @@ class SalesFinanceController extends Controller
 
             return redirect()
                 ->route(
-                    'sales-finance.index'
+                    'sales-finance.show',
+                    $result['sales_order']
                 )
                 ->with(
                     'status',
@@ -4130,7 +4174,7 @@ private function findActiveMergedInvoice(
 
             $existingInvoice = Invoice::query()->create([
                 'sales_order_id' => $order->id,
-                'invoice_number' => $this->nextDocumentNumber('INV'),
+                'invoice_number' => $this->nextInvoiceNumberByTaxType($taxType),
                 'invoice_type' => 'normal',
                 'tax_type' => $taxType,
                 'faktur_number' => $this->nextFakturNumber($taxType),
@@ -4189,6 +4233,36 @@ private function findActiveMergedInvoice(
             'order_status' => 'invoiced',
             'warehouse_task_reference' => $warehouseTask->id,
         ]);
+    }
+
+    private function nextInvoiceNumberByTaxType(string $taxType): string
+    {
+        $prefix = match ($taxType) {
+            'sjb_pajak' => 'F',
+            'js' => 'J',
+            default => 'C',
+        };
+
+        $ymDash = now()->format('Y-m');
+        $pattern = "{$prefix}-{$ymDash}-%";
+
+        $existingNumbers = Invoice::query()
+            ->where('invoice_number', 'like', $pattern)
+            ->pluck('invoice_number');
+
+        $maxSeq = 0;
+        foreach ($existingNumbers as $num) {
+            if (preg_match('/-(\d+)$/', (string) $num, $m)) {
+                $seq = (int) $m[1];
+                if ($seq > $maxSeq) {
+                    $maxSeq = $seq;
+                }
+            }
+        }
+
+        $nextSeq = str_pad((string) ($maxSeq + 1), 4, '0', STR_PAD_LEFT);
+
+        return "{$prefix}-{$ymDash}-{$nextSeq}";
     }
 
     private function nextDocumentNumber(

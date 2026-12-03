@@ -195,11 +195,14 @@
                                                 <td class="text-center fw-bold">{{ number_format($it->quantity) }}</td>
                                                 <td>{{ $it->unit ?? 'pcs' }}</td>
                                                 <td>
-                                                    @if($it->rack_id)
-                                                        <span class="badge bg-light text-primary border"><i class="feather icon-inbox me-1"></i>{{ $it->rack_id }}</span>
-                                                    @else
-                                                        <span class="badge bg-light text-muted border">Default / Multi Rak</span>
-                                                    @endif
+                                                    <select name="item_racks[{{ $it->id }}]" class="form-select form-select-sm">
+                                                        <option value="">-- Default / Multi Rak --</option>
+                                                        @foreach(($racks ?? collect()) as $rk)
+                                                            <option value="{{ $rk->rak_kode }}" @selected($it->rack_id === $rk->rak_kode)>
+                                                                {{ $rk->rak_kode }} ({{ strtoupper($rk->gudang ?: '-') }} - {{ $rk->location ?: '-' }})
+                                                            </option>
+                                                        @endforeach
+                                                    </select>
                                                 </td>
                                             </tr>
                                         @empty
@@ -213,10 +216,14 @@
                         </div>
                     </div>
 
-                    <div class="d-flex gap-2 mt-4">
+                    <div class="d-flex flex-wrap gap-2 mt-4">
                         <button type="submit" class="btn btn-primary">
                             Update Warehouse Task
                         </button>
+
+                        <a href="{{ route('warehouse-task.print', $warehouseTask->id) }}" class="btn btn-outline-info">
+                            <i class="feather icon-printer me-1"></i> Cetak Task
+                        </a>
 
                         <a href="{{ route('warehouse-task.index') }}" class="btn btn-outline-secondary">
                             Batal

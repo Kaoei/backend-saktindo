@@ -353,12 +353,17 @@
 
         <div class="card">
 
-            <div class="card-header d-flex align-items-center justify-content-between">
+            <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
 
-                <div>
+                <div class="d-flex flex-wrap align-items-center gap-3">
                     <h5 class="mb-0">
-                        Follow Up Sales
+                        {{ $pageScopeTitle ?? 'Follow Up Sales' }}
                     </h5>
+                    <div class="btn-group btn-group-sm" role="group">
+                        <a href="{{ route('sales-finance.index') }}" class="btn {{ ($scope ?? 'draft') === 'draft' ? 'btn-primary' : 'btn-outline-primary' }}">Order Draft</a>
+                        <a href="{{ route('sales-finance.invoices.js') }}" class="btn {{ ($scope ?? '') === 'js' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice JS</a>
+                        <a href="{{ route('sales-finance.invoices.sjb') }}" class="btn {{ ($scope ?? '') === 'sjb' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice SJB</a>
+                    </div>
                 </div>
 
 

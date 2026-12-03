@@ -166,6 +166,25 @@
                                           <span class="pc-mtext">Order & Invoice</span>
                                       </a>
                                   </li>
+                                  <li class="pc-item pc-hasmenu">
+                                      <a href="javascript:void(0);" class="pc-link">
+                                          <span class="pc-micon"><i class="material-icons-two-tone">description</i></span>
+                                          <span class="pc-mtext">Invoice</span>
+                                          <span class="pc-arrow"><i class="material-icons-two-tone text-white">chevron_right</i></span>
+                                      </a>
+                                      <ul class="pc-submenu">
+                                          <li class="pc-item">
+                                              <a href="{{ route('sales-finance.invoices.js') }}" class="pc-link">
+                                                  <span class="pc-mtext">Invoice JS</span>
+                                              </a>
+                                          </li>
+                                          <li class="pc-item">
+                                              <a href="{{ route('sales-finance.invoices.sjb') }}" class="pc-link">
+                                                  <span class="pc-mtext">Invoice SJB</span>
+                                              </a>
+                                          </li>
+                                      </ul>
+                                  </li>
                                   <li class="pc-item">
                                       <a href="{{ route('sales-finance.pre-orders.index') }}" class="pc-link">
                                           <span class="pc-micon"><i class="material-icons-two-tone">schedule</i></span>

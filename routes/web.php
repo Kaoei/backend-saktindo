@@ -117,6 +117,8 @@ Route::middleware('auth')->group(function () {
 
     Route::prefix('sales-finance')->name('sales-finance.')->group(function () {
         Route::get('/pre-orders', [SalesFinanceController::class, 'preOrders'])->middleware('permission:sales_finance.view')->name('pre-orders.index');
+        Route::get('/invoices/js', [SalesFinanceController::class, 'invoicesJs'])->middleware('permission:sales_finance.view')->name('invoices.js');
+        Route::get('/invoices/sjb', [SalesFinanceController::class, 'invoicesSjb'])->middleware('permission:sales_finance.view')->name('invoices.sjb');
         Route::get('/', [SalesFinanceController::class, 'index'])->middleware('permission:sales_finance.view')->name('index');
         Route::get('/create', [SalesFinanceController::class, 'create'])->middleware('permission:sales_finance.create')->name('create');
         Route::post('/', [SalesFinanceController::class, 'store'])->middleware('permission:sales_finance.create')->name('store');

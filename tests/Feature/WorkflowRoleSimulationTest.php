@@ -357,7 +357,7 @@ class WorkflowRoleSimulationTest extends TestCase
         $this->assertEquals('paid', $walkInInvoice->status);
         $this->assertEquals(20000.0, (float) $walkInInvoice->paid_amount);
         $this->assertEquals(0.0, (float) $walkInInvoice->outstanding_amount);
-        $this->assertMatchesRegularExpression('/^INV-\d{6}-\d{4}$/', $walkInInvoice->invoice_number);
+        $this->assertMatchesRegularExpression('/^C-\d{4}-\d{2}-\d{4}$/', $walkInInvoice->invoice_number);
         $this->assertDatabaseHas('invoice_payments', [
             'invoice_id' => $walkInInvoice->id,
             'method' => 'cash',
@@ -582,5 +582,150 @@ class WorkflowRoleSimulationTest extends TestCase
         $this->assertEquals(110000.0, (float) $inv->tax_amount);
         $this->assertEquals(1110000.0, (float) $inv->grand_total);
         $this->assertEquals(1110000.0, (float) $inv->outstanding_amount);
+    }
+
+    public function test_dokumentasi_bugs_and_enhancements_req_01_to_req_06_and_bug_01(): void
+    {
+        $users = $this->seedRoles();
+
+        $supplier = Supplier::create([
+            'id' => 'SUP-DOC-01',
+            'name' => 'Supplier Doc',
+            'phone' => '0812000111',
+        ]);
+
+        $product = SupplierProduct::create([
+            'id' => 'PRD-DOC-01',
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-DOC-01',
+            'item_name' => 'Lampu Doc Test',
+            'unit' => 'pcs',
+            'purchase_price' => 10000,
+            'selling_price' => 20000,
+            'stock' => 100,
+        ]);
+
+        $rackA = Rak::create(['rak_kode' => 'RAK-A1', 'location' => 'Ruko', 'gudang' => 'rk', 'is_temporary' => false]);
+        $rackB = Rak::create(['rak_kode' => 'RAK-B2', 'location' => 'Ruko', 'gudang' => 'rk', 'is_temporary' => false]);
+
+        $customer = Master_customer::create([
+            'id' => 'CUST-DOC-01',
+            'nama_customer' => 'PT Doc Sukses',
+            'nomor_hp' => '0819000111',
+            'email' => 'doc@test.com',
+            'alamat' => 'Jl. Doc',
+            'kota' => 'Jakarta',
+        ]);
+
+        // REQ-03: Separate invoice numbering F (SJB Pajak), C (SJB Non Pajak), J (JS)
+        // REQ-04: Draft stays in Order & Invoice; Invoiced goes to Invoice JS / Invoice SJB
+        $draftSo = SalesOrder::create([
+            'customer_id' => $customer->id,
+            'customer_name' => $customer->nama_customer,
+            'customer_po_number' => 'PO-DRAFT-01',
+            'po_date' => now()->toDateString(),
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'sjb',
+            'order_status' => 'draft',
+            'stock_status' => 'available',
+            'subtotal' => 20000,
+            'tax_amount' => 0,
+            'grand_total' => 20000,
+        ]);
+
+        $jsSo = SalesOrder::create([
+            'customer_id' => $customer->id,
+            'customer_name' => $customer->nama_customer,
+            'customer_po_number' => 'PO-JS-01',
+            'po_date' => now()->toDateString(),
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'js',
+            'order_status' => 'confirmed',
+            'stock_status' => 'available',
+            'subtotal' => 20000,
+            'tax_amount' => 0,
+            'grand_total' => 20000,
+        ]);
+        $jsItem = SalesOrderItem::create([
+            'sales_order_id' => $jsSo->id,
+            'product_code' => $product->id,
+            'product_name' => $product->item_name,
+            'rack_id' => $rackA->rak_kode,
+            'quantity' => 1,
+            'unit' => 'pcs',
+            'unit_price' => 20000,
+            'line_total' => 20000,
+        ]);
+
+        $sjbPajakSo = SalesOrder::create([
+            'customer_id' => $customer->id,
+            'customer_name' => $customer->nama_customer,
+            'customer_po_number' => 'PO-PAJAK-01',
+            'po_date' => now()->toDateString(),
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'sjb',
+            'order_status' => 'confirmed',
+            'stock_status' => 'available',
+            'subtotal' => 20000,
+            'tax_amount' => 2200,
+            'grand_total' => 22200,
+        ]);
+
+        $this->actingAs($users['sales'])->post(route('sales-finance.invoice.generate', $jsSo), [
+            'tax_type' => 'js',
+            'invoice_date' => now()->toDateString(),
+        ]);
+        $this->actingAs($users['sales'])->post(route('sales-finance.invoice.generate', $sjbPajakSo), [
+            'tax_type' => 'sjb_pajak',
+            'invoice_date' => now()->toDateString(),
+        ]);
+
+        $jsInv = Invoice::findOrFail($jsSo->fresh()->invoice_id);
+        $sjbPajakInv = Invoice::findOrFail($sjbPajakSo->fresh()->invoice_id);
+
+        $this->assertMatchesRegularExpression('/^J-\d{4}-\d{2}-\d{4}$/', $jsInv->invoice_number);
+        $this->assertMatchesRegularExpression('/^F-\d{4}-\d{2}-\d{4}$/', $sjbPajakInv->invoice_number);
+
+        // REQ-04: Draft page shows Draft only; Invoice JS shows JS; Invoice SJB shows SJB
+        $this->actingAs($users['sales'])->get(route('sales-finance.index'))
+            ->assertStatus(200)
+            ->assertSee($draftSo->id)
+            ->assertDontSee($jsInv->invoice_number)
+            ->assertDontSee($sjbPajakInv->invoice_number);
+
+        $this->actingAs($users['sales'])->get(route('sales-finance.invoices.js'))
+            ->assertStatus(200)
+            ->assertSee($jsInv->invoice_number)
+            ->assertDontSee($sjbPajakInv->invoice_number)
+            ->assertDontSee($draftSo->id);
+
+        $this->actingAs($users['sales'])->get(route('sales-finance.invoices.sjb'))
+            ->assertStatus(200)
+            ->assertSee($sjbPajakInv->invoice_number)
+            ->assertDontSee($jsInv->invoice_number)
+            ->assertDontSee($draftSo->id);
+
+        // REQ-02: WarehouseTask edit rack_id + BUG-01: Outbound index shows processed task
+        $task = WarehouseTask::where('invoice_id', $jsInv->id)->firstOrFail();
+        $this->actingAs($users['gudang'])
+            ->put(route('warehouse-task.update', $task), [
+                'sales_order_id' => $jsSo->id,
+                'invoice_id' => $jsInv->id,
+                'status' => 'process',
+                'item_racks' => [
+                    $jsItem->id => $rackB->rak_kode,
+                ],
+            ])
+            ->assertRedirect(route('warehouse-task.index'));
+
+        $this->assertEquals($rackB->rak_kode, $jsItem->fresh()->rack_id);
+        $this->assertEquals('process', $task->fresh()->status);
+
+        // BUG-01: Outbound list is NOT empty when task is in process
+        $this->actingAs($users['gudang'])
+            ->get(route('outbound.index'))
+            ->assertStatus(200)
+            ->assertSee($task->id)
+            ->assertSee($rackB->rak_kode);
     }
 }

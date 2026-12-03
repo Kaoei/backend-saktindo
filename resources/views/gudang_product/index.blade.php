@@ -372,34 +372,39 @@
                                                 <i class="feather icon-box me-1"></i>+ Sisa
                                             </a>
                                         @endif
-                                        <button type="button"
-                                                class="btn p-0 border-0 bg-transparent text-primary me-2 btn-split-rack"
-                                                data-id="{{ $product->id }}"
-                                                data-item-name="{{ $product->supplierProduct->item_name ?? '-' }}"
-                                                data-sku="{{ $product->supplierProduct->sku ?? '-' }}"
-                                                data-current-rack="{{ $product->rack->rak_kode ?? $product->rack_id ?? '-' }}"
-                                                data-current-gudang="{{ $product->gudang_type }}"
-                                                data-current-qty="{{ $product->qty }}"
-                                                title="Bagi / Pindah Stok ke Rak Lain">
-                                            <i class="feather icon-shuffle f-18"></i>
-                                        </button>
-                                        <a href="{{ route('stock-cards.index', ['gudang_type' => $product->gudang_type, 'rack_id' => $product->rack_id, 'product_id' => $product->supplier_product_id]) }}"
-                                           class="text-primary me-2"
-                                           title="Lihat Kartu Stok Rak & Produk Ini">
-                                            <i class="feather icon-book f-18"></i>
-                                        </a>
-                                        <a href="{{ route('gudang-product.edit', $product->id) }}"
-                                           class="text-success me-2"
-                                           title="Edit Stok & Rak">
-                                            <i class="feather icon-edit f-18"></i>
-                                        </a>
-                                        <button type="button"
-                                                class="btn p-0 border-0 bg-transparent text-danger btn-delete-product"
-                                                data-product-name="{{ $product->id }}"
-                                                data-product-action="{{ route('gudang-product.destroy', $product->id) }}"
-                                                title="Hapus">
-                                            <i class="feather icon-trash-2 f-18"></i>
-                                        </button>
+                                        <div class="d-inline-flex flex-wrap justify-content-end gap-1 align-items-center">
+                                            <span class="badge {{ $product->status === 'stored' ? 'bg-light-success text-success border' : 'bg-light-secondary text-secondary border' }}" title="Status Pemeriksaan Stok">
+                                                <i class="feather icon-check-circle me-1"></i>{{ $product->status === 'stored' ? 'Diperiksa' : ucfirst($product->status ?? 'Pending') }}
+                                            </span>
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-primary py-0 px-2 btn-split-rack"
+                                                    data-id="{{ $product->id }}"
+                                                    data-item-name="{{ $product->supplierProduct->item_name ?? '-' }}"
+                                                    data-sku="{{ $product->supplierProduct->sku ?? '-' }}"
+                                                    data-current-rack="{{ $product->rack->rak_kode ?? $product->rack_id ?? '-' }}"
+                                                    data-current-gudang="{{ $product->gudang_type }}"
+                                                    data-current-qty="{{ $product->qty }}"
+                                                    title="Pindah Gudang Intern / Pindah Rak">
+                                                <i class="feather icon-shuffle me-1"></i>Pindah Rak
+                                            </button>
+                                            <a href="{{ route('stock-cards.index', ['gudang_type' => $product->gudang_type, 'rack_id' => $product->rack_id, 'product_id' => $product->supplier_product_id]) }}"
+                                               class="btn btn-sm btn-outline-info py-0 px-2"
+                                               title="Lihat Kartu Stok Rak & Produk Ini">
+                                                <i class="feather icon-book me-1"></i>Kartu Stok
+                                            </a>
+                                            <a href="{{ route('gudang-product.edit', $product->id) }}"
+                                               class="btn btn-sm btn-outline-success py-0 px-2"
+                                               title="Edit Stok & Rak">
+                                                <i class="feather icon-edit me-1"></i>Edit
+                                            </a>
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-danger py-0 px-2 btn-delete-product"
+                                                    data-product-name="{{ $product->id }}"
+                                                    data-product-action="{{ route('gudang-product.destroy', $product->id) }}"
+                                                    title="Delete">
+                                                <i class="feather icon-trash-2 me-1"></i>Delete
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             @empty

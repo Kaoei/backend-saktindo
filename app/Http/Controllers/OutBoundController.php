@@ -20,7 +20,19 @@ class OutBoundController extends Controller
             'gudangProduct.rack'
         ])->latest()->get();
 
-        return view('outbound.index', compact('outBounds'));
+        $recordedTaskIds = $outBounds->pluck('warehouse_task_id')->filter()->unique()->all();
+
+        $taskOutbounds = WarehouseTask::with([
+            'salesOrder.items',
+            'invoice.salesOrders.items',
+            'invoice.deliveryNote',
+        ])
+            ->whereIn('status', ['process', 'completed'])
+            ->when(!empty($recordedTaskIds), fn ($q) => $q->whereNotIn('id', $recordedTaskIds))
+            ->latest()
+            ->get();
+
+        return view('outbound.index', compact('outBounds', 'taskOutbounds'));
     }
 
     public function create(WarehouseTask $warehouseTask)

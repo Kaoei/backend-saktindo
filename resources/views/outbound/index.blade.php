@@ -92,22 +92,74 @@
 
                                     <td class="text-end">
                                         <a href="{{ route('outbound.print', $outBound->id) }}"
-                                           class="text-primary me-2"
+                                           class="btn btn-sm btn-outline-primary me-1"
                                            title="Print">
-                                            <i class="feather icon-printer f-18"></i>
+                                            <i class="feather icon-printer me-1"></i>Print
                                         </a>
 
                                         <button type="button"
-                                                class="btn p-0 border-0 bg-transparent text-danger btn-delete-outbound"
+                                                class="btn btn-sm btn-outline-danger btn-delete-outbound"
                                                 data-outbound-name="{{ $outBound->id }}"
                                                 data-outbound-action="{{ route('outbound.destroy', $outBound->id) }}"
                                                 title="Hapus">
-                                            <i class="feather icon-trash-2 f-18"></i>
+                                            <i class="feather icon-trash-2 me-1"></i>Hapus
                                         </button>
                                     </td>
                                 </tr>
                             @empty
                             @endforelse
+                            @foreach(($taskOutbounds ?? collect()) as $task)
+                                @php
+                                    $items = $task->ordered_items;
+                                    $firstItem = $items->first();
+                                    $totalQty = $items->sum('quantity');
+                                    $rackList = $items->pluck('rack_id')->filter()->unique()->implode(', ');
+                                @endphp
+                                <tr>
+                                    <td><span class="badge bg-light text-dark border">Task / SJ</span></td>
+                                    <td>
+                                        <strong>{{ $task->id }}</strong>
+                                        @if($task->invoice?->deliveryNote)
+                                            <br><small class="text-muted">{{ $task->invoice->deliveryNote->delivery_note_number }}</small>
+                                        @endif
+                                    </td>
+                                    <td>
+                                        {{ $firstItem->product_name ?? '-' }}
+                                        @if($items->count() > 1)
+                                            <span class="badge bg-light text-primary border ms-1">+{{ $items->count() - 1 }} item</span>
+                                        @endif
+                                        <br>
+                                        <small class="text-muted">SO: {{ $task->sales_order_id ?? '-' }} | Inv: {{ $task->invoice->invoice_number ?? '-' }}</small>
+                                    </td>
+                                    <td>{{ $rackList ?: '-' }}</td>
+                                    <td>{{ number_format((float) $totalQty, 0, ',', '.') }}</td>
+                                    <td>{{ optional($task->updated_at ?? $task->created_at)->format('d M Y') }}</td>
+                                    <td>
+                                        <span class="badge bg-info text-white">Task Gudang</span>
+                                    </td>
+                                    <td>
+                                        @if ($task->status == 'completed')
+                                            <span class="badge bg-success">Completed</span>
+                                        @else
+                                            <span class="badge bg-warning text-dark">Process</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-end">
+                                        @if ($task->status == 'process')
+                                            <a href="{{ route('outbound.create', $task->id) }}"
+                                               class="btn btn-sm btn-success me-1"
+                                               title="Proses Barang Keluar">
+                                                <i class="feather icon-package me-1"></i>Keluar
+                                            </a>
+                                        @endif
+                                        <a href="{{ route('warehouse-task.print', $task->id) }}"
+                                           class="btn btn-sm btn-outline-primary"
+                                           title="Print Checklist">
+                                            <i class="feather icon-printer me-1"></i>Print
+                                        </a>
+                                    </td>
+                                </tr>
+                            @endforeach
                         </tbody>
                     </table>
                 </div>
