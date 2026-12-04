@@ -48,7 +48,7 @@
                                 <span class="pc-micon">
                                     <i class="material-icons-two-tone">settings</i>
                                 </span>
-                                <span class="pc-mtext">Barang Masuk</span>
+                                <span class="pc-mtext">Persediaan</span>
                                 <span class="pc-arrow">
                                     <i class="material-icons-two-tone text-white">chevron_right</i>
                                 </span>

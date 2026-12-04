@@ -15,8 +15,13 @@
 @endif
 
 <div class="card border-0 shadow-sm">
-    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-        <h5 class="card-title mb-0 fw-semibold">Daftar Purchase Order ke Supplier</h5>
+    <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div class="d-flex flex-wrap align-items-center gap-2">
+            <h5 class="card-title mb-0 fw-semibold">Daftar Purchase Order ke Supplier</h5>
+            <button type="button" id="btn-print-selected-po" class="btn btn-sm btn-outline-dark fw-semibold" disabled>
+                <i class="feather icon-printer me-1"></i> Print Faktur Terpilih (<span id="selected-po-count">0</span>)
+            </button>
+        </div>
         <a href="{{ route('supplier-po.create') }}" class="btn btn-primary d-flex align-items-center">
             <span class="material-icons-two-tone text-white me-1">add</span>
             Buat PO Supplier
@@ -27,6 +32,9 @@
             <table class="table table-hover align-middle mb-0">
                 <thead class="table-light">
                     <tr>
+                        <th class="text-center" style="width: 36px;">
+                            <input type="checkbox" id="select-all-supplier-po" class="form-check-input" title="Pilih semua PO Supplier">
+                        </th>
                         <th>No. PO</th>
                         <th>No. Referensi</th>
                         <th>Supplier</th>
@@ -39,6 +47,13 @@
                 <tbody>
                     @forelse($supplierPos as $po)
                         <tr>
+                            <td class="text-center">
+                                <input type="checkbox"
+                                       class="form-check-input supplier-po-checkbox"
+                                       value="{{ $po->id }}"
+                                       data-invoice-url="{{ route('supplier-po.invoice', $po->id) }}"
+                                       aria-label="Pilih {{ $po->po_number }}">
+                            </td>
                             <td class="fw-semibold">{{ $po->po_number }}</td>
                             <td>
                                 @if($po->reference_number)
@@ -100,7 +115,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center text-muted py-4">Belum ada Purchase Order Supplier.</td>
+                            <td colspan="8" class="text-center text-muted py-4">Belum ada Purchase Order Supplier.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -114,3 +129,36 @@
     </div>
 </div>
 @endsection
+
+@push('scripts')
+<script>
+    $(function () {
+        function updatePoSelection() {
+            const checked = $('.supplier-po-checkbox:checked');
+            $('#selected-po-count').text(checked.length);
+            $('#btn-print-selected-po').prop('disabled', checked.length === 0);
+        }
+
+        $(document).on('change', '.supplier-po-checkbox', function () {
+            if (!$(this).is(':checked')) {
+                $('#select-all-supplier-po').prop('checked', false);
+            }
+            updatePoSelection();
+        });
+
+        $('#select-all-supplier-po').on('change', function () {
+            $('.supplier-po-checkbox').prop('checked', $(this).is(':checked'));
+            updatePoSelection();
+        });
+
+        $('#btn-print-selected-po').on('click', function () {
+            $('.supplier-po-checkbox:checked').each(function () {
+                const url = $(this).data('invoice-url');
+                if (url) {
+                    window.open(url, '_blank');
+                }
+            });
+        });
+    });
+</script>
+@endpush

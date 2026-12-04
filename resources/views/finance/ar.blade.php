@@ -26,14 +26,46 @@
         @endif
 
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Piutang Customer</h5>
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Piutang Customer</h5>
+                    <button type="button" id="btn-open-batch-payment" class="btn btn-sm btn-success text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#batchPaymentModal" data-toggle="modal" data-target="#batchPaymentModal" disabled>
+                        <i class="feather icon-check-square me-1"></i> Pelunasan Sekaligus (<span id="selected-ar-count">0</span>)
+                    </button>
+                </div>
+                <form method="GET" action="{{ route('finance.ar') }}" class="d-flex flex-wrap align-items-center gap-2">
+                    <input type="text" name="search" value="{{ request('search') }}" class="form-control form-control-sm" style="width: 190px;" placeholder="Cari invoice / customer...">
+                    <select name="tax_type" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                        <option value="">Semua Entitas</option>
+                        <option value="js" @selected(request('tax_type') === 'js')>JS</option>
+                        <option value="sjb" @selected(request('tax_type') === 'sjb')>Semua SJB</option>
+                        <option value="sjb_pajak" @selected(request('tax_type') === 'sjb_pajak')>SJB Pajak</option>
+                        <option value="sjb_non_pajak" @selected(request('tax_type') === 'sjb_non_pajak')>SJB Non Pajak</option>
+                    </select>
+                    <select name="status" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                        <option value="">Aktif (Belum &amp; Lunas)</option>
+                        <option value="outstanding" @selected(request('status') === 'outstanding')>Outstanding</option>
+                        <option value="paid" @selected(request('status') === 'paid')>Lunas</option>
+                        <option value="cancelled" @selected(request('status') === 'cancelled')>Dibatalkan / Dialihkan</option>
+                    </select>
+                    <div class="form-check form-check-inline mb-0 ms-1">
+                        <input class="form-check-input" type="checkbox" id="filter-revised-only" name="revised_only" value="1" @checked(request()->boolean('revised_only')) onchange="this.form.submit()">
+                        <label class="form-check-label small" for="filter-revised-only">Sudah Diubah</label>
+                    </div>
+                    <button type="submit" class="btn btn-sm btn-primary">Filter</button>
+                    @if(request()->hasAny(['search', 'tax_type', 'status', 'revised_only']))
+                        <a href="{{ route('finance.ar') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+                    @endif
+                </form>
             </div>
             <div class="card-body">
                 <div class="table-responsive">
                     <table id="ar-table" class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
+                                <th class="text-center" style="width: 36px;">
+                                    <input type="checkbox" id="select-all-ar-invoices" class="form-check-input" title="Pilih semua piutang belum lunas">
+                                </th>
                                 <th>No. Invoice</th>
                                 <th>Customer</th>
                                 <th>Tgl Invoice</th>
@@ -47,8 +79,54 @@
                         </thead>
                         <tbody>
                             @forelse($invoices as $invoice)
+                                @php
+                                    $canBatchPay = $invoice->status !== 'paid' && $invoice->status !== 'cancelled' && (float) $invoice->outstanding_amount > 0;
+                                    $isNearbyOrder = ($invoice->salesOrder?->sales_type === 'nearby_store');
+                                    $entityLabel = $isNearbyOrder
+                                        ? ($invoice->tax_type === 'sjb_pajak' ? 'NEARBY PAJAK' : 'NEARBY NON PAJAK')
+                                        : strtoupper(str_replace('_', ' ', (string) $invoice->tax_type));
+                                @endphp
                                 <tr>
-                                    <td class="fw-semibold">{{ $invoice->invoice_number }}</td>
+                                    <td class="text-center">
+                                        @if($canBatchPay)
+                                            <input type="checkbox"
+                                                   class="form-check-input ar-invoice-checkbox"
+                                                   value="{{ $invoice->id }}"
+                                                   data-number="{{ $invoice->invoice_number }}"
+                                                   data-customer="{{ $invoice->salesOrder->customer_name ?? '-' }}"
+                                                   data-outstanding="{{ (float) $invoice->outstanding_amount }}"
+                                                   aria-label="Pilih {{ $invoice->invoice_number }}">
+                                        @else
+                                            <span class="text-muted">-</span>
+                                        @endif
+                                    </td>
+                                    <td>
+                                        <div class="d-flex flex-wrap align-items-center gap-1">
+                                            <a href="{{ route('finance.showPiutang', $invoice->id) }}" class="fw-semibold text-primary text-decoration-none">
+                                                {{ $invoice->invoice_number }}
+                                            </a>
+                                            <span class="badge {{ str_starts_with((string) $invoice->tax_type, 'sjb') ? 'bg-primary' : 'bg-info text-dark' }}" style="font-size: 9px;">
+                                                {{ $entityLabel }}
+                                            </span>
+                                            @if(($invoice->invoice_type ?? '') === 'gabungan')
+                                                <span class="badge bg-secondary" style="font-size: 9px;">GABUNGAN</span>
+                                            @endif
+                                            @if($invoice->is_revised)
+                                                <span
+                                                    class="badge bg-warning text-dark"
+                                                    style="font-size: 9px;"
+                                                    title="Diubah {{ $invoice->revised_at ? $invoice->revised_at->format('d/m/Y H:i') : '' }} oleh {{ $invoice->revised_by ?? 'Admin' }}{{ $invoice->revision_note ? ' — ' . $invoice->revision_note : '' }}"
+                                                >
+                                                    Sudah Diubah{{ ($invoice->revision_count ?? 0) > 1 ? ' (' . $invoice->revision_count . 'x)' : '' }}
+                                                </span>
+                                            @endif
+                                        </div>
+                                        @if(!empty($invoice->transferred_from_display))
+                                            <div class="small text-muted mt-1" title="Pindahan dari: {{ $invoice->transferred_from_display }}">
+                                                Dari JS: {{ \Illuminate\Support\Str::limit($invoice->transferred_from_display, 42) }}
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td>{{ $invoice->salesOrder->customer_name ?? '-' }}</td>
                                     <td>{{ \Carbon\Carbon::parse($invoice->invoice_date)->format('d/m/Y') }}</td>
                                     <td>{{ $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('d/m/Y') : '-' }}</td>
@@ -65,8 +143,19 @@
                                         @endif
                                     </td>
                                     <td class="text-center">
-                                        <div class="d-flex justify-content-center gap-1">
-                                            @if($invoice->status !== 'paid' && $invoice->outstanding_amount > 0)
+                                        <div class="d-flex flex-wrap justify-content-center gap-1">
+                                            <a href="{{ route('finance.showPiutang', $invoice->id) }}" class="btn btn-sm btn-outline-secondary" title="Detail Piutang">
+                                                <i class="feather icon-eye"></i>
+                                            </a>
+                                            <a href="{{ route('finance.invoices.print', $invoice->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Print Invoice (PDF)">
+                                                <i class="feather icon-printer"></i> Invoice
+                                            </a>
+                                            @if((float) $invoice->paid_amount > 0 || $invoice->status === 'paid')
+                                                <a href="{{ route('finance.invoices.receipt', $invoice->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan (PDF)">
+                                                    <i class="feather icon-file-text"></i> Bukti
+                                                </a>
+                                            @endif
+                                            @if($invoice->status !== 'paid' && $invoice->status !== 'cancelled' && $invoice->outstanding_amount > 0)
                                                 <button type="button" class="btn btn-sm btn-success btn-pay text-white" 
                                                         data-id="{{ $invoice->id }}" 
                                                         data-number="{{ $invoice->invoice_number }}" 
@@ -87,17 +176,15 @@
                                                         data-email="{{ $invoice->salesOrder?->customer?->email ?? '' }}"
                                                         data-action="{{ route('finance.invoices.send-email', $invoice->id) }}"
                                                         title="Kirim Tagihan by Email">
-                                                    <i class="feather icon-mail"></i> Email
+                                                    <i class="feather icon-mail"></i>
                                                 </button>
-                                            @else
-                                                <button class="btn btn-sm btn-outline-secondary" disabled>Lunas</button>
                                             @endif
                                         </div>
                                     </td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="9" class="text-center text-muted py-4">Tidak ada data piutang ditemukan.</td>
+                                    <td colspan="10" class="text-center text-muted py-4">Tidak ada data piutang ditemukan.</td>
                                 </tr>
                             @endforelse
                         </tbody>
@@ -253,6 +340,98 @@
         </div>
     </div>
 </div>
+<!-- Modal Pelunasan Piutang Sekaligus (Batch Payment) -->
+<div class="modal fade" id="batchPaymentModal" tabindex="-1" aria-labelledby="batchPaymentModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form id="arBatchPaymentForm" action="{{ route('finance.payment.batch') }}" method="POST" class="modal-content">
+            @csrf
+            <div id="batch-ar-hidden-inputs"></div>
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title text-white fw-semibold" id="batchPaymentModalLabel">
+                    <i class="feather icon-check-square me-1"></i> Pelunasan Piutang Sekaligus (<span id="batch-modal-count">0</span> Invoice)
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-light border mb-3">
+                    <div class="fw-semibold text-dark mb-1">Daftar Invoice yang Akan Dilunasi:</div>
+                    <div id="batch-modal-list" class="small text-secondary">Belum ada invoice dipilih.</div>
+                    <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">
+                        <span class="fw-semibold">Total Pelunasan Gabungan:</span>
+                        <span class="fs-5 fw-bold text-success" id="batch-modal-total">Rp 0</span>
+                    </div>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Tanggal Pembayaran <span class="text-danger">*</span></label>
+                        <input type="date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
+                        <select name="method" id="batch-payment-method" class="form-select" required>
+                            <option value="transfer_bank">Transfer Bank</option>
+                            <option value="cash">Tunai / Cash</option>
+                            <option value="qris">QRIS</option>
+                            <option value="giro">Giro / Cheque</option>
+                        </select>
+                    </div>
+
+                    <div id="batch-giro-fields" class="col-12" style="display: none;">
+                        <div class="card bg-light border p-3 mb-0">
+                            <h6 class="mb-2 fw-bold text-primary">Detail Warkat Giro</h6>
+                            <div class="row g-2">
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold">Nama Bank <span class="text-danger">*</span></label>
+                                    <input type="text" name="bank_name" id="batch-giro-bank" class="form-control form-control-sm" placeholder="Contoh: BCA / Mandiri">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold">No. Bilyet Giro <span class="text-danger">*</span></label>
+                                    <input type="text" name="giro_number" id="batch-giro-number" class="form-control form-control-sm" placeholder="Nomor Bilyet Giro">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold">Tgl Jatuh Tempo Giro <span class="text-danger">*</span></label>
+                                    <input type="date" name="giro_due_date" id="batch-giro-due-date" class="form-control form-control-sm" value="{{ date('Y-m-d', strtotime('+30 days')) }}">
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label small fw-semibold">Status Giro</label>
+                                    <select name="giro_status" class="form-select form-select-sm">
+                                        <option value="pending">Pending (Menunggu Jatuh Tempo)</option>
+                                        <option value="cleared">Cleared (Langsung Cair)</option>
+                                        <option value="rejected">Rejected (Ditolak)</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Rekening Penerimaan <span class="text-danger">*</span></label>
+                        <select name="receiving_account" class="form-select" required>
+                            <option value="sjb">SJB (Mandiri / Bank Rekening SJB)</option>
+                            <option value="js">JS (BCA / Bank Rekening JS)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Nomor Referensi (Opsional)</label>
+                        <input type="text" name="reference_number" class="form-control" placeholder="No. Transfer / Bukti Setor">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold">Catatan (Opsional)</label>
+                        <textarea name="notes" class="form-control" rows="2" placeholder="Catatan pelunasan batch"></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">Batal</button>
+                <button type="submit" id="btn-submit-batch-payment" class="btn btn-success fw-semibold">
+                    <i class="feather icon-check-circle me-1"></i> Proses Pelunasan Sekaligus
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 @endsection
 
 @push('scripts')
@@ -263,13 +442,75 @@
             if ($('#ar-table').length) {
                 $('#ar-table').DataTable({
                     pageLength: 10,
-                    order: [[2, 'desc']],
+                    order: [[3, 'desc']],
                     language: { emptyTable: 'Tidak ada data piutang ditemukan.' },
                     columnDefs: [
-                        { orderable: false, searchable: false, targets: [8] }
+                        { orderable: false, searchable: false, targets: [0, 9] }
                     ]
                 });
             }
+
+            // Batch multi-select pelunasan piutang
+            const selectedAr = new Map();
+            const fmtRp = (v) => 'Rp ' + Math.round(v || 0).toLocaleString('id-ID');
+
+            function refreshBatchUI() {
+                const count = selectedAr.size;
+                $('#selected-ar-count').text(count);
+                $('#batch-modal-count').text(count);
+                $('#btn-open-batch-payment').prop('disabled', count === 0);
+
+                const $hidden = $('#batch-ar-hidden-inputs').empty();
+                let total = 0;
+                const rows = [];
+
+                selectedAr.forEach(function (item, id) {
+                    total += item.outstanding;
+                    $hidden.append($('<input>', { type: 'hidden', name: 'invoice_ids[]', value: id }));
+                    rows.push(
+                        '<div class="d-flex justify-content-between py-1 border-bottom">' +
+                        '<span><strong>' + $('<div>').text(item.number).html() + '</strong> &mdash; ' + $('<div>').text(item.customer).html() + '</span>' +
+                        '<span class="fw-semibold text-danger">' + fmtRp(item.outstanding) + '</span>' +
+                        '</div>'
+                    );
+                });
+
+                $('#batch-modal-list').html(rows.length ? rows.join('') : 'Belum ada invoice dipilih.');
+                $('#batch-modal-total').text(fmtRp(total));
+            }
+
+            $(document).on('change', '.ar-invoice-checkbox', function () {
+                const $cb = $(this);
+                const id = String($cb.val());
+                if ($cb.is(':checked')) {
+                    selectedAr.set(id, {
+                        number: $cb.data('number') || id,
+                        customer: $cb.data('customer') || '-',
+                        outstanding: parseFloat($cb.data('outstanding')) || 0,
+                    });
+                } else {
+                    selectedAr.delete(id);
+                    $('#select-all-ar-invoices').prop('checked', false);
+                }
+                refreshBatchUI();
+            });
+
+            $('#select-all-ar-invoices').on('change', function () {
+                const checked = $(this).is(':checked');
+                $('.ar-invoice-checkbox').each(function () {
+                    $(this).prop('checked', checked).trigger('change');
+                });
+            });
+
+            $('#batch-payment-method').on('change', function () {
+                const isGiro = $(this).val() === 'giro';
+                $('#batch-giro-fields').toggle(isGiro);
+                $('#batch-giro-bank, #batch-giro-number, #batch-giro-due-date').prop('required', isGiro);
+            });
+
+            $('#arBatchPaymentForm').on('submit', function () {
+                $('#btn-submit-batch-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
+            });
 
             function toggleArGiro() {
                 if ($('#ar-modal-payment-method').val() === 'giro') {

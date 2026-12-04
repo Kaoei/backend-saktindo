@@ -129,6 +129,7 @@ Route::middleware('auth')->group(function () {
         Route::post('/{salesOrder}/stock-check', [SalesFinanceController::class, 'checkStock'])->middleware('permission:sales_finance.edit')->name('stock-check');
         Route::post('/{salesOrder}/stock-approve', [SalesFinanceController::class, 'approveStock'])->middleware('permission:sales_finance.edit')->name('stock-approve');
         Route::post('/{salesOrder}/transfer-transaction', [SalesFinanceController::class, 'transferTransaction'])->middleware('permission:sales_finance.edit')->name('transfer-transaction');
+        Route::post('/invoices/transfer-merge-js-to-sjb', [SalesFinanceController::class, 'transferMergeJsToSjb'])->middleware('permission:sales_finance.edit')->name('invoices.transfer-merge-js-to-sjb');
         Route::post('/invoices/{invoice}/faktur-pajak', [SalesFinanceController::class, 'updateFakturPajak'])->middleware('permission:sales_finance.edit')->name('invoices.update-faktur');
         Route::post('/{salesOrder}/invoice', [SalesFinanceController::class, 'generateInvoice'])->middleware('permission:sales_finance.create')->name('invoice.generate');
         Route::post('/{salesOrder}/proforma-invoice', [SalesFinanceController::class, 'generateProformaInvoice'])->middleware('permission:sales_finance.create')->name('proforma.generate');
@@ -154,9 +155,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/receivables', [FinanceController::class, 'receivables'])->name('receivables');
         Route::get('/receivables/{invoice}', [FinanceController::class, 'showPiutang'])->name('showPiutang');
         Route::get('/invoices/{invoice}', [FinanceController::class, 'showPiutang'])->name('show');
+        Route::get('/invoices/{invoice}/print', [FinanceController::class, 'printInvoice'])->name('invoices.print');
+        Route::get('/invoices/{invoice}/receipt', [FinanceController::class, 'printReceipt'])->name('invoices.receipt');
+        Route::get('/payments/{payment}/receipt', [FinanceController::class, 'printPaymentReceipt'])->name('payments.receipt');
         Route::get('/receivables/{invoice}/payment', [FinanceController::class, 'paymentForm'])->name('payment.form');
         Route::get('/ap', [FinanceController::class, 'ap'])->name('ap');
         Route::get('/ap/{supplierPo}', [FinanceController::class, 'showHutang'])->name('ap.show');
+        Route::post('/payment-batch', [FinanceController::class, 'storeBatchPayment'])->name('payment.batch');
         Route::post('/payment/{invoice?}', [FinanceController::class, 'storePayment'])->name('payment.store');
         Route::post('/invoices/{invoice}/send-email', [FinanceController::class, 'sendInvoiceEmail'])->name('invoices.send-email');
         Route::get('/report', [FinanceController::class, 'report'])->name('report');

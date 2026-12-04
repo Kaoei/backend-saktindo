@@ -157,11 +157,12 @@
             </div>
             <div class="modal-body p-0">
                 <table class="table table-striped mb-0">
-                    <thead><tr><th>No. Invoice</th><th>Tgl Jatuh Tempo</th><th class="text-end">Sisa Piutang</th></tr></thead>
+                    <thead><tr><th>No. Invoice</th><th>Nama Customer</th><th>Tgl Jatuh Tempo</th><th class="text-end">Sisa Piutang</th></tr></thead>
                     <tbody>
                         @foreach($dueAR as $inv)
                             <tr>
                                 <td>{{ $inv->invoice_number }}</td>
+                                <td>{{ $inv->salesOrder?->customer_name ?? $inv->salesOrder?->customer?->nama_customer ?? '-' }}</td>
                                 <td>{{ $inv->due_date ? $inv->due_date->format('d/m/Y') : '-' }}</td>
                                 <td class="text-end fw-bold text-danger">Rp {{ number_format($inv->outstanding_amount, 0, ',', '.') }}</td>
                             </tr>

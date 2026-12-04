@@ -375,20 +375,49 @@
                 </div>
 
 
-                @if(auth()->user()?->hasPermission('sales_finance.create'))
-
-                    <a
-                        href="{{ route('sales-finance.create') }}"
-                        class="btn btn-primary"
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button
+                        type="button"
+                        id="btn-print-selected-invoices"
+                        class="btn btn-outline-dark fw-semibold"
+                        disabled
+                        title="Cetak semua invoice yang dicentang"
                     >
-                        <i class="material-icons-two-tone text-white">
-                            add_shopping_cart
-                        </i>
+                        <i class="feather icon-printer me-1"></i>
+                        Print Terpilih (<span id="selected-print-count">0</span>)
+                    </button>
 
-                        Input SO
-                    </a>
+                    @if(($scope ?? '') === 'js' && auth()->user()?->hasPermission('sales_finance.edit'))
+                        <button
+                            type="button"
+                            id="btn-open-transfer-merge-sjb"
+                            class="btn btn-warning text-dark fw-semibold"
+                            data-bs-toggle="modal"
+                            data-bs-target="#transferMergeJsToSjbModal"
+                            data-toggle="modal"
+                            data-target="#transferMergeJsToSjbModal"
+                            disabled
+                        >
+                            <i class="feather icon-repeat me-1"></i>
+                            Pindah &amp; Gabung ke SJB (<span id="selected-js-count">0</span>)
+                        </button>
+                    @endif
 
-                @endif
+                    @if(auth()->user()?->hasPermission('sales_finance.create'))
+
+                        <a
+                            href="{{ route('sales-finance.create') }}"
+                            class="btn btn-primary"
+                        >
+                            <i class="material-icons-two-tone text-white">
+                                add_shopping_cart
+                            </i>
+
+                            Input SO
+                        </a>
+
+                    @endif
+                </div>
 
             </div>
 
@@ -412,6 +441,44 @@
 
                 @endif
 
+                @if(session('error'))
+
+                    <div
+                        class="alert alert-danger alert-dismissible fade show"
+                        role="alert"
+                    >
+                        {{ session('error') }}
+
+                        <button
+                            type="button"
+                            class="btn-close"
+                            data-bs-dismiss="alert"
+                        ></button>
+                    </div>
+
+                @endif
+
+                @if($errors->any())
+
+                    <div
+                        class="alert alert-danger alert-dismissible fade show"
+                        role="alert"
+                    >
+                        <ul class="mb-0 ps-3">
+                            @foreach($errors->all() as $err)
+                                <li>{{ $err }}</li>
+                            @endforeach
+                        </ul>
+
+                        <button
+                            type="button"
+                            class="btn-close"
+                            data-bs-dismiss="alert"
+                        ></button>
+                    </div>
+
+                @endif
+
 
                 <div class="table-responsive">
 
@@ -423,6 +490,15 @@
                         <thead>
 
                             <tr>
+
+                                <th class="text-center" style="width: 36px;">
+                                    <input
+                                        type="checkbox"
+                                        id="select-all-js-invoices"
+                                        class="form-check-input"
+                                        title="Pilih semua invoice"
+                                    >
+                                </th>
 
                                 <th>Sales Order</th>
 
@@ -567,6 +643,32 @@
 
 
                             <tr>
+
+                                @php
+                                    $canSelectInvoice = $invoice
+                                        && ($invoice->status !== 'cancelled')
+                                        && empty($invoice->merged_into_invoice_id);
+                                    $isNearbyOrder = ($order->sales_type === 'nearby_store');
+                                @endphp
+                                <td class="align-middle text-center">
+                                    @if($canSelectInvoice)
+                                        <input
+                                            type="checkbox"
+                                            class="form-check-input js-invoice-checkbox"
+                                            value="{{ $invoice->id }}"
+                                            data-tax-type="{{ $invoice->tax_type }}"
+                                            data-invoice-number="{{ $invoice->invoice_number }}"
+                                            data-customer-id="{{ $order->customer_id }}"
+                                            data-customer-name="{{ $order->customer_name }}"
+                                            data-subtotal="{{ (float) $invoice->subtotal }}"
+                                            data-grand-total="{{ (float) $invoice->grand_total }}"
+                                            data-print-url="{{ route('finance.invoices.print', $invoice->id) }}"
+                                            aria-label="Pilih Invoice {{ $invoice->invoice_number }}"
+                                        >
+                                    @else
+                                        <span class="text-muted" title="Belum ada invoice aktif">-</span>
+                                    @endif
+                                </td>
 
                                 <td class="align-middle">
 
@@ -756,12 +858,32 @@
 
                                         <div class="d-flex flex-column">
 
-                                            <span
-                                                class="badge bg-light-success text-success mb-1"
-                                                style="width: fit-content;"
-                                            >
-                                                Invoice Gabungan
-                                            </span>
+                                            <div class="d-flex flex-wrap align-items-center gap-1 mb-1">
+                                                <span
+                                                    class="badge bg-light-success text-success"
+                                                    style="width: fit-content;"
+                                                >
+                                                    Invoice Gabungan
+                                                </span>
+                                                <span class="badge {{ str_starts_with((string) $combinedInvoice->tax_type, 'sjb') ? 'bg-primary' : 'bg-info text-dark' }}" style="font-size: 9px;">
+                                                    {{ strtoupper(str_replace('_', ' ', (string) $combinedInvoice->tax_type)) }}
+                                                </span>
+                                                @if($combinedInvoice->is_revised)
+                                                    <span
+                                                        class="badge bg-warning text-dark"
+                                                        style="font-size: 10px;"
+                                                        title="Diubah {{ $combinedInvoice->revised_at ? $combinedInvoice->revised_at->format('d/m/Y H:i') : '' }} oleh {{ $combinedInvoice->revised_by ?? 'Admin' }}{{ $combinedInvoice->revision_note ? ' — ' . $combinedInvoice->revision_note : '' }}"
+                                                    >
+                                                        Sudah Diubah{{ ($combinedInvoice->revision_count ?? 0) > 1 ? ' (' . $combinedInvoice->revision_count . 'x)' : '' }}
+                                                    </span>
+                                                @endif
+                                            </div>
+
+                                            @if(!empty($combinedInvoice->transferred_from_display))
+                                                <span class="badge bg-light-warning text-dark mb-1" style="font-size: 10px; width: fit-content;" title="Pindahan &amp; gabungan dari: {{ $combinedInvoice->transferred_from_display }}">
+                                                    <i class="feather icon-repeat me-1"></i>Dari JS: {{ \Illuminate\Support\Str::limit($combinedInvoice->transferred_from_display, 38) }}
+                                                </span>
+                                            @endif
 
 
                                             <a
@@ -826,7 +948,7 @@
                                             </span>
                                         @endif
 
-                                        <div class="d-flex align-items-center gap-1">
+                                        <div class="d-flex flex-wrap align-items-center gap-1">
                                             <a
                                                 href="{{ route('sales-finance.show', $order) }}"
                                                 class="fw-semibold text-primary"
@@ -834,8 +956,20 @@
                                                 {{ $normalInvoice->invoice_number }}
                                             </a>
                                             <span class="badge {{ str_starts_with($normalInvoice->tax_type, 'sjb') ? 'bg-primary' : 'bg-info text-dark' }}" style="font-size: 9px;">
-                                                {{ strtoupper(str_replace('_', ' ', $normalInvoice->tax_type)) }}
+                                                {{ $isNearbyOrder
+                                                    ? ($normalInvoice->tax_type === 'sjb_pajak' ? 'NEARBY PAJAK' : 'NEARBY NON PAJAK')
+                                                    : strtoupper(str_replace('_', ' ', $normalInvoice->tax_type))
+                                                }}
                                             </span>
+                                            @if($normalInvoice->is_revised)
+                                                <span
+                                                    class="badge bg-warning text-dark"
+                                                    style="font-size: 10px;"
+                                                    title="Diubah {{ $normalInvoice->revised_at ? $normalInvoice->revised_at->format('d/m/Y H:i') : '' }} oleh {{ $normalInvoice->revised_by ?? 'Admin' }}{{ $normalInvoice->revision_note ? ' — ' . $normalInvoice->revision_note : '' }}"
+                                                >
+                                                    Sudah Diubah{{ ($normalInvoice->revision_count ?? 0) > 1 ? ' (' . $normalInvoice->revision_count . 'x)' : '' }}
+                                                </span>
+                                            @endif
                                         </div>
 
 
@@ -923,7 +1057,15 @@
                                     </a>
 
 
-                                    @if(auth()->user()?->hasPermission('sales_finance.edit') && !in_array($order->order_status, ['invoiced', 'completed']) && empty($order->invoice_id))
+                                    @php
+                                        $isOrderInvoiced = in_array($order->order_status, ['invoiced', 'completed'], true) || !empty($order->invoice_id);
+                                        $isSuperAdminUser = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
+                                        $canEditThisOrder = $isOrderInvoiced
+                                            ? $isSuperAdminUser
+                                            : (bool) auth()->user()?->hasPermission('sales_finance.edit');
+                                    @endphp
+
+                                    @if($canEditThisOrder)
 
                                         <a
                                             href="{{ route('sales-finance.edit', $order) }}"
@@ -959,6 +1101,85 @@
 
 </div>
 
+@if(($scope ?? '') === 'js' && auth()->user()?->hasPermission('sales_finance.edit'))
+<!-- Modal Pindah & Gabung Invoice JS ke SJB -->
+<div class="modal fade" id="transferMergeJsToSjbModal" tabindex="-1" aria-labelledby="transferMergeJsToSjbModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form method="POST" action="{{ route('sales-finance.invoices.transfer-merge-js-to-sjb') }}" id="formTransferMergeJsToSjb" class="modal-content">
+            @csrf
+            <div id="transfer-merge-hidden-inputs"></div>
+
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white fw-semibold" id="transferMergeJsToSjbModalLabel">
+                    <i class="feather icon-repeat me-2"></i>Pindah &amp; Gabung Invoice JS ke SJB
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+
+            <div class="modal-body">
+                <div class="alert alert-light border mb-3">
+                    <div class="fw-semibold text-dark mb-1">Invoice JS Terpilih (<span id="modal-js-count">0</span>)</div>
+                    <div id="modal-js-list" class="small text-secondary">Belum ada invoice dipilih.</div>
+                    <div class="d-flex flex-wrap gap-3 mt-2 pt-2 border-top small">
+                        <div>Subtotal Gabungan: <strong id="modal-js-subtotal">Rp 0</strong></div>
+                        <div id="modal-js-ppn-wrap">PPN 11%: <strong id="modal-js-ppn">Rp 0</strong></div>
+                        <div>Estimasi Total SJB: <strong class="text-primary" id="modal-js-grandtotal">Rp 0</strong></div>
+                    </div>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label for="transfer-target-type" class="form-label fw-semibold">Jenis SJB Tujuan <span class="text-danger">*</span></label>
+                        <select name="target_type" id="transfer-target-type" class="form-select" required>
+                            <option value="sjb_pajak">SJB Pajak (PPN 11%)</option>
+                            <option value="sjb_non_pajak">SJB Non Pajak (0%)</option>
+                        </select>
+                    </div>
+
+                    <div class="col-md-6">
+                        <label for="transfer-customer-id" class="form-label fw-semibold">Customer pada Invoice SJB</label>
+                        <select name="customer_id" id="transfer-customer-id" class="form-select">
+                            <option value="">-- Ikuti Customer Invoice Pertama --</option>
+                            @foreach($customers as $customer)
+                                <option value="{{ $customer->id }}">{{ $customer->nama_customer }}</option>
+                            @endforeach
+                        </select>
+                        <small class="text-muted">Admin bebas memilih customer tujuan jika menggabungkan lintas customer.</small>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label for="transfer-invoice-date" class="form-label fw-semibold">Tanggal Invoice SJB <span class="text-danger">*</span></label>
+                        <input type="date" name="invoice_date" id="transfer-invoice-date" class="form-control" value="{{ now()->toDateString() }}" required>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label for="transfer-due-date" class="form-label fw-semibold">Jatuh Tempo (Opsional)</label>
+                        <input type="date" name="due_date" id="transfer-due-date" class="form-control">
+                    </div>
+
+                    <div class="col-md-4" id="transfer-faktur-group">
+                        <label for="transfer-faktur-number" class="form-label fw-semibold">No. Faktur Pajak</label>
+                        <input type="text" name="faktur_number" id="transfer-faktur-number" class="form-control" placeholder="Otomatis jika dikosongkan">
+                    </div>
+
+                    <div class="col-12">
+                        <label for="transfer-reason" class="form-label fw-semibold">Alasan Pemindahan &amp; Penggabungan <span class="text-danger">*</span></label>
+                        <textarea name="reason" id="transfer-reason" class="form-control" rows="2" minlength="5" required placeholder="Contoh: Penggabungan beberapa tagihan JS ke SJB untuk penagihan & pelunasan Finance"></textarea>
+                    </div>
+                </div>
+            </div>
+
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" id="btn-submit-transfer-merge-sjb" class="btn btn-primary fw-semibold">
+                    <i class="feather icon-check-circle me-1"></i>Pindah &amp; Gabung ke SJB
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
+
 @endsection
 
 
@@ -972,12 +1193,11 @@
 <script>
 
     $(function () {
-
         $('#sales-finance-table').DataTable({
 
             pageLength: 10,
 
-            order: [[0, 'desc']],
+            order: [[1, 'desc']],
 
             language: {
                 emptyTable: 'Belum ada data Sales.'
@@ -987,10 +1207,110 @@
                 {
                     orderable: false,
                     searchable: false,
-                    targets: [8]
+                    targets: [0, 9]
                 }
             ]
 
+        });
+
+        const selectedMap = new Map();
+
+        function formatRupiah(num) {
+            return 'Rp ' + Math.round(num || 0).toLocaleString('id-ID');
+        }
+
+        function refreshSelectionUI() {
+            const count = selectedMap.size;
+            $('#selected-print-count').text(count);
+            $('#btn-print-selected-invoices').prop('disabled', count === 0);
+
+            // Hitung khusus invoice JS untuk modal Pindah & Gabung ke SJB
+            let jsCount = 0;
+            const $hidden = $('#transfer-merge-hidden-inputs').empty();
+            let subtotal = 0;
+            const listHtml = [];
+            let firstCustomerId = '';
+
+            selectedMap.forEach(function (item, id) {
+                if (item.taxType === 'js') {
+                    jsCount++;
+                    if (!firstCustomerId && item.customerId) {
+                        firstCustomerId = item.customerId;
+                    }
+                    subtotal += item.subtotal;
+                    $hidden.append($('<input>', { type: 'hidden', name: 'invoice_ids[]', value: id }));
+                    listHtml.push(
+                        '<div class="d-flex justify-content-between py-1 border-bottom">' +
+                        '<span><strong>' + $('<div>').text(item.number).html() + '</strong> &mdash; ' + $('<div>').text(item.customerName).html() + '</span>' +
+                        '<span class="fw-semibold">' + formatRupiah(item.subtotal) + '</span>' +
+                        '</div>'
+                    );
+                }
+            });
+
+            if ($('#btn-open-transfer-merge-sjb').length) {
+                $('#selected-js-count').text(jsCount);
+                $('#modal-js-count').text(jsCount);
+                $('#btn-open-transfer-merge-sjb').prop('disabled', jsCount === 0);
+                $('#modal-js-list').html(listHtml.length ? listHtml.join('') : 'Belum ada invoice dipilih.');
+
+                const isPajak = $('#transfer-target-type').val() === 'sjb_pajak';
+                const ppn = isPajak ? Math.round(subtotal * 0.11) : 0;
+                const grandTotal = subtotal + ppn;
+
+                $('#modal-js-subtotal').text(formatRupiah(subtotal));
+                $('#modal-js-ppn').text(formatRupiah(ppn));
+                $('#modal-js-grandtotal').text(formatRupiah(grandTotal));
+                $('#transfer-faktur-group').toggle(isPajak);
+
+                if (firstCustomerId && !$('#transfer-customer-id').data('userChanged')) {
+                    $('#transfer-customer-id').val(firstCustomerId);
+                }
+            }
+        }
+
+        $(document).on('change', '.js-invoice-checkbox', function () {
+            const $cb = $(this);
+            const id = String($cb.val());
+            if ($cb.is(':checked')) {
+                selectedMap.set(id, {
+                    taxType: String($cb.data('tax-type') || ''),
+                    number: $cb.data('invoice-number') || id,
+                    customerId: String($cb.data('customer-id') || ''),
+                    customerName: $cb.data('customer-name') || '-',
+                    subtotal: parseFloat($cb.data('subtotal')) || 0,
+                    printUrl: $cb.data('print-url') || '',
+                });
+            } else {
+                selectedMap.delete(id);
+                $('#select-all-js-invoices').prop('checked', false);
+            }
+            refreshSelectionUI();
+        });
+
+        $('#select-all-js-invoices').on('change', function () {
+            const checked = $(this).is(':checked');
+            $('.js-invoice-checkbox').each(function () {
+                $(this).prop('checked', checked).trigger('change');
+            });
+        });
+
+        $('#btn-print-selected-invoices').on('click', function () {
+            selectedMap.forEach(function (item) {
+                if (item.printUrl) {
+                    window.open(item.printUrl, '_blank');
+                }
+            });
+        });
+
+        $('#transfer-target-type').on('change', refreshSelectionUI);
+        $('#transfer-customer-id').on('change', function () {
+            $(this).data('userChanged', true);
+        });
+
+        $('#formTransferMergeJsToSjb').on('submit', function () {
+            const $btn = $('#btn-submit-transfer-merge-sjb');
+            $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
         });
 
     });

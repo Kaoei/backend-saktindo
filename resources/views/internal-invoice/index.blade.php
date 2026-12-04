@@ -15,8 +15,13 @@
         @endif
 
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <h5 class="card-title mb-0 fw-semibold">Daftar Invoice Internal (Koreksi Pembetulan Angka)</h5>
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div class="d-flex align-items-center gap-2">
+                    <h5 class="card-title mb-0 fw-semibold">Daftar Invoice Internal (Koreksi Pembetulan Angka)</h5>
+                    <span class="badge bg-light text-dark border" id="internal-selected-badge" style="display: none;">
+                        <span id="selected-internal-count">0</span> terpilih
+                    </span>
+                </div>
                 <a href="{{ route('internal-invoices.create') }}" class="btn btn-primary btn-sm">
                     Buat Invoice Internal
                 </a>
@@ -26,6 +31,9 @@
                     <table class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
+                                <th class="text-center" style="width: 36px;">
+                                    <input type="checkbox" id="select-all-internal-invoices" class="form-check-input" title="Pilih semua Invoice Internal">
+                                </th>
                                 <th>No. Invoice</th>
                                 <th>Dari Toko</th>
                                 <th>Ke Toko</th>
@@ -38,6 +46,9 @@
                         <tbody>
                             @forelse($internalInvoices as $invoice)
                                 <tr>
+                                    <td class="text-center">
+                                        <input type="checkbox" class="form-check-input internal-invoice-checkbox" value="{{ $invoice->id }}" aria-label="Pilih {{ $invoice->id }}">
+                                    </td>
                                     <td class="fw-semibold">{{ $invoice->id }}</td>
                                     <td><span class="badge bg-light-info text-dark">{{ strtoupper($invoice->from_store) }}</span></td>
                                     <td><span class="badge bg-light-primary">{{ strtoupper($invoice->to_store) }}</span></td>
@@ -54,7 +65,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="7" class="text-center text-muted py-4">Tidak ada data invoice internal ditemukan.</td>
+                                    <td colspan="8" class="text-center text-muted py-4">Tidak ada data invoice internal ditemukan.</td>
                                 </tr>
                             @endforelse
                         </tbody>
@@ -68,3 +79,25 @@
     </div>
 </div>
 @endsection
+
+@push('scripts')
+<script>
+    $(function () {
+        function refreshInternalCount() {
+            const count = $('.internal-invoice-checkbox:checked').length;
+            $('#selected-internal-count').text(count);
+            $('#internal-selected-badge').toggle(count > 0);
+        }
+        $(document).on('change', '.internal-invoice-checkbox', function () {
+            if (!$(this).is(':checked')) {
+                $('#select-all-internal-invoices').prop('checked', false);
+            }
+            refreshInternalCount();
+        });
+        $('#select-all-internal-invoices').on('change', function () {
+            $('.internal-invoice-checkbox').prop('checked', $(this).is(':checked'));
+            refreshInternalCount();
+        });
+    });
+</script>
+@endpush

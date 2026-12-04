@@ -7,14 +7,43 @@
 
 @section('content')
 
+@if(session('status') || session('success'))
+    <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-3" role="alert">
+        {{ session('status') ?? session('success') }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+@endif
+
+@if(session('error'))
+    <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-3" role="alert">
+        {{ session('error') }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+@endif
+
 <div class="row">
 
     <div class="col-md-8">
 
         <div class="card">
-            <div class="card-header">
-                <h5 class="mb-1">Informasi Invoice</h5>
-                <small class="text-muted">Detail tagihan customer</small>
+            <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h5 class="mb-1">Informasi Invoice</h5>
+                    <small class="text-muted">Detail tagihan customer</small>
+                </div>
+                <div class="d-flex flex-wrap gap-1">
+                    <span class="badge {{ str_starts_with((string) $invoice->tax_type, 'sjb') ? 'bg-primary' : 'bg-info text-dark' }}">
+                        {{ strtoupper(str_replace('_', ' ', (string) $invoice->tax_type)) }}
+                    </span>
+                    @if(($invoice->invoice_type ?? '') === 'gabungan')
+                        <span class="badge bg-secondary">GABUNGAN</span>
+                    @endif
+                    @if($invoice->is_revised)
+                        <span class="badge bg-warning text-dark">
+                            Sudah Diubah{{ ($invoice->revision_count ?? 0) > 1 ? ' (' . $invoice->revision_count . 'x)' : '' }}
+                        </span>
+                    @endif
+                </div>
             </div>
 
             <div class="card-body">
@@ -22,8 +51,15 @@
                 <table class="table table-bordered">
                     <tr>
                         <th width="30%">No Invoice</th>
-                        <td>{{ $invoice->invoice_number }}</td>
+                        <td class="fw-semibold">{{ $invoice->invoice_number }}</td>
                     </tr>
+
+                    @if(!empty($invoice->faktur_number))
+                    <tr>
+                        <th>No. Faktur Pajak</th>
+                        <td>{{ $invoice->faktur_number }}</td>
+                    </tr>
+                    @endif
 
                     <tr>
                         <th>Customer</th>
@@ -34,6 +70,36 @@
                         <th>Sales Order</th>
                         <td>{{ $invoice->salesOrder->id ?? '-' }}</td>
                     </tr>
+
+                    @if(!empty($invoice->transferred_from_display))
+                    <tr>
+                        <th>Pindahan / Gabungan dari JS</th>
+                        <td>
+                            <div class="fw-semibold text-dark">{{ $invoice->transferred_from_display }}</div>
+                            @if(!empty($invoice->transfer_reason))
+                                <small class="text-muted d-block">Alasan: {{ $invoice->transfer_reason }}</small>
+                            @endif
+                            @if($invoice->transferred_at)
+                                <small class="text-muted">Dipindahkan pada {{ $invoice->transferred_at->format('d M Y H:i') }} oleh {{ $invoice->transferred_by ?? 'Admin' }}</small>
+                            @endif
+                        </td>
+                    </tr>
+                    @endif
+
+                    @if($invoice->is_revised)
+                    <tr>
+                        <th>Status Revisi</th>
+                        <td>
+                            <span class="badge bg-warning text-dark">Sudah Diubah{{ ($invoice->revision_count ?? 0) > 1 ? ' (' . $invoice->revision_count . 'x)' : '' }}</span>
+                            <div class="small text-muted mt-1">
+                                Terakhir diubah {{ $invoice->revised_at ? $invoice->revised_at->format('d M Y H:i') : '-' }} oleh <strong>{{ $invoice->revised_by ?? 'Admin' }}</strong>
+                                @if(!empty($invoice->revision_note))
+                                    <br>{{ $invoice->revision_note }}
+                                @endif
+                            </div>
+                        </td>
+                    </tr>
+                    @endif
 
                     <tr>
                         <th>Tanggal Invoice</th>
@@ -87,6 +153,7 @@
                                 <th>Detail Pembayaran / Giro</th>
                                 <th>Rekening</th>
                                 <th class="text-end">Nominal</th>
+                                <th class="text-center">Kwitansi</th>
                             </tr>
                         </thead>
 
@@ -127,10 +194,16 @@
                                     <td class="text-end fw-bold text-success">
                                         Rp {{ number_format($payment->amount, 0, ',', '.') }}
                                     </td>
+
+                                    <td class="text-center">
+                                        <a href="{{ route('finance.payments.receipt', $payment->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Print Kwitansi Pembayaran">
+                                            <i class="feather icon-printer"></i> Print
+                                        </a>
+                                    </td>
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="6" class="text-center text-muted">
+                                    <td colspan="7" class="text-center text-muted">
                                         Belum ada pembayaran.
                                     </td>
                                 </tr>
@@ -177,7 +250,17 @@
 
                 <hr>
 
-                @if($invoice->status != 'paid')
+                <a href="{{ route('finance.invoices.print', $invoice->id) }}" target="_blank"
+                   class="btn btn-outline-dark w-100 mb-2">
+                    <i class="feather icon-printer me-1"></i> Print Invoice (PDF)
+                </a>
+
+                <a href="{{ route('finance.invoices.receipt', $invoice->id) }}" target="_blank"
+                   class="btn btn-outline-success w-100 mb-2">
+                    <i class="feather icon-file-text me-1"></i> Print Bukti Pelunasan (PDF)
+                </a>
+
+                @if($invoice->status != 'paid' && $invoice->status != 'cancelled')
                     <a href="{{ route('finance.payment.form', $invoice->id) }}"
                        class="btn btn-success w-100 mb-2">
                         <i class="feather icon-check-circle me-1"></i> Pelunasan Piutang
@@ -185,7 +268,7 @@
                     <button type="button" class="btn btn-primary w-100" data-bs-toggle="modal" data-bs-target="#sendInvoiceEmailModal" data-toggle="modal" data-target="#sendInvoiceEmailModal">
                         <i class="feather icon-mail me-1"></i> Kirim Tagihan by Email
                     </button>
-                @else
+                @elseif($invoice->status == 'paid')
                     <button class="btn btn-secondary w-100" disabled>
                         Invoice Sudah Lunas
                     </button>

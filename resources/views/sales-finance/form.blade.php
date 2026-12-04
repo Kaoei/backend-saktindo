@@ -165,7 +165,11 @@
                     </div>
                     <div class="col-md-4 mb-3">
                         <label class="form-label">Nomor PI / PO Customer</label>
-                        <input type="text" name="customer_po_number" class="form-control @error('customer_po_number') is-invalid @enderror" value="{{ old('customer_po_number', $order->customer_po_number) }}">
+                        <input type="text" name="customer_po_number" class="form-control @error('customer_po_number') is-invalid @enderror" value="{{ old('customer_po_number', $order->customer_po_number) }}" placeholder="Nomor PO unik (kosongkan untuk otomatis)">
+                        @error('customer_po_number')
+                            <div class="invalid-feedback">{{ $message }}</div>
+                        @enderror
+                        <div class="form-text text-muted" style="font-size: 11px;">Nomor PO harus unik dan tidak boleh duplikat dengan transaksi lain.</div>
                     </div>
 
                     <!-- Baris Kedua -->
@@ -224,6 +228,19 @@
                         </select>
                         <div class="form-text text-muted" style="font-size: 11px;">
                             Pilih <strong>Nearby Store</strong> jika pemenuhan/pengiriman barang bersumber dari stok cabang fisik terdekat dari lokasi pelanggan.
+                        </div>
+                        @php
+                            $defaultNearbyTaxMode = old(
+                                'nearby_tax_mode',
+                                (($order->tax_amount ?? 0) > 0 || ($order->invoice?->tax_type === 'sjb_pajak')) ? 'pajak' : 'non_pajak'
+                            );
+                        @endphp
+                        <div id="nearby_tax_mode_wrapper" class="mt-2" style="{{ $currentSalesType === 'nearby_store' ? '' : 'display: none;' }}">
+                            <label for="nearby_tax_mode_select" class="form-label small fw-semibold mb-1">Status Pajak Toko Nearby <span class="text-danger">*</span></label>
+                            <select name="nearby_tax_mode" id="nearby_tax_mode_select" class="form-select form-select-sm">
+                                <option value="pajak" @selected($defaultNearbyTaxMode === 'pajak')>Pajak (PPN 11% — SJB Pajak)</option>
+                                <option value="non_pajak" @selected($defaultNearbyTaxMode === 'non_pajak')>Non Pajak (0% — SJB Non Pajak)</option>
+                            </select>
                         </div>
                     </div>
 
@@ -941,8 +958,28 @@
         });
 
         $('#ppn_toggle').on('change', function() {
+            if ($('#sales_type_select').val() === 'nearby_store') {
+                $('#nearby_tax_mode_select').val($(this).is(':checked') ? 'pajak' : 'non_pajak');
+            }
             calculateSummary();
         });
+
+        function syncNearbyTaxUI() {
+            const isNearby = $('#sales_type_select').val() === 'nearby_store';
+            $('#nearby_tax_mode_wrapper').toggle(isNearby);
+            if (isNearby) {
+                const mode = $('#nearby_tax_mode_select').val();
+                $('#ppn_toggle').prop('checked', mode === 'pajak');
+                calculateSummary();
+            }
+        }
+
+        $('#sales_type_select').on('change', syncNearbyTaxUI);
+        $('#nearby_tax_mode_select').on('change', function() {
+            $('#ppn_toggle').prop('checked', $(this).val() === 'pajak');
+            calculateSummary();
+        });
+        syncNearbyTaxUI();
 
         $('#is_pre_order_switch').on('change', function() {
             if ($(this).is(':checked')) {

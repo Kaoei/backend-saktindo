@@ -387,7 +387,12 @@ class SalesFinanceController extends Controller
 
     public function edit(SalesOrder $salesOrder)
     {
-        $salesOrder->load('items');
+        $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
+        if ($isInvoiced && auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+            abort(403, 'Hanya Super Admin yang dapat mengubah Sales Order yang sudah berstatus Invoiced.');
+        }
+
+        $salesOrder->load(['items', 'invoice']);
 
         return view('sales-finance.form', [
             'order' => $salesOrder,
@@ -406,6 +411,11 @@ class SalesFinanceController extends Controller
         Request $request,
         SalesOrder $salesOrder
     ): RedirectResponse {
+        $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
+        if ($isInvoiced && auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+            abort(403, 'Hanya Super Admin yang dapat mengubah Sales Order yang sudah berstatus Invoiced.');
+        }
+
         $data = $this->validatedOrder(
             $request,
             $salesOrder
@@ -428,9 +438,14 @@ class SalesFinanceController extends Controller
             $data['customer_po_number'] = $salesOrder->customer_po_number ?: ('PO-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -5)));
         }
 
+        $existingInvBefore = $salesOrder->invoice_id ? Invoice::find($salesOrder->invoice_id) : null;
+        $prevRevCount = (int) ($existingInvBefore?->revision_count ?? 0);
+
         DB::transaction(function () use (
             $data,
-            $salesOrder
+            $salesOrder,
+            $existingInvBefore,
+            $prevRevCount
         ) {
             $items = $data['items'];
 
@@ -452,6 +467,13 @@ class SalesFinanceController extends Controller
 
             if (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
                 $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder);
+            }
+
+            if ($existingInvBefore && $existingInvBefore->status !== 'cancelled') {
+                $existingInvBefore->refresh();
+                if ((int) ($existingInvBefore->revision_count ?? 0) === $prevRevCount) {
+                    $existingInvBefore->markAsRevised('Data Sales Order / detail item invoice diperbarui');
+                }
             }
         });
 
@@ -475,6 +497,11 @@ class SalesFinanceController extends Controller
     public function destroy(
         SalesOrder $salesOrder
     ): RedirectResponse {
+        $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
+        if ($isInvoiced && auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+            abort(403, 'Hanya Super Admin yang dapat membatalkan/menghapus Sales Order yang sudah berstatus Invoiced.');
+        }
+
         ActivityLogger::log(
             'delete',
             'sales_order',
@@ -691,6 +718,9 @@ class SalesFinanceController extends Controller
             $invoice->update([
                 'faktur_number' => $newNumber,
             ]);
+            $invoice->markAsRevised(
+                "Revisi Nomor Faktur Pajak: " . ($oldNumber ?: '-') . " -> {$newNumber} ({$reason})"
+            );
 
             ActivityLogger::log('update_faktur_pajak', 'invoice', $invoice, [
                 'old_faktur_number' => $oldNumber ?: '-',
@@ -793,9 +823,15 @@ class SalesFinanceController extends Controller
                         'outstanding_amount' => max(0, $newGrandTotal - (float) ($oldInvoice->paid_amount ?? 0)),
                         'transferred_from_invoice_id' => $oldInvoice->id,
                         'transferred_from_invoice_number' => $oldInvoice->invoice_number,
+                        'transferred_from_invoice_numbers' => $oldInvoice->invoice_number,
                         'transfer_reason' => $reason,
                         'transferred_at' => $now,
                         'transferred_by' => $userName,
+                        'is_revised' => true,
+                        'revision_count' => 1,
+                        'revised_at' => $now,
+                        'revised_by' => $userName,
+                        'revision_note' => "Dipindahkan dari {$oldInvoice->invoice_number} ({$currentTaxType} -> {$targetTaxType}): {$reason}",
                     ]);
 
                     // Pindahkan riwayat pembayaran jika ada
@@ -826,11 +862,17 @@ class SalesFinanceController extends Controller
                     // Tandai Invoice Lama sebagai dialihkan/transferred
                     $oldInvoice->update([
                         'status' => 'cancelled',
+                        'outstanding_amount' => 0,
                         'transferred_to_invoice_id' => $newInvoice->id,
                         'transferred_to_invoice_number' => $newInvoice->invoice_number,
                         'transfer_reason' => $reason,
                         'transferred_at' => $now,
                         'transferred_by' => $userName,
+                        'is_revised' => true,
+                        'revision_count' => ((int) ($oldInvoice->revision_count ?? 0)) + 1,
+                        'revised_at' => $now,
+                        'revised_by' => $userName,
+                        'revision_note' => "Dialihkan ke {$newInvoice->invoice_number} ({$targetTaxType}): {$reason}",
                     ]);
 
                     // Hubungkan Sales Order ke Invoice Baru
@@ -911,6 +953,287 @@ class SalesFinanceController extends Controller
             return back()->with('status', "Transaksi berhasil dipindahkan ke entitas {$targetLabel}. Seluruh riwayat dan nomor invoice asal telah tercatat pada audit trail.");
         } catch (\Throwable $e) {
             return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses pemindahan transaksi'));
+        }
+    }
+
+    /**
+     * Pindahkan sekaligus gabungkan beberapa Invoice JS (bebas pilih oleh admin) menjadi 1 Invoice SJB baru.
+     * Tagihan hasil gabungan otomatis masuk ke Finance (Piutang/AR) untuk pelunasan dan dapat dicetak.
+     */
+    public function transferMergeJsToSjb(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'invoice_ids' => ['required', 'array', 'min:1'],
+            'invoice_ids.*' => ['required', 'distinct', 'exists:invoices,id'],
+            'target_type' => ['required', 'in:sjb_pajak,sjb_non_pajak'],
+            'customer_id' => ['nullable', 'exists:master_customers,id'],
+            'invoice_date' => ['required', 'date'],
+            'due_date' => ['nullable', 'date', 'after_or_equal:invoice_date'],
+            'faktur_number' => ['nullable', 'string', 'max:100'],
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ], [
+            'invoice_ids.required' => 'Pilih minimal 1 Invoice JS untuk dipindahkan ke SJB.',
+            'invoice_ids.min' => 'Pilih minimal 1 Invoice JS untuk dipindahkan ke SJB.',
+            'target_type.required' => 'Pilih jenis SJB tujuan (SJB Pajak atau SJB Non Pajak).',
+            'reason.required' => 'Alasan pemindahan & penggabungan wajib diisi.',
+            'reason.min' => 'Alasan pemindahan minimal 5 karakter.',
+        ]);
+
+        $userName = auth()->user()?->name ?? 'Admin';
+        $now = now();
+        $reason = trim($data['reason']);
+        $targetTaxType = $data['target_type'];
+
+        try {
+            $newInvoice = DB::transaction(function () use ($data, $userName, $now, $reason, $targetTaxType) {
+                $sourceInvoices = Invoice::query()
+                    ->with([
+                        'salesOrder.customer',
+                        'salesOrder.items',
+                        'payments',
+                        'deliveryNotes',
+                        'warehouseTask',
+                    ])
+                    ->whereIn('id', $data['invoice_ids'])
+                    ->orderBy('invoice_date')
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($sourceInvoices->count() !== count($data['invoice_ids'])) {
+                    throw new \RuntimeException('Sebagian Invoice JS tidak ditemukan.');
+                }
+
+                foreach ($sourceInvoices as $srcInv) {
+                    if ($srcInv->tax_type !== 'js') {
+                        throw new \RuntimeException("Invoice {$srcInv->invoice_number} bukan Invoice JS.");
+                    }
+                    if ($srcInv->status === 'cancelled' || !empty($srcInv->merged_into_invoice_id)) {
+                        throw new \RuntimeException("Invoice {$srcInv->invoice_number} sudah tidak aktif atau sudah pernah dipindah/digabung.");
+                    }
+                }
+
+                $firstInvoice = $sourceInvoices->first();
+                $firstOrder = $firstInvoice->salesOrder;
+
+                // Customer tujuan: bebas dipilih admin, atau default dari invoice JS pertama
+                $targetCustomer = !empty($data['customer_id'])
+                    ? Master_customer::find($data['customer_id'])
+                    : $firstOrder?->customer;
+
+                $targetCustomerId = $targetCustomer?->id ?? $firstOrder?->customer_id;
+                $targetCustomerName = $targetCustomer?->nama_customer
+                    ?? $firstOrder?->customer_name
+                    ?? 'Customer Gabungan';
+
+                // Kumpulkan seluruh item dari invoice JS terpilih
+                $mergedItems = collect();
+                $sourceNumbersList = [];
+                $sourceOrderIds = [];
+
+                foreach ($sourceInvoices as $srcInv) {
+                    $sourceNumbersList[] = $srcInv->invoice_number;
+                    $srcOrder = $srcInv->salesOrder;
+                    if ($srcOrder) {
+                        $sourceOrderIds[] = $srcOrder->id;
+                    }
+
+                    if ($srcOrder && $srcOrder->items && $srcOrder->items->isNotEmpty()) {
+                        foreach ($srcOrder->items as $item) {
+                            $mergedItems->push([
+                                'product_code' => $item->product_code,
+                                'product_name' => $item->product_name,
+                                'unit' => $item->unit ?: 'pcs',
+                                'quantity' => (float) $item->quantity,
+                                'unit_price' => (float) $item->unit_price,
+                                'discount_1' => (float) ($item->discount_1 ?? 0),
+                                'discount_2' => (float) ($item->discount_2 ?? 0),
+                                'discount_3' => (float) ($item->discount_3 ?? 0),
+                                'discount_4' => (float) ($item->discount_4 ?? 0),
+                                'line_total' => (float) $item->line_total,
+                            ]);
+                        }
+                    } else {
+                        $mergedItems->push([
+                            'product_code' => 'JS-TRANSFER',
+                            'product_name' => 'Pemindahan Invoice ' . $srcInv->invoice_number . ($srcOrder ? ' (' . $srcOrder->customer_name . ')' : ''),
+                            'unit' => 'paket',
+                            'quantity' => 1,
+                            'unit_price' => (float) $srcInv->subtotal,
+                            'discount_1' => 0,
+                            'discount_2' => 0,
+                            'discount_3' => 0,
+                            'discount_4' => 0,
+                            'line_total' => (float) $srcInv->subtotal,
+                        ]);
+                    }
+                }
+
+                $allSourceNumbers = implode(', ', $sourceNumbersList);
+                $subtotal = round((float) $mergedItems->sum('line_total'), 2);
+                $taxAmount = $targetTaxType === 'sjb_pajak' ? round($subtotal * 0.11, 2) : 0.0;
+                $grandTotal = round($subtotal + $taxAmount, 2);
+
+                // Hitung total pembayaran yang sudah masuk pada invoice JS lama
+                $totalPaid = 0.0;
+                foreach ($sourceInvoices as $srcInv) {
+                    $totalPaid += (float) $srcInv->payments->sum('amount');
+                }
+                $totalPaid = round($totalPaid, 2);
+                $outstandingAmount = round(max(0, $grandTotal - $totalPaid), 2);
+                $newStatus = $outstandingAmount <= 0 ? 'paid' : 'outstanding';
+
+                // Buat Sales Order baru di entitas SJB
+                $mergedSalesOrder = new SalesOrder();
+                $mergedSalesOrder->customer_id = $targetCustomerId;
+                $mergedSalesOrder->customer_name = $targetCustomerName;
+                $mergedSalesOrder->customer_po_number = 'SJB-TRF-' . $now->format('YmdHis') . '-' . random_int(100, 999);
+                $mergedSalesOrder->po_date = $data['invoice_date'];
+                $mergedSalesOrder->order_date = $data['invoice_date'];
+                $mergedSalesOrder->sales_type = 'sjb';
+                $mergedSalesOrder->toko = 'sjb';
+                $mergedSalesOrder->order_status = 'invoiced';
+                $mergedSalesOrder->stock_status = 'available';
+                $mergedSalesOrder->subtotal = $subtotal;
+                $mergedSalesOrder->tax_amount = $taxAmount;
+                $mergedSalesOrder->grand_total = $grandTotal;
+                $mergedSalesOrder->transfer_reason = $reason;
+                $mergedSalesOrder->transferred_at = $now;
+                $mergedSalesOrder->transferred_by = $userName;
+                $mergedSalesOrder->notes = "Pindah & Gabung dari Invoice JS: {$allSourceNumbers}. Alasan: {$reason}";
+                $mergedSalesOrder->save();
+
+                foreach ($mergedItems as $item) {
+                    $mergedSalesOrder->items()->create([
+                        'product_code' => $item['product_code'],
+                        'product_name' => $item['product_name'],
+                        'unit' => $item['unit'],
+                        'quantity' => $item['quantity'],
+                        'unit_price' => $item['unit_price'],
+                        'discount_1' => $item['discount_1'],
+                        'discount_2' => $item['discount_2'],
+                        'discount_3' => $item['discount_3'],
+                        'discount_4' => $item['discount_4'],
+                        'line_total' => $item['line_total'],
+                        'stock_status' => 'available',
+                    ]);
+                }
+
+                // Tentukan nomor faktur pajak jika SJB Pajak
+                $fakturNumber = null;
+                if ($targetTaxType === 'sjb_pajak') {
+                    $fakturNumber = !empty($data['faktur_number'])
+                        ? trim($data['faktur_number'])
+                        : $this->nextFakturNumber('sjb_pajak');
+                }
+
+                // Buat Invoice SJB baru (Gabungan jika > 1, Normal jika 1)
+                $newInvoice = Invoice::create([
+                    'sales_order_id' => $mergedSalesOrder->id,
+                    'invoice_number' => $this->nextInvoiceNumberByTaxType($targetTaxType),
+                    'invoice_type' => $sourceInvoices->count() > 1 ? 'gabungan' : 'normal',
+                    'tax_type' => $targetTaxType,
+                    'faktur_number' => $fakturNumber,
+                    'invoice_date' => $data['invoice_date'],
+                    'due_date' => $data['due_date'] ?? null,
+                    'status' => $newStatus,
+                    'subtotal' => $subtotal,
+                    'tax_amount' => $taxAmount,
+                    'grand_total' => $grandTotal,
+                    'paid_amount' => $totalPaid,
+                    'outstanding_amount' => $outstandingAmount,
+                    'transferred_from_invoice_id' => $firstInvoice->id,
+                    'transferred_from_invoice_number' => Str::limit($allSourceNumbers, 240, '...'),
+                    'transferred_from_invoice_numbers' => $allSourceNumbers,
+                    'transfer_reason' => $reason,
+                    'transferred_at' => $now,
+                    'transferred_by' => $userName,
+                    'is_revised' => true,
+                    'revision_count' => 1,
+                    'revised_at' => $now,
+                    'revised_by' => $userName,
+                    'revision_note' => "Hasil pindah & gabung dari {$sourceInvoices->count()} Invoice JS ({$allSourceNumbers}): {$reason}",
+                ]);
+
+                $mergedSalesOrder->update([
+                    'invoice_id' => $newInvoice->id,
+                ]);
+
+                // Attach semua SO sumber + SO baru ke pivot invoice_sales_orders
+                $pivotIds = array_values(array_unique(array_merge([$mergedSalesOrder->id], $sourceOrderIds)));
+                $newInvoice->salesOrders()->syncWithoutDetaching($pivotIds);
+
+                // Pindahkan pembayaran, surat jalan, warehouse task & nonaktifkan invoice JS lama
+                foreach ($sourceInvoices as $srcInv) {
+                    if ($srcInv->payments && $srcInv->payments->isNotEmpty()) {
+                        InvoicePayment::where('invoice_id', $srcInv->id)->update([
+                            'invoice_id' => $newInvoice->id,
+                        ]);
+                    }
+
+                    DeliveryNote::where('invoice_id', $srcInv->id)->update([
+                        'invoice_id' => $newInvoice->id,
+                    ]);
+
+                    WarehouseTask::where('invoice_id', $srcInv->id)->update([
+                        'invoice_id' => $newInvoice->id,
+                        'toko' => 'sjb',
+                    ]);
+
+                    $srcInv->update([
+                        'status' => 'cancelled',
+                        'outstanding_amount' => 0,
+                        'merged_into_invoice_id' => $newInvoice->id,
+                        'transferred_to_invoice_id' => $newInvoice->id,
+                        'transferred_to_invoice_number' => $newInvoice->invoice_number,
+                        'transfer_reason' => $reason,
+                        'transferred_at' => $now,
+                        'transferred_by' => $userName,
+                        'is_revised' => true,
+                        'revision_count' => ((int) ($srcInv->revision_count ?? 0)) + 1,
+                        'revised_at' => $now,
+                        'revised_by' => $userName,
+                        'revision_note' => "Dipindahkan & digabung ke Invoice SJB {$newInvoice->invoice_number}: {$reason}",
+                    ]);
+
+                    if ($srcInv->salesOrder) {
+                        $srcInv->salesOrder->update([
+                            'merged_into_sales_order_id' => $mergedSalesOrder->id,
+                            'transfer_reason' => $reason,
+                            'transferred_at' => $now,
+                            'transferred_by' => $userName,
+                        ]);
+                    }
+
+                    ActivityLogger::log('transfer_merge_js_to_sjb_out', 'sales_finance', $srcInv, [
+                        'to_invoice_id' => $newInvoice->id,
+                        'to_invoice_number' => $newInvoice->invoice_number,
+                        'to_tax_type' => $targetTaxType,
+                        'reason' => $reason,
+                        'user' => $userName,
+                    ]);
+                }
+
+                ActivityLogger::log('transfer_merge_js_to_sjb_in', 'sales_finance', $newInvoice, [
+                    'from_invoice_ids' => $sourceInvoices->pluck('id')->all(),
+                    'from_invoice_numbers' => $sourceNumbersList,
+                    'to_tax_type' => $targetTaxType,
+                    'grand_total' => $grandTotal,
+                    'paid_amount' => $totalPaid,
+                    'outstanding_amount' => $outstandingAmount,
+                    'reason' => $reason,
+                    'user' => $userName,
+                ]);
+
+                return $newInvoice;
+            });
+
+            $targetLabel = $targetTaxType === 'sjb_pajak' ? 'SJB Pajak (PPN 11%)' : 'SJB Non Pajak';
+            return redirect()
+                ->route('finance.showPiutang', $newInvoice)
+                ->with('status', "Berhasil memindahkan & menggabungkan Invoice JS ke {$targetLabel} ({$newInvoice->invoice_number}). Tagihan kini siap dilunasi dan dicetak di modul Finance.");
+        } catch (\Throwable $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memindahkan & menggabungkan Invoice JS ke SJB'));
         }
     }
 
@@ -3451,6 +3774,12 @@ private function findActiveMergedInvoice(
             $request->merge(['order_status' => 'ready_to_invoice']);
         }
 
+        if ($request->filled('customer_po_number')) {
+            $request->merge([
+                'customer_po_number' => trim((string) $request->input('customer_po_number')),
+            ]);
+        }
+
         $data = $request->validate([
             'customer_id' =>
                 [
@@ -3476,6 +3805,19 @@ private function findActiveMergedInvoice(
                     )->ignore(
                         $order?->id
                     ),
+                    function (string $attribute, mixed $value, \Closure $fail) use ($order): void {
+                        $normalized = strtolower(trim((string) $value));
+                        if ($normalized === '') {
+                            return;
+                        }
+                        $exists = SalesOrder::query()
+                            ->whereRaw('LOWER(TRIM(customer_po_number)) = ?', [$normalized])
+                            ->when($order?->id, fn ($q) => $q->where('id', '!=', $order->id))
+                            ->exists();
+                        if ($exists) {
+                            $fail("Nomor PO '{$value}' sudah pernah digunakan pada transaksi lain. Harap masukkan nomor PO yang unik.");
+                        }
+                    },
                 ],
 
             'po_date' =>
@@ -3531,6 +3873,12 @@ private function findActiveMergedInvoice(
             'apply_ppn' =>
                 [
                     'nullable',
+                ],
+
+            'nearby_tax_mode' =>
+                [
+                    'nullable',
+                    'in:pajak,non_pajak',
                 ],
 
             'pre_order_notes' =>
@@ -3750,6 +4098,11 @@ private function findActiveMergedInvoice(
 
         $discountAmount = (float) ($data['discount_amount'] ?? 0);
         $taxableBase = max(0, $subtotal - $discountAmount);
+
+        if (($data['sales_type'] ?? null) === 'nearby_store' && !empty($data['nearby_tax_mode'])) {
+            $data['apply_ppn'] = $data['nearby_tax_mode'] === 'pajak' ? '1' : '0';
+        }
+        unset($data['nearby_tax_mode']);
 
         $taxAmount = 0;
         if (!empty($data['apply_ppn'])) {
@@ -4228,7 +4581,14 @@ private function findActiveMergedInvoice(
                 ? ($existingInvoice->faktur_number ?: $this->nextFakturNumber('sjb_pajak'))
                 : null;
 
-            $existingInvoice->update([
+            $hasMeaningfulChange =
+                (string) $existingInvoice->tax_type !== (string) $taxType
+                || round((float) $existingInvoice->subtotal, 2) !== $subtotal
+                || round((float) $existingInvoice->tax_amount, 2) !== $taxAmount
+                || round((float) $existingInvoice->grand_total, 2) !== $grandTotal
+                || (string) ($existingInvoice->faktur_number ?? '') !== (string) ($fakturNumber ?? '');
+
+            $updatePayload = [
                 'tax_type' => $taxType,
                 'faktur_number' => $fakturNumber,
                 'subtotal' => $subtotal,
@@ -4236,7 +4596,19 @@ private function findActiveMergedInvoice(
                 'grand_total' => $grandTotal,
                 'outstanding_amount' => $outstanding,
                 'status' => $outstanding <= 0 ? 'paid' : 'outstanding',
-            ]);
+            ];
+
+            if ($hasMeaningfulChange) {
+                $oldTotalFmt = number_format((float) $existingInvoice->grand_total, 0, ',', '.');
+                $newTotalFmt = number_format($grandTotal, 0, ',', '.');
+                $updatePayload['is_revised'] = true;
+                $updatePayload['revision_count'] = ((int) ($existingInvoice->revision_count ?? 0)) + 1;
+                $updatePayload['revised_at'] = now();
+                $updatePayload['revised_by'] = auth()->user()?->name ?? 'Admin';
+                $updatePayload['revision_note'] = "Perubahan data/nominal Sales Order (Rp {$oldTotalFmt} -> Rp {$newTotalFmt})";
+            }
+
+            $existingInvoice->update($updatePayload);
         }
 
         $warehouseTask = WarehouseTask::query()->firstOrCreate(

@@ -108,11 +108,25 @@
                     <h5 class="mb-0">{{ $order->id }}</h5>
                     <small class="text-muted">{{ $order->customer_name }} - PI/PO {{ $order->customer_po_number }}</small>
                 </div>
+                @php
+                    $isInvoicedOrCompleted = in_array($order->order_status, ['invoiced', 'completed'], true) || !empty($order->invoice_id);
+                    $isSuperAdmin = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
+                    $canEditSo = $isInvoicedOrCompleted
+                        ? $isSuperAdmin
+                        : (bool) auth()->user()?->hasPermission('sales_finance.edit');
+                    $canCancelSo = $order->order_status !== 'cancelled' && (
+                        $isInvoicedOrCompleted
+                            ? $isSuperAdmin
+                            : (bool) auth()->user()?->hasPermission('sales_finance.delete')
+                    );
+                @endphp
                 <div class="d-flex flex-wrap gap-2">
-                    @if(auth()->user()?->hasPermission('sales_finance.edit') && !in_array($order->order_status, ['invoiced', 'completed']) && empty($order->invoice_id))
-                        <a href="{{ route('sales-finance.edit', $order) }}" class="btn btn-outline-primary btn-sm">Edit</a>
+                    @if($canEditSo)
+                        <a href="{{ route('sales-finance.edit', $order) }}" class="btn btn-outline-primary btn-sm">
+                            <i class="feather icon-edit me-1"></i> Edit SO
+                        </a>
                     @endif
-                    @if(auth()->user()?->hasPermission('sales_finance.delete') && $order->order_status !== 'cancelled')
+                    @if($canCancelSo)
                         <form method="POST" action="{{ route('sales-finance.destroy', $order) }}" onsubmit="return confirm('Cancel Sales Order ini?')">
                             @csrf
                             @method('DELETE')
@@ -316,7 +330,14 @@
             <div class="card">
                 <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <div>
-                        <h5 class="mb-0">Invoice Management</h5>
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <h5 class="mb-0">Invoice Management</h5>
+                            @if($invoice->is_revised)
+                                <span class="badge bg-warning text-dark" title="Diubah {{ $invoice->revised_at ? $invoice->revised_at->format('d/m/Y H:i') : '' }} oleh {{ $invoice->revised_by ?? 'Admin' }}">
+                                    Sudah Diubah{{ ($invoice->revision_count ?? 0) > 1 ? ' (' . $invoice->revision_count . 'x)' : '' }}
+                                </span>
+                            @endif
+                        </div>
                         <small class="text-muted">{{ $invoice->invoice_number }} - {{ ucfirst($invoice->invoice_type) }}
                             @if($invoice->tax_type === 'sjb_pajak' && $invoice->faktur_number)
                                 - Faktur {{ $invoice->faktur_number }}
@@ -327,6 +348,9 @@
                         </small>
                     </div>
                     <div class="d-flex flex-wrap align-items-center gap-2">
+                        <a href="{{ route('finance.showPiutang', $invoice) }}" class="btn btn-outline-success btn-sm fw-semibold" title="Buka halaman Pelunasan &amp; Cetak di Finance">
+                            <i class="feather icon-credit-card me-1"></i> Pelunasan Finance
+                        </a>
                         @if(auth()->user()?->hasPermission('sales_finance.edit'))
                             <button type="button" class="btn btn-outline-primary btn-sm fw-semibold shadow-sm" data-bs-toggle="modal" data-bs-target="#createDeliveryNoteModal" data-toggle="modal" data-target="#createDeliveryNoteModal" title="Buat Surat Jalan Pengiriman">
                                 <i class="feather icon-truck me-1"></i> Buat Surat Jalan
@@ -381,13 +405,28 @@
                 </div>
                 @endif
                 <div class="card-body">
+                    {{-- Alert Status Revisi Invoice --}}
+                    @if($invoice->is_revised)
+                        <div class="alert alert-light border border-warning py-2 px-3 mb-3 d-flex align-items-start gap-2">
+                            <i class="feather icon-edit-3 fs-5 text-warning mt-1 shrink-0"></i>
+                            <div class="small">
+                                <strong>Invoice Pernah Diubah{{ ($invoice->revision_count ?? 0) > 1 ? ' (' . $invoice->revision_count . 'x)' : '' }}:</strong>
+                                Terakhir diperbarui pada <strong>{{ optional($invoice->revised_at)->format('d M Y H:i') ?: '-' }}</strong>
+                                oleh <em>{{ $invoice->revised_by ?: 'Admin' }}</em>.
+                                @if(!empty($invoice->revision_note))
+                                    <div class="text-muted mt-1">{{ $invoice->revision_note }}</div>
+                                @endif
+                            </div>
+                        </div>
+                    @endif
+
                     {{-- Alert Pemindahan Transaksi (JS ⇄ SJB) --}}
-                    @if(!empty($invoice->transferred_from_invoice_number))
+                    @if(!empty($invoice->transferred_from_display))
                         <div class="alert alert-warning border border-warning-subtle shadow-sm py-2 px-3 mb-3 d-flex align-items-center gap-2">
                             <i class="feather icon-repeat fs-4 text-warning"></i>
                             <div class="small">
                                 <strong>Transaksi Hasil Pemindahan:</strong> Faktur ini diterbitkan dari pemindahan
-                                <strong>Invoice {{ $invoice->transferred_from_invoice_number }}</strong>
+                                <strong>Invoice {{ $invoice->transferred_from_display }}</strong>
                                 ({{ strtoupper(str_replace('_', ' ', $invoice->transferredFromInvoice?->tax_type ?? 'JS')) }})
                                 pada <strong>{{ optional($invoice->transferred_at)->format('d M Y H:i:s') }}</strong> oleh <em>{{ $invoice->transferred_by ?: 'User' }}</em>.
                                 @if(!empty($invoice->transfer_reason))

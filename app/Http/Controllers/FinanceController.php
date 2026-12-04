@@ -10,6 +10,7 @@ use App\Models\SupplierPoPayment;
 use App\Models\ActivityLog;
 use App\Support\ActivityLogger;
 use App\Mail\InvoiceReminderMail;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
@@ -22,7 +23,9 @@ class FinanceController extends Controller
      */
     public function index()
     {
-        $totalAR = (float) Invoice::where('status', '!=', 'paid')->sum('outstanding_amount');
+        $totalAR = (float) Invoice::whereNotIn('status', ['paid', 'cancelled'])
+            ->whereNull('merged_into_invoice_id')
+            ->sum('outstanding_amount');
 
         // Total AP combines outstanding SupplierPO and any unpaid SupplierPurchaseHistory
         $totalAPFromPO = (float) SupplierPO::where('status', '!=', 'cancelled')
@@ -65,13 +68,43 @@ class FinanceController extends Controller
      */
     public function ar(Request $request)
     {
-        $query = Invoice::query()->with('salesOrder');
+        $query = Invoice::query()
+            ->with(['salesOrder.customer', 'salesOrders', 'payments']);
 
         if ($request->filled('status')) {
             $query->where('status', $request->status);
+        } else {
+            // Secara default sembunyikan invoice yang sudah dibatalkan / dialihkan ke SJB gabungan agar tidak double tagihan
+            $query->where('status', '!=', 'cancelled')
+                ->whereNull('merged_into_invoice_id');
         }
 
-        $invoices = $query->latest()->paginate(15);
+        if ($request->filled('tax_type')) {
+            if ($request->tax_type === 'sjb') {
+                $query->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']);
+            } else {
+                $query->where('tax_type', $request->tax_type);
+            }
+        }
+
+        if ($request->boolean('revised_only')) {
+            $query->where('is_revised', true);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim((string) $request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('invoice_number', 'like', "%{$search}%")
+                  ->orWhere('faktur_number', 'like', "%{$search}%")
+                  ->orWhere('transferred_from_invoice_number', 'like', "%{$search}%")
+                  ->orWhere('transferred_from_invoice_numbers', 'like', "%{$search}%")
+                  ->orWhereHas('salesOrder', function ($sq) use ($search) {
+                      $sq->where('customer_name', 'like', "%{$search}%");
+                  });
+            });
+        }
+
+        $invoices = $query->latest('invoice_date')->latest('id')->paginate(15)->withQueryString();
 
         return view('finance.ar', compact('invoices'));
     }
@@ -81,8 +114,129 @@ class FinanceController extends Controller
      */
     public function showPiutang(Invoice $invoice)
     {
-        $invoice->load(['salesOrder', 'payments']);
+        $invoice->load(['salesOrder.customer', 'salesOrder.items', 'salesOrders', 'payments']);
         return view('finance.showPiutang', compact('invoice'));
+    }
+
+    /**
+     * Cetak Invoice (PDF / HTML Print) langsung dari modul Finance
+     */
+    public function printInvoice(Request $request, Invoice $invoice)
+    {
+        $invoice->load([
+            'salesOrder.customer',
+            'salesOrder.items',
+            'salesOrders.items',
+            'salesOrders.customer',
+            'payments',
+            'deliveryNote',
+            'warehouseTask',
+        ]);
+
+        $custom = [
+            'invoice_number' => $invoice->invoice_number,
+            'po_number' => $invoice->salesOrder?->customer_po_number,
+            'invoice_date' => optional($invoice->invoice_date)->format('Y-m-d'),
+            'due_date' => optional($invoice->due_date)->format('Y-m-d'),
+            'faktur_pajak' => $invoice->faktur_number,
+            'notes' => $invoice->salesOrder?->notes,
+            'customer_name' => $invoice->salesOrder?->customer_name,
+            'customer_address' => $invoice->salesOrder?->customer?->alamat,
+            'items' => null,
+            'subtotal' => null,
+            'tax_amount' => null,
+            'grand_total' => null,
+            'terbilang' => null,
+            'signer_name' => $request->input('signer_name', 'FENIKI'),
+            'signer_title' => $request->input('signer_title', 'DIREKTUR'),
+            'user_name' => auth()->user()?->name ?? 'FINANCE',
+            'computer_name' => 'FINANCE',
+            'paper_size' => $request->input('paper_size', 'a4_portrait'),
+            'font_mode' => $request->input('font_mode', 'standard'),
+            'show_logo' => true,
+        ];
+
+        if ($request->input('mode') === 'html') {
+            return view('sales-finance.pdf.invoice', [
+                'invoice' => $invoice,
+                'custom' => $custom,
+                'isHtmlPrint' => true,
+            ]);
+        }
+
+        $pdf = Pdf::loadView('sales-finance.pdf.invoice', [
+            'invoice' => $invoice,
+            'custom' => $custom,
+            'isHtmlPrint' => false,
+        ]);
+
+        $pdf->setPaper('a4', 'portrait');
+        $safeNumber = str_replace(['/', '\\'], '-', $invoice->invoice_number ?? $invoice->id);
+
+        if ($request->boolean('download')) {
+            return $pdf->download('Invoice-' . $safeNumber . '.pdf');
+        }
+
+        return $pdf->stream('Invoice-' . $safeNumber . '.pdf');
+    }
+
+    /**
+     * Cetak Bukti / Kwitansi Pelunasan untuk 1 Invoice (Rekap seluruh pembayaran)
+     */
+    public function printReceipt(Request $request, Invoice $invoice)
+    {
+        $invoice->load([
+            'salesOrder.customer',
+            'salesOrders',
+            'payments' => fn ($q) => $q->orderBy('payment_date')->orderBy('id'),
+        ]);
+
+        $pdf = Pdf::loadView('finance.pdf.payment-receipt', [
+            'invoice' => $invoice,
+            'payment' => null,
+            'payments' => $invoice->payments,
+            'printedBy' => auth()->user()?->name ?? 'Finance',
+            'printedAt' => now(),
+        ]);
+
+        $pdf->setPaper('a4', 'portrait');
+        $safeNumber = str_replace(['/', '\\'], '-', $invoice->invoice_number ?? $invoice->id);
+
+        if ($request->boolean('download')) {
+            return $pdf->download('Bukti-Pelunasan-' . $safeNumber . '.pdf');
+        }
+
+        return $pdf->stream('Bukti-Pelunasan-' . $safeNumber . '.pdf');
+    }
+
+    /**
+     * Cetak Kwitansi / Bukti Pembayaran untuk 1 transaksi pembayaran spesifik
+     */
+    public function printPaymentReceipt(Request $request, InvoicePayment $payment)
+    {
+        $payment->load(['invoice.salesOrder.customer', 'invoice.salesOrders', 'invoice.payments']);
+        $invoice = $payment->invoice;
+
+        if (!$invoice) {
+            abort(404, 'Invoice untuk pembayaran ini tidak ditemukan.');
+        }
+
+        $pdf = Pdf::loadView('finance.pdf.payment-receipt', [
+            'invoice' => $invoice,
+            'payment' => $payment,
+            'payments' => collect([$payment]),
+            'printedBy' => auth()->user()?->name ?? 'Finance',
+            'printedAt' => now(),
+        ]);
+
+        $pdf->setPaper('a4', 'portrait');
+        $safeNumber = str_replace(['/', '\\'], '-', $payment->payment_number ?? $payment->id);
+
+        if ($request->boolean('download')) {
+            return $pdf->download('Kwitansi-' . $safeNumber . '.pdf');
+        }
+
+        return $pdf->stream('Kwitansi-' . $safeNumber . '.pdf');
     }
 
     /**
@@ -422,6 +576,108 @@ class FinanceController extends Controller
             return back()->with('status', "Tagihan invoice {$invoice->invoice_number} berhasil dikirim ke {$recipientEmail}.");
         } catch (\Exception $e) {
             return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal mengirim email'));
+        }
+    }
+
+    /**
+     * Pelunasan Piutang (AR) Sekaligus untuk beberapa invoice terpilih (Batch Payment)
+     */
+    public function storeBatchPayment(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'invoice_ids' => ['required', 'array', 'min:1'],
+            'invoice_ids.*' => ['required', 'distinct', 'exists:invoices,id'],
+            'payment_date' => ['required', 'date'],
+            'method' => ['required', 'in:transfer_bank,cash,qris,giro'],
+            'receiving_account' => ['required', 'in:js,sjb'],
+            'reference_number' => ['nullable', 'string', 'max:100'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'bank_name' => ['required_if:method,giro', 'nullable', 'string', 'max:100'],
+            'giro_number' => ['required_if:method,giro', 'nullable', 'string', 'max:100'],
+            'giro_due_date' => ['required_if:method,giro', 'nullable', 'date'],
+            'giro_status' => ['nullable', 'in:pending,cleared,rejected'],
+        ], [
+            'invoice_ids.required' => 'Pilih minimal 1 invoice piutang untuk dilunasi.',
+            'invoice_ids.min' => 'Pilih minimal 1 invoice piutang untuk dilunasi.',
+        ]);
+
+        try {
+            $summary = DB::transaction(function () use ($data) {
+                $invoices = Invoice::query()
+                    ->whereIn('id', $data['invoice_ids'])
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($invoices->isEmpty()) {
+                    throw new \RuntimeException('Tidak ada invoice valid yang ditemukan.');
+                }
+
+                $settledCount = 0;
+                $totalSettled = 0.0;
+                $settledNumbers = [];
+                $batchRef = trim((string) ($data['reference_number'] ?? ''));
+
+                foreach ($invoices as $invoice) {
+                    if ($invoice->status === 'cancelled' || !empty($invoice->merged_into_invoice_id)) {
+                        throw new \RuntimeException("Invoice {$invoice->invoice_number} sudah dibatalkan/dialihkan.");
+                    }
+
+                    $outstanding = round((float) $invoice->outstanding_amount, 2);
+                    if ($outstanding <= 0 || $invoice->status === 'paid') {
+                        continue;
+                    }
+
+                    $paymentNumber = 'PAY-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -6));
+
+                    $payment = InvoicePayment::create([
+                        'invoice_id' => $invoice->id,
+                        'payment_number' => $paymentNumber,
+                        'payment_date' => $data['payment_date'],
+                        'method' => $data['method'],
+                        'receiving_account' => $data['receiving_account'],
+                        'bank_name' => $data['method'] === 'giro' ? ($data['bank_name'] ?? null) : null,
+                        'giro_number' => $data['method'] === 'giro' ? ($data['giro_number'] ?? null) : null,
+                        'giro_due_date' => $data['method'] === 'giro' ? ($data['giro_due_date'] ?? null) : null,
+                        'giro_status' => $data['method'] === 'giro' ? ($data['giro_status'] ?? 'pending') : null,
+                        'amount' => $outstanding,
+                        'reference_number' => $batchRef !== '' ? $batchRef : null,
+                        'notes' => trim((string) ($data['notes'] ?? '')) ?: 'Pelunasan batch (multi-invoice)',
+                    ]);
+
+                    $newPaid = round((float) $invoice->paid_amount + $outstanding, 2);
+                    $invoice->update([
+                        'paid_amount' => $newPaid,
+                        'outstanding_amount' => 0,
+                        'status' => 'paid',
+                    ]);
+
+                    ActivityLogger::log('payment_batch', 'finance', $invoice, [
+                        'payment_number' => $payment->payment_number,
+                        'amount' => $outstanding,
+                        'method' => $data['method'],
+                        'receiving_account' => $data['receiving_account'],
+                    ]);
+
+                    $settledCount++;
+                    $totalSettled = round($totalSettled + $outstanding, 2);
+                    $settledNumbers[] = $invoice->invoice_number;
+                }
+
+                if ($settledCount === 0) {
+                    throw new \RuntimeException('Semua invoice yang dipilih sudah berstatus lunas.');
+                }
+
+                return [
+                    'count' => $settledCount,
+                    'total' => $totalSettled,
+                    'numbers' => $settledNumbers,
+                ];
+            });
+
+            $fmtTotal = 'Rp ' . number_format($summary['total'], 0, ',', '.');
+            return back()->with('status', "Berhasil melunasi {$summary['count']} invoice sekaligus (Total: {$fmtTotal}).");
+        } catch (\Throwable $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses pelunasan sekaligus'));
         }
     }
 }

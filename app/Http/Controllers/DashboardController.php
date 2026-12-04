@@ -44,7 +44,9 @@ class DashboardController extends Controller
                     ->whereNotIn('order_status', ['completed', 'cancelled'])
                     ->get();
 
-                $dueAR = Invoice::where('status', 'outstanding')
+                $dueAR = Invoice::with('salesOrder.customer')
+                    ->where('status', 'outstanding')
+                    ->whereNull('merged_into_invoice_id')
                     ->where('due_date', '<=', now()->addDays(7))
                     ->get();
 
@@ -160,7 +162,9 @@ class DashboardController extends Controller
                     ->whereNotIn('order_status', ['completed', 'cancelled'])
                     ->get();
 
-                $dueAR = Invoice::where('status', 'outstanding')
+                $dueAR = Invoice::with('salesOrder.customer')
+                    ->where('status', 'outstanding')
+                    ->whereNull('merged_into_invoice_id')
                     ->where('due_date', '<=', now()->addDays(7))
                     ->get();
 
