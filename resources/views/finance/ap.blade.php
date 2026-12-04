@@ -158,6 +158,11 @@
                                                 <a href="{{ route('finance.ap.show', $purchase->id) }}" class="btn btn-sm btn-outline-info" title="Detail Hutang & Riwayat Pembayaran">
                                                     Detail
                                                 </a>
+                                                @if($paid > 0 || $payStatus === 'paid')
+                                                    <a href="{{ route('finance.ap.receipt', $purchase->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan Hutang (PDF)">
+                                                        <i class="feather icon-printer"></i> Bukti
+                                                    </a>
+                                                @endif
                                             @endif
                                         </div>
                                     </td>

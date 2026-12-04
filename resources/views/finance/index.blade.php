@@ -19,8 +19,11 @@
                         <span class="material-icons-two-tone text-white" style="font-size: 3rem;">account_balance_wallet</span>
                     </div>
                 </div>
-                <div class="mt-3">
+                <div class="mt-3 d-flex flex-wrap gap-2">
                     <a href="{{ route('finance.ar') }}" class="btn btn-sm btn-light text-primary">Lihat Detail Piutang</a>
+                    <a href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank" class="btn btn-sm btn-outline-light">
+                        <i class="feather icon-printer me-1"></i> Print Laporan Piutang
+                    </a>
                 </div>
             </div>
         </div>
@@ -39,8 +42,11 @@
                         <span class="material-icons-two-tone text-white" style="font-size: 3rem;">payment</span>
                     </div>
                 </div>
-                <div class="mt-3">
+                <div class="mt-3 d-flex flex-wrap gap-2">
                     <a href="{{ route('finance.ap') }}" class="btn btn-sm btn-light text-danger">Lihat Detail Hutang</a>
+                    <a href="{{ route('finance.report.print', ['type' => 'ap']) }}" target="_blank" class="btn btn-sm btn-outline-light">
+                        <i class="feather icon-printer me-1"></i> Print Laporan Hutang
+                    </a>
                 </div>
             </div>
         </div>
@@ -51,8 +57,11 @@
     <!-- Recent Collections (AR) -->
     <div class="col-md-6 mb-4">
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h5 class="card-title mb-0 fw-semibold">Penerimaan Terbaru (Piutang)</h5>
+                <a href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank" class="btn btn-sm btn-outline-dark">
+                    <i class="feather icon-printer me-1"></i> Print
+                </a>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
@@ -68,9 +77,9 @@
                         <tbody>
                             @forelse($recentPayments as $payment)
                                 <tr>
-                                    <td class="fw-semibold">{{ $payment->invoice->invoice_number }}</td>
-                                    <td>{{ $payment->payment_date->format('d/m/Y') }}</td>
-                                    <td><span class="badge bg-secondary">{{ strtoupper($payment->payment_method) }}</span></td>
+                                    <td class="fw-semibold">{{ $payment->invoice->invoice_number ?? '-' }}</td>
+                                    <td>{{ $payment->payment_date ? $payment->payment_date->format('d/m/Y') : '-' }}</td>
+                                    <td><span class="badge bg-secondary">{{ strtoupper(str_replace('_', ' ', (string) ($payment->method ?? $payment->payment_method ?? '-'))) }}</span></td>
                                     <td class="text-end fw-bold text-success">Rp {{ number_format($payment->amount, 0, ',', '.') }}</td>
                                 </tr>
                             @empty
@@ -88,8 +97,11 @@
     <!-- Recent Payments (AP) -->
     <div class="col-md-6 mb-4">
         <div class="card border-0 shadow-sm">
-            <div class="card-header bg-white py-3">
+            <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h5 class="card-title mb-0 fw-semibold">Pembayaran Terbaru (Hutang)</h5>
+                <a href="{{ route('finance.report.print', ['type' => 'ap']) }}" target="_blank" class="btn btn-sm btn-outline-dark">
+                    <i class="feather icon-printer me-1"></i> Print
+                </a>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
