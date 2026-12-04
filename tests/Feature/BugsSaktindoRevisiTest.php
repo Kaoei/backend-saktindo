@@ -365,4 +365,56 @@ class BugsSaktindoRevisiTest extends TestCase
         $this->actingAs($this->salesUser)->delete(route('sales-finance.destroy', $so))
             ->assertStatus(403);
     }
+
+    public function test_finance_settlement_reports_and_ap_receipt_can_be_printed_as_pdf(): void
+    {
+        $supplier = Supplier::create([
+            'name' => 'PT Supplier Hutang',
+            'company_name' => 'PT Supplier Hutang',
+            'phone' => '0812999999',
+            'email' => 'ap@supplier.com',
+            'address' => 'Jakarta',
+        ]);
+
+        $supplierPo = \App\Models\SupplierPO::create([
+            'id' => 'SPO-PRINT-01',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'PO-SUP-PRINT-01',
+            'order_date' => now()->toDateString(),
+            'status' => 'received',
+            'total_amount' => 400000,
+            'paid_amount' => 400000,
+            'outstanding_amount' => 0,
+            'payment_status' => 'paid',
+        ]);
+
+        \App\Models\SupplierPoPayment::create([
+            'supplier_po_id' => $supplierPo->id,
+            'payment_number' => 'PAY-AP-001',
+            'payment_date' => now()->toDateString(),
+            'amount' => 400000,
+            'payment_method' => 'transfer_bank',
+            'bank_name' => 'BCA',
+            'reference_number' => 'TRF-AP-01',
+        ]);
+
+        // Report page shows print buttons
+        $this->actingAs($this->superAdmin)->get(route('finance.report'))
+            ->assertOk()
+            ->assertSee('Print Laporan Piutang (AR)')
+            ->assertSee('Print Laporan Hutang (AP)')
+            ->assertSee('Print Laporan AR');
+
+        // Print AR+AP, AR only, AP only PDFs
+        foreach (['all', 'ar', 'ap'] as $type) {
+            $resp = $this->actingAs($this->superAdmin)->get(route('finance.report.print', ['type' => $type]));
+            $resp->assertOk();
+            $this->assertStringContainsString('application/pdf', (string) $resp->headers->get('content-type'));
+        }
+
+        // Print AP Bukti Pelunasan Hutang PDF
+        $apReceipt = $this->actingAs($this->superAdmin)->get(route('finance.ap.receipt', $supplierPo));
+        $apReceipt->assertOk();
+        $this->assertStringContainsString('application/pdf', (string) $apReceipt->headers->get('content-type'));
+    }
 }

@@ -161,10 +161,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/receivables/{invoice}/payment', [FinanceController::class, 'paymentForm'])->name('payment.form');
         Route::get('/ap', [FinanceController::class, 'ap'])->name('ap');
         Route::get('/ap/{supplierPo}', [FinanceController::class, 'showHutang'])->name('ap.show');
+        Route::get('/ap/{supplierPo}/receipt', [FinanceController::class, 'printApReceipt'])->name('ap.receipt');
         Route::post('/payment-batch', [FinanceController::class, 'storeBatchPayment'])->name('payment.batch');
         Route::post('/payment/{invoice?}', [FinanceController::class, 'storePayment'])->name('payment.store');
         Route::post('/invoices/{invoice}/send-email', [FinanceController::class, 'sendInvoiceEmail'])->name('invoices.send-email');
         Route::get('/report', [FinanceController::class, 'report'])->name('report');
+        Route::get('/report/print', [FinanceController::class, 'printReport'])->name('report.print');
     });
 
     Route::post('/supplier-po/create-from-shortage', [SupplierPOController::class, 'createFromShortage'])->name('supplier-po.create-from-shortage');

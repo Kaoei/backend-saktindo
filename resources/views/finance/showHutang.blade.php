@@ -296,6 +296,12 @@
                     </div>
                 @endif
 
+                <a href="{{ route('finance.ap.receipt', $supplierPo->id) }}"
+                   target="_blank"
+                   class="btn btn-outline-dark w-100 mb-2">
+                    <i class="feather icon-printer me-1"></i> Print Bukti Pelunasan Hutang (PDF)
+                </a>
+
                 @if($supplierPo->status === 'received')
                     <a href="{{ route('supplier-po.invoice', $supplierPo->id) }}" 
                        target="_blank" 

@@ -29,6 +29,9 @@
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Piutang Customer</h5>
+                    <a href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
+                        <i class="feather icon-printer me-1"></i> Print Laporan Piutang
+                    </a>
                     <button type="button" id="btn-open-batch-payment" class="btn btn-sm btn-success text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#batchPaymentModal" data-toggle="modal" data-target="#batchPaymentModal" disabled>
                         <i class="feather icon-check-square me-1"></i> Pelunasan Sekaligus (<span id="selected-ar-count">0</span>)
                     </button>

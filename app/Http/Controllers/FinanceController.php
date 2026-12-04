@@ -496,10 +496,82 @@ class FinanceController extends Controller
     }
 
     /**
-     * Financial Reports
+     * Financial Reports (Piutang AR & Hutang AP + Pelunasan)
      */
-    public function report()
+    public function report(Request $request)
     {
+        $reportData = $this->buildSettlementReportData($request);
+        return view('finance.report', $reportData);
+    }
+
+    /**
+     * Print PDF Laporan Pelunasan Piutang (AR) & Hutang (AP)
+     */
+    public function printReport(Request $request)
+    {
+        $type = in_array($request->query('type'), ['all', 'ar', 'ap'], true)
+            ? $request->query('type')
+            : 'all';
+
+        $reportData = $this->buildSettlementReportData($request);
+        $reportData['type'] = $type;
+        $reportData['printedBy'] = auth()->user()?->name ?? 'Finance';
+        $reportData['printedAt'] = now();
+
+        $pdf = Pdf::loadView('finance.pdf.settlement-report', $reportData);
+        $pdf->setPaper('a4', 'portrait');
+
+        $suffix = match ($type) {
+            'ar' => 'Piutang-AR',
+            'ap' => 'Hutang-AP',
+            default => 'Piutang-dan-Hutang',
+        };
+        $filename = 'Laporan-Pelunasan-' . $suffix . '-' . now()->format('Ymd') . '.pdf';
+
+        if ($request->boolean('download')) {
+            return $pdf->download($filename);
+        }
+
+        return $pdf->stream($filename);
+    }
+
+    /**
+     * Print PDF Bukti Pelunasan Hutang Supplier (AP) per Supplier PO
+     */
+    public function printApReceipt(Request $request, SupplierPO $supplierPo)
+    {
+        $supplierPo->load([
+            'supplier',
+            'items.supplierProduct',
+            'payments' => fn ($q) => $q->with('user')->orderBy('payment_date')->orderBy('id'),
+        ]);
+
+        $pdf = Pdf::loadView('finance.pdf.ap-payment-receipt', [
+            'supplierPo' => $supplierPo,
+            'payments' => $supplierPo->payments,
+            'printedBy' => auth()->user()?->name ?? 'Finance',
+            'printedAt' => now(),
+        ]);
+
+        $pdf->setPaper('a4', 'portrait');
+        $safePo = str_replace(['/', '\\'], '-', $supplierPo->po_number ?? $supplierPo->id);
+        $filename = 'Bukti-Pelunasan-Hutang-' . $safePo . '.pdf';
+
+        if ($request->boolean('download')) {
+            return $pdf->download($filename);
+        }
+
+        return $pdf->stream($filename);
+    }
+
+    /**
+     * Helper agregasi data laporan pelunasan Piutang (AR) & Hutang (AP)
+     */
+    private function buildSettlementReportData(Request $request): array
+    {
+        $startDate = $request->query('start_date');
+        $endDate = $request->query('end_date');
+
         $driver = DB::connection()->getDriverName();
         $invoiceMonthExpr = $driver === 'sqlite'
             ? "strftime('%Y-%m', invoice_date)"
@@ -508,34 +580,103 @@ class FinanceController extends Controller
             ? "strftime('%Y-%m', order_date)"
             : "DATE_FORMAT(order_date, '%Y-%m')";
 
-        // Monthly AR report summaries
-        $arMonthly = Invoice::selectRaw("{$invoiceMonthExpr} as month, SUM(grand_total) as total_billing, SUM(paid_amount) as total_collected")
+        // Monthly AR report summaries (exclude cancelled/merged)
+        $arMonthlyQuery = Invoice::selectRaw("{$invoiceMonthExpr} as month, SUM(grand_total) as total_billing, SUM(paid_amount) as total_collected, SUM(outstanding_amount) as total_outstanding")
             ->whereNotNull('invoice_date')
+            ->where('status', '!=', 'cancelled')
+            ->whereNull('merged_into_invoice_id');
+
+        if ($startDate) {
+            $arMonthlyQuery->whereDate('invoice_date', '>=', $startDate);
+        }
+        if ($endDate) {
+            $arMonthlyQuery->whereDate('invoice_date', '<=', $endDate);
+        }
+
+        $arMonthly = $arMonthlyQuery
             ->groupBy('month')
             ->orderBy('month', 'desc')
             ->get();
+
+        // Detailed AR Payments (Pelunasan Piutang)
+        $arPaymentsQuery = InvoicePayment::query()
+            ->with(['invoice.salesOrder'])
+            ->latest('payment_date')
+            ->latest('id');
+
+        if ($startDate) {
+            $arPaymentsQuery->whereDate('payment_date', '>=', $startDate);
+        }
+        if ($endDate) {
+            $arPaymentsQuery->whereDate('payment_date', '<=', $endDate);
+        }
+        $arPayments = $arPaymentsQuery->limit(200)->get();
 
         // Monthly AP report summaries from SupplierPO
-        $apMonthly = SupplierPO::selectRaw("{$poMonthExpr} as month, SUM(total_amount) as total_purchase")
+        $apMonthlyQuery = SupplierPO::selectRaw("{$poMonthExpr} as month, SUM(total_amount) as total_purchase, SUM(COALESCE(paid_amount, 0)) as total_paid")
             ->whereNotNull('order_date')
-            ->where('status', '!=', 'cancelled')
+            ->where('status', '!=', 'cancelled');
+
+        if ($startDate) {
+            $apMonthlyQuery->whereDate('order_date', '>=', $startDate);
+        }
+        if ($endDate) {
+            $apMonthlyQuery->whereDate('order_date', '<=', $endDate);
+        }
+
+        $apMonthly = $apMonthlyQuery
             ->groupBy('month')
             ->orderBy('month', 'desc')
             ->get();
 
-        if ($apMonthly->isEmpty()) {
+        if ($apMonthly->isEmpty() && SupplierPO::count() === 0) {
             $purchaseMonthExpr = $driver === 'sqlite'
                 ? "strftime('%Y-%m', purchase_date)"
                 : "DATE_FORMAT(purchase_date, '%Y-%m')";
 
-            $apMonthly = SupplierPurchaseHistory::selectRaw("{$purchaseMonthExpr} as month, SUM(total_amount) as total_purchase")
+            $apMonthly = SupplierPurchaseHistory::selectRaw("{$purchaseMonthExpr} as month, SUM(total_amount) as total_purchase, SUM(CASE WHEN status = 'paid' THEN total_amount ELSE 0 END) as total_paid")
                 ->whereNotNull('purchase_date')
+                ->when($startDate, fn ($q) => $q->whereDate('purchase_date', '>=', $startDate))
+                ->when($endDate, fn ($q) => $q->whereDate('purchase_date', '<=', $endDate))
                 ->groupBy('month')
                 ->orderBy('month', 'desc')
                 ->get();
         }
 
-        return view('finance.report', compact('arMonthly', 'apMonthly'));
+        // Detailed AP Payments (Pelunasan Hutang)
+        $apPaymentsQuery = SupplierPoPayment::query()
+            ->with(['supplierPo.supplier', 'user'])
+            ->latest('payment_date')
+            ->latest('id');
+
+        if ($startDate) {
+            $apPaymentsQuery->whereDate('payment_date', '>=', $startDate);
+        }
+        if ($endDate) {
+            $apPaymentsQuery->whereDate('payment_date', '<=', $endDate);
+        }
+        $apPayments = $apPaymentsQuery->limit(200)->get();
+
+        $summary = [
+            'ar_billing' => (float) $arMonthly->sum('total_billing'),
+            'ar_collected' => (float) $arMonthly->sum('total_collected'),
+            'ar_outstanding' => max(0, (float) $arMonthly->sum('total_billing') - (float) $arMonthly->sum('total_collected')),
+            'ar_payments_total' => (float) $arPayments->sum('amount'),
+            'ap_purchase' => (float) $apMonthly->sum('total_purchase'),
+            'ap_paid' => (float) $apMonthly->sum('total_paid'),
+            'ap_outstanding' => max(0, (float) $apMonthly->sum('total_purchase') - (float) $apMonthly->sum('total_paid')),
+            'ap_payments_total' => (float) $apPayments->sum('amount'),
+        ];
+
+        return compact(
+            'arMonthly',
+            'apMonthly',
+            'arPayments',
+            'apPayments',
+            'summary',
+            'startDate',
+            'endDate'
+        );
     }
 
     /**

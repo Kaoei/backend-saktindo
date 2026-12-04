@@ -40,7 +40,10 @@
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Hutang ke Supplier</h5>
-                <div class="d-flex gap-2">
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{{ route('finance.report.print', ['type' => 'ap']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
+                        <i class="feather icon-printer me-1"></i> Print Laporan Hutang
+                    </a>
                     <a href="{{ route('supplier-po.index') }}" class="btn btn-sm btn-outline-secondary">
                         <i class="feather icon-list me-1"></i> Data PO Supplier
                     </a>
