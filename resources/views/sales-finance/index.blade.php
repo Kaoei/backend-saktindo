@@ -679,7 +679,7 @@
                                             data-customer-name="{{ $order->customer_name }}"
                                             data-subtotal="{{ (float) $invoice->subtotal }}"
                                             data-grand-total="{{ (float) $invoice->grand_total }}"
-                                            data-print-url="{{ route('finance.invoices.print', $invoice->id) }}"
+                                            data-print-url="{{ route('finance.invoices.print', ['invoice' => $invoice->id, 'mode' => 'html']) }}"
                                             aria-label="Pilih Invoice {{ $invoice->invoice_number }}"
                                         >
                                     @else

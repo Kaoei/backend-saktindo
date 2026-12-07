@@ -254,7 +254,7 @@
 
                 <hr>
 
-                <a href="{{ route('finance.invoices.print', $invoice->id) }}" target="_blank"
+                <a href="{{ route('finance.invoices.print', ['invoice' => $invoice->id, 'mode' => 'html']) }}" target="_blank"
                    class="btn btn-outline-dark w-100 mb-2">
                     <i class="feather icon-printer me-1"></i> Print Invoice (PDF)
                 </a>

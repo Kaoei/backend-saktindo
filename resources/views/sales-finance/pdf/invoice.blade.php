@@ -196,8 +196,8 @@
     <style>
         @page {
             @if($isHtmlPrint)
-                {{-- Pada mode Direct Browser Print, jangan kunci size di @page agar dropdown Layout (Portrait / Landscape) tetap muncul di Chrome/Edge --}}
-                margin: 0;
+                {{-- Jangan kunci size/margin di @page pada mode Browser Print Preview agar pilihan Printer, Paper Size, Layout, dan Margins di Chrome/Edge/Firefox selalu terbuka bebas --}}
+                size: auto;
             @elseif($paperSize === 'b5_landscape')
                 size: 250mm 176mm landscape;
                 margin: 0;
@@ -516,10 +516,21 @@
                         Ukuran: <strong>Continuous Form 8.5" x 5.5" (Bagi 2)</strong> &bull; Font: <strong>Tahoma Tebal &amp; Padat</strong> (Anti-Pecah &amp; Tajam Tanpa Dithering)
                     </div>
                 </div>
-                <div style="display: flex; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <select id="toolbar-paper-select" style="background: #1e293b; color: #f8fafc; border: 1px solid #475569; padding: 7px 10px; border-radius: 4px; font-size: 12px;">
+                        <option value="auto" selected>Ukuran Kertas: Bebas (Pilih di Printer)</option>
+                        <option value="b5_landscape">B5 Landscape (250mm x 176mm)</option>
+                        <option value="b5_portrait">B5 Portrait (176mm x 250mm)</option>
+                        <option value="continuous_half">Continuous Half (8.5" x 5.5" / LX-310)</option>
+                        <option value="a4_landscape">A4 Landscape</option>
+                        <option value="a4_portrait">A4 Portrait</option>
+                    </select>
                     <button type="button" onclick="window.print()" style="background: #16a34a; color: white; border: none; padding: 8px 18px; border-radius: 4px; font-weight: 700; cursor: pointer; display: flex; align-items: center; gap: 6px; font-size: 13px;">
-                        <span>🖨️</span> Cetak Sekarang
+                        Cetak / Pilih Printer
                     </button>
+                    <a href="{{ route('sales-finance.invoices.pdf', ['invoice' => $invoice->id, 'action' => 'stream', 'paper_size' => $paperSize]) }}" style="background: #2563eb; color: white; border: none; padding: 8px 14px; border-radius: 4px; font-weight: 600; text-decoration: none; font-size: 13px;">
+                        Buka PDF
+                    </a>
                     <button type="button" onclick="window.close()" style="background: #475569; color: white; border: none; padding: 8px 14px; border-radius: 4px; cursor: pointer; font-size: 13px;">
                         Tutup
                     </button>
@@ -785,12 +796,30 @@
     </div>
 
     @if($isHtmlPrint)
+        <style id="dynamic-page-size-style"></style>
         <script>
-            window.addEventListener('load', function() {
-                setTimeout(function() {
-                    window.print();
-                }, 400);
-            });
+            (function () {
+                const selectEl = document.getElementById('toolbar-paper-select');
+                const styleEl = document.getElementById('dynamic-page-size-style');
+                const rules = {
+                    auto: '@page { size: auto; }',
+                    b5_landscape: '@page { size: 250mm 176mm landscape; margin: 0; }',
+                    b5_portrait: '@page { size: 176mm 250mm portrait; margin: 0; }',
+                    continuous_half: '@page { size: 8.5in 5.5in; margin: 0; }',
+                    a4_landscape: '@page { size: 297mm 210mm landscape; margin: 0; }',
+                    a4_portrait: '@page { size: 210mm 297mm portrait; margin: 0; }'
+                };
+                if (selectEl && styleEl) {
+                    selectEl.addEventListener('change', function () {
+                        styleEl.textContent = rules[this.value] || rules.auto;
+                    });
+                }
+                window.addEventListener('load', function () {
+                    setTimeout(function () {
+                        window.print();
+                    }, 350);
+                });
+            })();
         </script>
     @endif
 

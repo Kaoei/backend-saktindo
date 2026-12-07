@@ -188,7 +188,7 @@
                                             <a href="{{ route('finance.showPiutang', $invoice->id) }}" class="btn btn-sm btn-outline-secondary" title="Detail Piutang">
                                                 <i class="feather icon-eye"></i>
                                             </a>
-                                            <a href="{{ route('finance.invoices.print', $invoice->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Print Invoice (PDF)">
+                                            <a href="{{ route('finance.invoices.print', ['invoice' => $invoice->id, 'mode' => 'html']) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Print Invoice (Pilih Printer &amp; Ukuran Kertas)">
                                                 <i class="feather icon-printer"></i> Invoice
                                             </a>
                                             @if((float) $invoice->paid_amount > 0 || $invoice->status === 'paid')
