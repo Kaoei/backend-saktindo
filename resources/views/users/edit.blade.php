@@ -13,15 +13,7 @@
                 <a href="{{ route('users.index') }}" class="btn btn-outline-secondary btn-sm">Back</a>
             </div>
             <div class="card-body">
-                @if ($errors->any())
-                    <div class="alert alert-danger">
-                        <ul class="mb-0">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                    </div>
-                @endif
+                <x-dashboard.form-alerts />
 
                 <form method="POST" action="{{ route('users.update', $user) }}">
                     @csrf

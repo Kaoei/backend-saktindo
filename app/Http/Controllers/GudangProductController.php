@@ -587,47 +587,53 @@ class GudangProductController extends Controller
             'sub_category' => 'nullable|string|max:255',
         ]);
 
-        $oldQty = (int)$gudangProduct->qty;
-        $newQty = (int)$request->qty;
+        DB::transaction(function () use ($request, $gudangProduct) {
+            $oldQty = (int) $gudangProduct->qty;
+            $newQty = (int) $request->qty;
 
-        $gudangProduct->update([
-            'rack_id' => $request->rack_id,
-            'qty' => $request->qty,
-            'price' => $request->price,
-            'discount' => $request->discount,
-        ]);
+            $rack = Rak::where('rak_kode', $request->rack_id)->first();
+            $gudangType = $rack ? strtoupper($rack->gudang ?? ($gudangProduct->gudang_type ?: 'JS')) : ($gudangProduct->gudang_type ?: 'JS');
 
-        if ($oldQty !== $newQty) {
-            $diff = $newQty - $oldQty;
-            try {
-                \App\Services\StockMutationService::recordMutation([
-                    'supplier_product_id' => $gudangProduct->supplier_product_id,
-                    'gudang_product_id'   => $gudangProduct->id,
-                    'rack_id'             => $request->rack_id,
-                    'gudang_type'         => $gudangProduct->gudang_type,
-                    'transaction_date'    => now(),
-                    'mutation_type'       => 'adjustment',
-                    'reference_type'      => 'adjustment',
-                    'reference_number'    => 'ADJ-MANUAL',
-                    'qty_in'              => $diff > 0 ? $diff : 0,
-                    'qty_out'             => $diff < 0 ? abs($diff) : 0,
-                    'unit_cost'           => (float)$request->price,
-                    'notes'               => 'Penyesuaian Manual Stok di Rak ' . $request->rack_id . ' (' . ($diff > 0 ? "+$diff" : "$diff") . ')',
-                ]);
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::error('Failed to record stock mutation for manual adjustment: ' . $e->getMessage());
-            }
-        }
-
-        if ($gudangProduct->supplierProduct) {
-            $gudangProduct->supplierProduct->update([
-                'brand' => $request->brand,
-                'category' => $request->category,
-                'sub_category' => $request->sub_category,
+            $gudangProduct->update([
+                'rack_id' => $request->rack_id,
+                'gudang_type' => $gudangType,
+                'qty' => $newQty,
+                'price' => $request->price,
+                'discount' => $request->discount,
             ]);
-        }
 
-        StockSyncService::syncGudangStock($gudangProduct, false);
+            if ($oldQty !== $newQty) {
+                $diff = $newQty - $oldQty;
+                try {
+                    \App\Services\StockMutationService::recordMutation([
+                        'supplier_product_id' => $gudangProduct->supplier_product_id,
+                        'gudang_product_id'   => $gudangProduct->id,
+                        'rack_id'             => $request->rack_id,
+                        'gudang_type'         => $gudangType,
+                        'transaction_date'    => now(),
+                        'mutation_type'       => 'adjustment',
+                        'reference_type'      => 'adjustment',
+                        'reference_number'    => 'ADJ-MANUAL',
+                        'qty_in'              => $diff > 0 ? $diff : 0,
+                        'qty_out'             => $diff < 0 ? abs($diff) : 0,
+                        'unit_cost'           => (float) $request->price,
+                        'notes'               => 'Penyesuaian Manual Stok di Rak ' . $request->rack_id . ' (' . ($diff > 0 ? "+$diff" : "$diff") . ')',
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error('Failed to record stock mutation for manual adjustment: ' . $e->getMessage());
+                }
+            }
+
+            if ($gudangProduct->supplierProduct) {
+                $gudangProduct->supplierProduct->update([
+                    'brand' => $request->filled('brand') ? $request->brand : null,
+                    'category' => $request->filled('category') ? $request->category : null,
+                    'sub_category' => $request->filled('sub_category') ? $request->sub_category : null,
+                ]);
+            }
+
+            StockSyncService::syncGudangStock($gudangProduct, false);
+        });
 
         return redirect()
             ->route('gudang-product.index')

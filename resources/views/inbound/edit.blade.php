@@ -27,15 +27,7 @@
 
             <div class="card-body">
 
-                @if ($errors->any())
-                    <div class="alert alert-danger">
-                        <ul class="mb-0">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                    </div>
-                @endif
+                <x-dashboard.form-alerts />
 
                 @if($inbound->status == 'pending' || $inbound->status == 'partial')
                     <div class="alert alert-warning border border-warning d-flex flex-wrap align-items-center justify-content-between p-3 mb-4 rounded shadow-sm">

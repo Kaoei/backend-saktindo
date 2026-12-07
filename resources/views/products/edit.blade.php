@@ -14,20 +14,26 @@
             </div>
             
             <div class="card-body">
-                @if ($errors->any())
-                    <div class="alert alert-danger alert-dismissible fade show" role="alert">
-                        <ul class="mb-0">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                    </div>
-                @endif
+                <x-dashboard.form-alerts />
+
+                @php
+                    $catProd = $catalogProduct ?? null;
+                    $defaultReturnUrl = '';
+                    $ref = request()->headers->get('referer');
+                    if (is_string($ref) && str_contains($ref, '/products') && !str_contains($ref, '/edit')) {
+                        $refPath = parse_url($ref, PHP_URL_PATH) ?: '';
+                        $refQuery = parse_url($ref, PHP_URL_QUERY) ?: '';
+                        if (str_starts_with($refPath, '/products')) {
+                            $defaultReturnUrl = $refPath . ($refQuery !== '' ? '?' . $refQuery : '');
+                        }
+                    }
+                @endphp
 
                 <form method="POST" action="{{ route('products.update', $product->id) }}">
                     @csrf
                     @method('PUT')
+                    <input type="hidden" name="stock_allocations_submitted" value="1">
+                    <input type="hidden" name="_return_url" value="{{ old('_return_url', $defaultReturnUrl) }}">
 
                     <!-- Datalists for Master Data -->
                     <datalist id="master-variants-list">
@@ -250,19 +256,19 @@
                                 </div>
                                 <div class="col-md-12 mb-3">
                                     <label class="form-label fw-bold">Product Description</label>
-                                    <textarea name="product_description" class="form-control" rows="4" placeholder="Deskripsi produk atau catatan detail...">{{ old('product_description', $product->notes ?? '') }}</textarea>
+                                    <textarea name="product_description" class="form-control" rows="4" placeholder="Deskripsi produk atau catatan detail...">{{ old('product_description', $product->notes ?: ($catProd?->product_description ?? '')) }}</textarea>
                                 </div>
                                 <div class="col-md-4 mb-3">
                                     <label class="form-label fw-bold">TikTok Product ID</label>
-                                    <input name="product_id" type="text" class="form-control" value="{{ old('product_id') }}" placeholder="TikTok original ID (opsional)">
+                                    <input name="product_id" type="text" class="form-control" value="{{ old('product_id', $catProd?->product_id) }}" placeholder="TikTok original ID (opsional)">
                                 </div>
                                 <div class="col-md-4 mb-3">
                                     <label class="form-label fw-bold">TikTok Product URL</label>
-                                    <input name="tts_product_url" type="url" class="form-control" value="{{ old('tts_product_url') }}" placeholder="https://...">
+                                    <input name="tts_product_url" type="url" class="form-control" value="{{ old('tts_product_url', $catProd?->tts_product_url) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-4 mb-3">
                                     <label class="form-label fw-bold">Tokopedia Product URL</label>
-                                    <input name="toko_product_url" type="url" class="form-control" value="{{ old('toko_product_url') }}" placeholder="https://...">
+                                    <input name="toko_product_url" type="url" class="form-control" value="{{ old('toko_product_url', $catProd?->toko_product_url) }}" placeholder="https://...">
                                 </div>
                             </div>
                         </div>
@@ -357,18 +363,18 @@
                             <div class="row border-top pt-4">
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Minimum Sales Quantity</label>
-                                    <input name="minimum_order_quantity" type="number" class="form-control" value="{{ old('minimum_order_quantity', $product->minimum_order_quantity) }}" min="1">
+                                    <input name="minimum_order_quantity" type="number" class="form-control" value="{{ old('minimum_order_quantity', $catProd?->minimum_order_quantity ?? $product->minimum_order_qty) }}" min="1">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Support COD (Cash on Delivery)</label>
                                     <select name="cod" class="form-select">
-                                        <option value="Y" {{ old('cod', $product->cod) === 'Y' ? 'selected' : '' }}>Yes (Y)</option>
-                                        <option value="N" {{ old('cod', $product->cod) === 'N' ? 'selected' : '' }}>No (N)</option>
+                                        <option value="Y" {{ old('cod', $catProd?->cod) === 'Y' ? 'selected' : '' }}>Yes (Y)</option>
+                                        <option value="N" {{ old('cod', $catProd?->cod) === 'N' ? 'selected' : '' }}>No (N)</option>
                                     </select>
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Pre-sale Handling Time (Days)</label>
-                                    <input name="pre_order_time" type="number" class="form-control" value="{{ old('pre_order_time', $product->pre_order_time) }}" min="0" placeholder="Optional">
+                                    <input name="pre_order_time" type="number" class="form-control" value="{{ old('pre_order_time', $catProd?->pre_order_time) }}" min="0" placeholder="Optional">
                                 </div>
                             </div>
                         </div>
@@ -378,24 +384,24 @@
                             <div class="row">
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Package Weight (grams)</label>
-                                    <input name="parcel_weight" type="number" class="form-control" value="{{ old('parcel_weight', $product->parcel_weight) }}" min="0">
+                                    <input name="parcel_weight" type="number" class="form-control" value="{{ old('parcel_weight', $catProd?->parcel_weight) }}" min="0">
                                     <small class="text-muted">Weight of the product including package box/wrapping.</small>
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Package Length (cm)</label>
-                                    <input name="parcel_length" type="number" class="form-control" value="{{ old('parcel_length', $product->parcel_length) }}" min="0">
+                                    <input name="parcel_length" type="number" class="form-control" value="{{ old('parcel_length', $catProd?->parcel_length) }}" min="0">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Package Width (cm)</label>
-                                    <input name="parcel_width" type="number" class="form-control" value="{{ old('parcel_width', $product->parcel_width) }}" min="0">
+                                    <input name="parcel_width" type="number" class="form-control" value="{{ old('parcel_width', $catProd?->parcel_width) }}" min="0">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Package Height (cm)</label>
-                                    <input name="parcel_height" type="number" class="form-control" value="{{ old('parcel_height', $product->parcel_height) }}" min="0">
+                                    <input name="parcel_height" type="number" class="form-control" value="{{ old('parcel_height', $catProd?->parcel_height) }}" min="0">
                                 </div>
                                 <div class="col-md-12 mb-3">
                                     <label class="form-label fw-bold">Size Chart URL</label>
-                                    <input name="size_chart" type="url" class="form-control" value="{{ old('size_chart', $product->size_chart) }}" placeholder="https://...">
+                                    <input name="size_chart" type="url" class="form-control" value="{{ old('size_chart', $catProd?->size_chart) }}" placeholder="https://...">
                                 </div>
                             </div>
                         </div>
@@ -406,39 +412,39 @@
                             <div class="row">
                                 <div class="col-md-12 mb-3">
                                     <label class="form-label fw-bold">Main Image URL</label>
-                                    <input name="main_image" type="url" class="form-control" value="{{ old('main_image', $product->main_image) }}" placeholder="https://...">
+                                    <input name="main_image" type="url" class="form-control" value="{{ old('main_image', $catProd?->main_image) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 2 URL</label>
-                                    <input name="image_2" type="url" class="form-control" value="{{ old('image_2', $product->image_2) }}" placeholder="https://...">
+                                    <input name="image_2" type="url" class="form-control" value="{{ old('image_2', $catProd?->image_2) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 3 URL</label>
-                                    <input name="image_3" type="url" class="form-control" value="{{ old('image_3', $product->image_3) }}" placeholder="https://...">
+                                    <input name="image_3" type="url" class="form-control" value="{{ old('image_3', $catProd?->image_3) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 4 URL</label>
-                                    <input name="image_4" type="url" class="form-control" value="{{ old('image_4', $product->image_4) }}" placeholder="https://...">
+                                    <input name="image_4" type="url" class="form-control" value="{{ old('image_4', $catProd?->image_4) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 5 URL</label>
-                                    <input name="image_5" type="url" class="form-control" value="{{ old('image_5', $product->image_5) }}" placeholder="https://...">
+                                    <input name="image_5" type="url" class="form-control" value="{{ old('image_5', $catProd?->image_5) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 6 URL</label>
-                                    <input name="image_6" type="url" class="form-control" value="{{ old('image_6', $product->image_6) }}" placeholder="https://...">
+                                    <input name="image_6" type="url" class="form-control" value="{{ old('image_6', $catProd?->image_6) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 7 URL</label>
-                                    <input name="image_7" type="url" class="form-control" value="{{ old('image_7', $product->image_7) }}" placeholder="https://...">
+                                    <input name="image_7" type="url" class="form-control" value="{{ old('image_7', $catProd?->image_7) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 8 URL</label>
-                                    <input name="image_8" type="url" class="form-control" value="{{ old('image_8', $product->image_8) }}" placeholder="https://...">
+                                    <input name="image_8" type="url" class="form-control" value="{{ old('image_8', $catProd?->image_8) }}" placeholder="https://...">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Image 9 URL</label>
-                                    <input name="image_9" type="url" class="form-control" value="{{ old('image_9', $product->image_9) }}" placeholder="https://...">
+                                    <input name="image_9" type="url" class="form-control" value="{{ old('image_9', $catProd?->image_9) }}" placeholder="https://...">
                                 </div>
                             </div>
                         </div>
@@ -449,51 +455,51 @@
                             <div class="row">
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Warranty Type</label>
-                                    <input name="warranty_type" type="text" class="form-control" value="{{ old('warranty_type', $product->warranty_type) }}" placeholder="e.g. Garansi Resmi">
+                                    <input name="warranty_type" type="text" class="form-control" value="{{ old('warranty_type', $catProd?->warranty_type) }}" placeholder="e.g. Garansi Resmi">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">With Battery</label>
-                                    <input name="with_battery" type="text" class="form-control" value="{{ old('with_battery', $product->with_battery) }}">
+                                    <input name="with_battery" type="text" class="form-control" value="{{ old('with_battery', $catProd?->with_battery) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Battery In The Product</label>
-                                    <input name="battery_in_the_product" type="text" class="form-control" value="{{ old('battery_in_the_product', $product->battery_in_the_product) }}">
+                                    <input name="battery_in_the_product" type="text" class="form-control" value="{{ old('battery_in_the_product', $catProd?->battery_in_the_product) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">With Magnet</label>
-                                    <input name="with_magnet" type="text" class="form-control" value="{{ old('with_magnet', $product->with_magnet) }}">
+                                    <input name="with_magnet" type="text" class="form-control" value="{{ old('with_magnet', $catProd?->with_magnet) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Plug Type</label>
-                                    <input name="plug_type" type="text" class="form-control" value="{{ old('plug_type', $product->plug_type) }}">
+                                    <input name="plug_type" type="text" class="form-control" value="{{ old('plug_type', $catProd?->plug_type) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Product Condition</label>
-                                    <input name="product_condition" type="text" class="form-control" value="{{ old('product_condition', $product->product_condition) }}" placeholder="e.g. Baru">
+                                    <input name="product_condition" type="text" class="form-control" value="{{ old('product_condition', $catProd?->product_condition) }}" placeholder="e.g. Baru">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Materials</label>
-                                    <input name="materials" type="text" class="form-control" value="{{ old('materials', $product->materials) }}">
+                                    <input name="materials" type="text" class="form-control" value="{{ old('materials', $catProd?->materials) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Run Time</label>
-                                    <input name="run_time" type="text" class="form-control" value="{{ old('run_time', $product->run_time) }}">
+                                    <input name="run_time" type="text" class="form-control" value="{{ old('run_time', $catProd?->run_time) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Robot Vacuum Features</label>
-                                    <input name="robot_vacuum_features" type="text" class="form-control" value="{{ old('robot_vacuum_features', $product->robot_vacuum_features) }}">
+                                    <input name="robot_vacuum_features" type="text" class="form-control" value="{{ old('robot_vacuum_features', $catProd?->robot_vacuum_features) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Iron Features</label>
-                                    <input name="iron_features" type="text" class="form-control" value="{{ old('iron_features', $product->iron_features) }}">
+                                    <input name="iron_features" type="text" class="form-control" value="{{ old('iron_features', $catProd?->iron_features) }}">
                                 </div>
                                 <div class="col-md-6 mb-3">
                                     <label class="form-label fw-bold">Contains Dangerous Goods?</label>
-                                    <input name="contains_dangerous_goods" type="text" class="form-control" value="{{ old('contains_dangerous_goods', $product->contains_dangerous_goods) }}">
+                                    <input name="contains_dangerous_goods" type="text" class="form-control" value="{{ old('contains_dangerous_goods', $catProd?->contains_dangerous_goods) }}">
                                 </div>
                                 <div class="col-md-12 mb-3">
                                     <label class="form-label fw-bold">SNI Certificate Link/HTML</label>
-                                    <textarea name="sni_certificate" class="form-control" rows="3" placeholder="Certificate text or URL...">{{ old('sni_certificate', $product->sni_certificate) }}</textarea>
+                                    <textarea name="sni_certificate" class="form-control" rows="3" placeholder="Certificate text or URL...">{{ old('sni_certificate', $catProd?->sni_certificate) }}</textarea>
                                 </div>
                             </div>
                         </div>

@@ -12,6 +12,7 @@ use App\Models\Category;
 use App\Models\OutBound;
 use App\Models\Product;
 use App\Models\SubCategory;
+use App\Services\StockSyncService;
 use App\Support\ActivityLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -224,8 +225,16 @@ class SupplierController extends Controller
 
     public function updateProduct(Request $request, SupplierProduct $product): RedirectResponse
     {
-        $product->update($this->validatedProduct($request));
-        ActivityLogger::log('update', 'supplier_product', $product);
+        $validated = $this->validatedProduct($request);
+
+        DB::transaction(function () use ($product, $validated) {
+            $oldSku = $product->sku;
+            $oldItemName = $product->item_name;
+
+            $product->update($validated);
+            StockSyncService::syncProductCatalog($product, $oldSku, $oldItemName);
+            ActivityLogger::log('update', 'supplier_product', $product);
+        });
 
         return $this->backToSupplier($product->supplier_id, 'Barang supplier berhasil diupdate.');
     }
