@@ -346,11 +346,16 @@
                                     <td>
                                         <select name="items[{{ $index }}][rack_id]" class="form-select form-select-sm rack-select">
                                             <option value="">-- Auto / Bebas --</option>
+                                            @php $rackFound = false; @endphp
                                             @foreach($racksForSelected as $rk)
+                                                @php if ($itemRackId === $rk['rack_id']) { $rackFound = true; } @endphp
                                                 <option value="{{ $rk['rack_id'] }}" @selected($itemRackId === $rk['rack_id'])>
                                                     {{ $rk['label'] }}
                                                 </option>
                                             @endforeach
+                                            @if($itemRackId !== '' && !$rackFound)
+                                                <option value="{{ $itemRackId }}" selected>{{ $itemRackId }}</option>
+                                            @endif
                                         </select>
                                     </td>
                                     <td>

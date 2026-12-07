@@ -126,10 +126,10 @@ class EditPersistenceFixesTest extends TestCase
             'line_total' => 200000,
         ]);
 
-        // Edit page should preselect existing rack_id
+        // Edit page should preselect existing rack_id even if not in racks_list
         $editResponse = $this->actingAs($this->superAdmin)->get(route('sales-finance.edit', $draftSo));
         $editResponse->assertOk();
-        $editResponse->assertSee('value="' . $this->rackSjb->rak_kode . '"', false);
+        $editResponse->assertSee('value="' . $this->rackSjb->rak_kode . '" selected', false);
 
         // Updating draft SO to invoice must pick SJB/YY/MM/0003 instead of colliding on 0002
         $updateResponse = $this->actingAs($this->superAdmin)->put(route('sales-finance.update', $draftSo), [
