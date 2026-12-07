@@ -56,12 +56,7 @@
 @endpush
 
 @section('content')
-@if(session('error'))
-    <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
-        {{ session('error') }}
-        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-    </div>
-@endif
+<x-dashboard.form-alerts />
 
 <form action="{{ route('supplier-po.update', $supplierPo->id) }}" method="POST" id="po-form" class="mt-4">
     @csrf

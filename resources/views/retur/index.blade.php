@@ -13,6 +13,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         @endif
+        <x-dashboard.form-alerts />
 
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3">

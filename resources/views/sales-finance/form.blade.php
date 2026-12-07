@@ -96,6 +96,7 @@
     $items = old('items', $order->exists ? $order->items->map(fn ($item) => [
         'product_code' => $item->product_code,
         'product_name' => $item->product_name,
+        'rack_id' => $item->rack_id,
         'unit' => $item->unit,
         'quantity' => $item->quantity,
         'unit_price' => $item->unit_price,
@@ -103,7 +104,7 @@
         'discount_2' => $item->discount_2 ?? 0,
         'discount_3' => $item->discount_3 ?? 0,
         'discount_4' => $item->discount_4 ?? 0,
-    ])->toArray() : [['product_code' => '', 'product_name' => '', 'unit' => 'pcs', 'quantity' => 1, 'unit_price' => 0, 'discount_1' => 0, 'discount_2' => 0, 'discount_3' => 0, 'discount_4' => 0]]);
+    ])->toArray() : [['product_code' => '', 'product_name' => '', 'rack_id' => '', 'unit' => 'pcs', 'quantity' => 1, 'unit_price' => 0, 'discount_1' => 0, 'discount_2' => 0, 'discount_3' => 0, 'discount_4' => 0]]);
 @endphp
 
 <div class="row">
@@ -116,15 +117,7 @@
                 <small class="text-muted">Data ini menjadi dasar Sales, pengecekan stok, pengumpulan invoice bulanan, Surat Jalan, dan proses SJS.</small>
             </div>
             <div class="card-body">
-                @if ($errors->any())
-                    <div class="alert alert-danger mb-3">
-                        <ul class="mb-0">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                    </div>
-                @endif
+                <x-dashboard.form-alerts />
 
                 <div class="row">
                     <!-- Baris Pertama -->

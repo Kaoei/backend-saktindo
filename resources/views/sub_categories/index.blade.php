@@ -32,14 +32,8 @@
                     </div>
                 @endif
 
-                @if (isset($errors) && $errors->any())
-                    <div class="alert alert-danger border-0 shadow-sm mb-3">
-                        <ul class="mb-0 ps-3">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                    </div>
+                @if ((isset($errors) && $errors->any()) || session('error'))
+                    <x-dashboard.form-alerts />
                 @endif
 
                 <div class="table-responsive">

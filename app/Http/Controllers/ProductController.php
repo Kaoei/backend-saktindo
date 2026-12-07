@@ -229,6 +229,14 @@ class ProductController extends Controller
     public function edit($id)
     {
         $product = SupplierProduct::with('gudangProducts.rack')->findOrFail($id);
+        $catalogProduct = null;
+        if (!empty($product->sku)) {
+            $catalogProduct = Product::where('seller_sku', $product->sku)->first();
+        }
+        if (!$catalogProduct && !empty($product->item_name)) {
+            $catalogProduct = Product::where('product_name', $product->item_name)->first();
+        }
+
         $brands = Brand::orderBy('name')->get();
         $categories = Category::orderBy('name')->get();
         $subCategories = SubCategory::orderBy('name')->get();
@@ -240,7 +248,7 @@ class ProductController extends Controller
         }
         $gudangProducts = GudangProduct::with('supplierProduct')->get();
 
-        return view('products.edit', compact('product', 'brands', 'categories', 'subCategories', 'racks', 'masterVariants', 'gudangProducts'));
+        return view('products.edit', compact('product', 'catalogProduct', 'brands', 'categories', 'subCategories', 'racks', 'masterVariants', 'gudangProducts'));
     }
 
     /**
@@ -253,7 +261,7 @@ class ProductController extends Controller
         $itemName = $request->filled('item_name') ? $request->item_name : $request->input('product_name');
         $request->merge(['item_name' => $itemName]);
 
-        $request->validate([
+        $validated = $request->validate([
             'item_name' => 'required|string|max:255',
             'sku' => 'required|string|max:100',
             'brand' => 'nullable|string|max:255',
@@ -261,6 +269,39 @@ class ProductController extends Controller
             'sub_category' => 'nullable|string|max:255',
             'price' => 'nullable|numeric|min:0',
             'unit' => 'nullable|string|max:50',
+            'product_description' => 'nullable|string',
+            'product_id' => 'nullable|string|max:100',
+            'tts_product_url' => 'nullable|url|max:1000',
+            'toko_product_url' => 'nullable|url|max:1000',
+            'minimum_order_quantity' => 'nullable|integer|min:1',
+            'cod' => 'nullable|in:Y,N',
+            'pre_order_time' => 'nullable|integer|min:0',
+            'parcel_weight' => 'nullable|numeric|min:0',
+            'parcel_length' => 'nullable|numeric|min:0',
+            'parcel_width' => 'nullable|numeric|min:0',
+            'parcel_height' => 'nullable|numeric|min:0',
+            'size_chart' => 'nullable|url|max:1000',
+            'main_image' => 'nullable|url|max:1000',
+            'image_2' => 'nullable|url|max:1000',
+            'image_3' => 'nullable|url|max:1000',
+            'image_4' => 'nullable|url|max:1000',
+            'image_5' => 'nullable|url|max:1000',
+            'image_6' => 'nullable|url|max:1000',
+            'image_7' => 'nullable|url|max:1000',
+            'image_8' => 'nullable|url|max:1000',
+            'image_9' => 'nullable|url|max:1000',
+            'warranty_type' => 'nullable|string|max:255',
+            'with_battery' => 'nullable|string|max:255',
+            'battery_in_the_product' => 'nullable|string|max:255',
+            'with_magnet' => 'nullable|string|max:255',
+            'plug_type' => 'nullable|string|max:255',
+            'product_condition' => 'nullable|string|max:255',
+            'materials' => 'nullable|string|max:255',
+            'run_time' => 'nullable|string|max:255',
+            'robot_vacuum_features' => 'nullable|string|max:255',
+            'iron_features' => 'nullable|string|max:255',
+            'contains_dangerous_goods' => 'nullable|string|max:255',
+            'sni_certificate' => 'nullable|string',
             'stock_allocations' => 'nullable|array',
             'stock_allocations.*.id' => 'nullable|string',
             'stock_allocations.*.rack_id' => 'required_with:stock_allocations|exists:raks,rak_kode',
@@ -268,7 +309,10 @@ class ProductController extends Controller
         ]);
 
         try {
-            DB::transaction(function () use ($request, $product, $itemName) {
+            DB::transaction(function () use ($request, $validated, $product, $itemName) {
+                $oldSku = $product->sku;
+                $oldItemName = $product->item_name;
+
                 $brandName = trim($request->brand ?? '');
                 if ($brandName !== '') {
                     $existingBrand = Brand::whereRaw('LOWER(name) = ?', [strtolower($brandName)])->first();
@@ -310,12 +354,18 @@ class ProductController extends Controller
                     'sub_category' => $subCategoryName ?: null,
                     'last_purchase_price' => $request->price ?? $product->last_purchase_price,
                     'unit' => $request->unit ?: $product->unit,
+                    'minimum_order_qty' => $request->filled('minimum_order_quantity')
+                        ? (int) $request->minimum_order_quantity
+                        : $product->minimum_order_qty,
+                    'notes' => array_key_exists('product_description', $validated)
+                        ? $validated['product_description']
+                        : $product->notes,
                 ]);
 
-                // If stock allocations were provided from edit form
-                if ($request->has('stock_allocations') && is_array($request->stock_allocations)) {
+                // If stock allocations section was submitted from edit form (including when all rows were removed)
+                if ($request->boolean('stock_allocations_submitted') || ($request->has('stock_allocations') && is_array($request->stock_allocations))) {
                     $processedIds = [];
-                    foreach ($request->stock_allocations as $alloc) {
+                    foreach ((array) $request->input('stock_allocations', []) as $alloc) {
                         $allocId = $alloc['id'] ?? null;
                         $rackId = $alloc['rack_id'] ?? null;
                         $qty = (int) ($alloc['qty'] ?? 0);
@@ -332,12 +382,34 @@ class ProductController extends Controller
                         }
 
                         if ($gp) {
+                            $oldQty = (int) $gp->qty;
                             $gp->update([
                                 'rack_id' => $rackId,
                                 'gudang_type' => $gudangType,
                                 'qty' => $qty,
                                 'price' => $request->price ?? $gp->price,
                             ]);
+                            if ($oldQty !== $qty) {
+                                $diff = $qty - $oldQty;
+                                try {
+                                    \App\Services\StockMutationService::recordMutation([
+                                        'supplier_product_id' => $product->id,
+                                        'gudang_product_id'   => $gp->id,
+                                        'rack_id'             => $rackId,
+                                        'gudang_type'         => $gudangType,
+                                        'transaction_date'    => now(),
+                                        'mutation_type'       => 'adjustment',
+                                        'reference_type'      => 'adjustment',
+                                        'reference_number'    => 'ADJ-PRODUCT-EDIT',
+                                        'qty_in'              => $diff > 0 ? $diff : 0,
+                                        'qty_out'             => $diff < 0 ? abs($diff) : 0,
+                                        'unit_cost'           => (float) ($request->price ?? $gp->price ?? 0),
+                                        'notes'               => 'Edit Produk di Rak ' . $rackId . ' (' . ($diff > 0 ? "+$diff" : "$diff") . ')',
+                                    ]);
+                                } catch (\Throwable $ex) {
+                                    \Illuminate\Support\Facades\Log::warning('ProductController::update StockMutation failed: ' . $ex->getMessage());
+                                }
+                            }
                             $processedIds[] = $gp->id;
                         } else {
                             // Check if an allocation with this rack already exists for this product
@@ -346,11 +418,33 @@ class ProductController extends Controller
                                 ->first();
 
                             if ($existingGp) {
+                                $oldQty = (int) $existingGp->qty;
                                 $existingGp->update([
                                     'gudang_type' => $gudangType,
                                     'qty' => $qty,
                                     'price' => $request->price ?? $existingGp->price,
                                 ]);
+                                if ($oldQty !== $qty) {
+                                    $diff = $qty - $oldQty;
+                                    try {
+                                        \App\Services\StockMutationService::recordMutation([
+                                            'supplier_product_id' => $product->id,
+                                            'gudang_product_id'   => $existingGp->id,
+                                            'rack_id'             => $rackId,
+                                            'gudang_type'         => $gudangType,
+                                            'transaction_date'    => now(),
+                                            'mutation_type'       => 'adjustment',
+                                            'reference_type'      => 'adjustment',
+                                            'reference_number'    => 'ADJ-PRODUCT-EDIT',
+                                            'qty_in'              => $diff > 0 ? $diff : 0,
+                                            'qty_out'             => $diff < 0 ? abs($diff) : 0,
+                                            'unit_cost'           => (float) ($request->price ?? $existingGp->price ?? 0),
+                                            'notes'               => 'Edit Produk di Rak ' . $rackId . ' (' . ($diff > 0 ? "+$diff" : "$diff") . ')',
+                                        ]);
+                                    } catch (\Throwable $ex) {
+                                        \Illuminate\Support\Facades\Log::warning('ProductController::update StockMutation failed: ' . $ex->getMessage());
+                                    }
+                                }
                                 $processedIds[] = $existingGp->id;
                             } else {
                                 $newGp = GudangProduct::create([
@@ -363,30 +457,95 @@ class ProductController extends Controller
                                     'discount' => 0,
                                     'status' => 'stored',
                                 ]);
+                                if ($qty > 0) {
+                                    try {
+                                        \App\Services\StockMutationService::recordMutation([
+                                            'supplier_product_id' => $product->id,
+                                            'gudang_product_id'   => $newGp->id,
+                                            'rack_id'             => $rackId,
+                                            'gudang_type'         => $gudangType,
+                                            'transaction_date'    => now(),
+                                            'mutation_type'       => 'adjustment',
+                                            'reference_type'      => 'adjustment',
+                                            'reference_number'    => 'ADJ-PRODUCT-EDIT',
+                                            'qty_in'              => $qty,
+                                            'qty_out'             => 0,
+                                            'unit_cost'           => (float) ($request->price ?? 0),
+                                            'notes'               => 'Tambah Alokasi Rak ' . $rackId . ' via Edit Produk',
+                                        ]);
+                                    } catch (\Throwable $ex) {
+                                        \Illuminate\Support\Facades\Log::warning('ProductController::update StockMutation failed: ' . $ex->getMessage());
+                                    }
+                                }
                                 $processedIds[] = $newGp->id;
                             }
                         }
                     }
 
                     // Delete allocations that were removed by the user in the form
-                    if (!empty($processedIds)) {
-                        $removedGps = GudangProduct::where('supplier_product_id', $product->id)
-                            ->whereNotIn('id', $processedIds)
-                            ->get();
+                    $removedGps = GudangProduct::where('supplier_product_id', $product->id)
+                        ->when(!empty($processedIds), fn ($q) => $q->whereNotIn('id', $processedIds))
+                        ->get();
 
-                        foreach ($removedGps as $rem) {
-                            $hasOutbounds = OutBound::where('gudang_product_id', $rem->id)->exists();
-                            if (!$hasOutbounds) {
-                                $rem->delete();
-                            } else {
-                                $rem->update(['qty' => 0]);
-                            }
+                    foreach ($removedGps as $rem) {
+                        $hasOutbounds = OutBound::where('gudang_product_id', $rem->id)->exists();
+                        if (!$hasOutbounds) {
+                            $rem->delete();
+                        } else {
+                            $rem->update(['qty' => 0]);
                         }
                     }
                 }
 
-                StockSyncService::syncProductCatalog($product);
+                $catalogFields = [
+                    'product_description',
+                    'product_id',
+                    'tts_product_url',
+                    'toko_product_url',
+                    'minimum_order_quantity',
+                    'cod',
+                    'pre_order_time',
+                    'parcel_weight',
+                    'parcel_length',
+                    'parcel_width',
+                    'parcel_height',
+                    'size_chart',
+                    'main_image',
+                    'image_2',
+                    'image_3',
+                    'image_4',
+                    'image_5',
+                    'image_6',
+                    'image_7',
+                    'image_8',
+                    'image_9',
+                    'warranty_type',
+                    'with_battery',
+                    'battery_in_the_product',
+                    'with_magnet',
+                    'plug_type',
+                    'product_condition',
+                    'materials',
+                    'run_time',
+                    'robot_vacuum_features',
+                    'iron_features',
+                    'contains_dangerous_goods',
+                    'sni_certificate',
+                ];
+                $catalogAttributes = [];
+                foreach ($catalogFields as $field) {
+                    if ($request->exists($field)) {
+                        $catalogAttributes[$field] = $validated[$field] ?? null;
+                    }
+                }
+
+                StockSyncService::syncProductCatalog($product, $oldSku, $oldItemName, $catalogAttributes);
             });
+
+            $returnUrl = (string) $request->input('_return_url', '');
+            if ($returnUrl !== '' && str_starts_with($returnUrl, '/products') && !str_starts_with($returnUrl, '//')) {
+                return redirect($returnUrl)->with('success', 'Master Produk berhasil diperbarui dan disinkronkan.');
+            }
 
             return redirect()->route('products.index')->with('success', 'Master Produk berhasil diperbarui dan disinkronkan.');
         } catch (\Throwable $e) {

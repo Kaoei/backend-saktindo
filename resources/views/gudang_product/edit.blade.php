@@ -18,6 +18,8 @@
 
             <div class="card-body">
 
+                <x-dashboard.form-alerts />
+
                 <form method="POST" action="{{ route('gudang-product.update', $gudangProduct->id) }}">
                     @csrf
                     @method('PUT')
@@ -46,15 +48,23 @@
                     </div>
 
                     <div class="row">
+                        @php
+                            $currBrand = old('brand', $gudangProduct->supplierProduct->brand ?? '');
+                            $currCategory = old('category', $gudangProduct->supplierProduct->category ?? '');
+                            $currSubCategory = old('sub_category', $gudangProduct->supplierProduct->sub_category ?? '');
+                        @endphp
                         <div class="col-md-4 mb-3">
                             <label class="form-label">Brand</label>
                             <select name="brand" class="form-select">
                                 <option value="">-- Pilih Brand --</option>
                                 @foreach($brands as $brand)
-                                    <option value="{{ $brand->name }}" {{ old('brand', $gudangProduct->supplierProduct->brand ?? '') === $brand->name ? 'selected' : '' }}>
+                                    <option value="{{ $brand->name }}" {{ $currBrand === $brand->name ? 'selected' : '' }}>
                                         {{ $brand->name }}
                                     </option>
                                 @endforeach
+                                @if($currBrand && !$brands->contains('name', $currBrand))
+                                    <option value="{{ $currBrand }}" selected>{{ $currBrand }}</option>
+                                @endif
                             </select>
                         </div>
 
@@ -63,10 +73,13 @@
                             <select name="category" id="product-category" class="form-select">
                                 <option value="">-- Pilih Kategori 1 --</option>
                                 @foreach($categories as $category)
-                                    <option value="{{ $category->name }}" data-id="{{ $category->id }}" {{ old('category', $gudangProduct->supplierProduct->category ?? '') === $category->name ? 'selected' : '' }}>
+                                    <option value="{{ $category->name }}" data-id="{{ $category->id }}" {{ $currCategory === $category->name ? 'selected' : '' }}>
                                         {{ $category->name }}
                                     </option>
                                 @endforeach
+                                @if($currCategory && !$categories->contains('name', $currCategory))
+                                    <option value="{{ $currCategory }}" selected>{{ $currCategory }}</option>
+                                @endif
                             </select>
                         </div>
 
@@ -75,10 +88,13 @@
                             <select name="sub_category" id="product-subcategory" class="form-select">
                                 <option value="">-- Pilih Kategori 2 --</option>
                                 @foreach($subCategories as $subCat)
-                                    <option value="{{ $subCat->name }}" data-category-id="{{ $subCat->category_id }}" {{ old('sub_category', $gudangProduct->supplierProduct->sub_category ?? '') === $subCat->name ? 'selected' : '' }}>
+                                    <option value="{{ $subCat->name }}" data-category-id="{{ $subCat->category_id }}" {{ $currSubCategory === $subCat->name ? 'selected' : '' }}>
                                         {{ $subCat->name }}
                                     </option>
                                 @endforeach
+                                @if($currSubCategory && !$subCategories->contains('name', $currSubCategory))
+                                    <option value="{{ $currSubCategory }}" selected>{{ $currSubCategory }}</option>
+                                @endif
                             </select>
                         </div>
                     </div>
@@ -172,9 +188,16 @@
             if (subcategorySelect.selectedIndex === -1) {
                 subcategorySelect.selectedIndex = 0;
             }
+            if (window.jQuery && jQuery(subcategorySelect).hasClass('select2-hidden-accessible')) {
+                jQuery(subcategorySelect).trigger('change.select2');
+            }
         }
 
-        categorySelect.addEventListener('change', filterSubcategories);
+        if (window.jQuery) {
+            jQuery(categorySelect).on('change', filterSubcategories);
+        } else {
+            categorySelect.addEventListener('change', filterSubcategories);
+        }
 
         // Run on initial load to match old category selection
         if (categorySelect.value) {

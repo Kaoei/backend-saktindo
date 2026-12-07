@@ -20,8 +20,12 @@ class StockSyncService
      * Synchronize a SupplierProduct with the TikTok Product catalog model.
      * Ensures quantity, name, price, brand, and category are identical.
      */
-    public static function syncProductCatalog(SupplierProduct $supplierProduct): ?Product
-    {
+    public static function syncProductCatalog(
+        SupplierProduct $supplierProduct,
+        ?string $previousSku = null,
+        ?string $previousItemName = null,
+        array $catalogAttributes = []
+    ): ?Product {
         try {
             $totalQty = (int) $supplierProduct->gudangProducts()->sum('qty');
             $price = (float) $supplierProduct->last_purchase_price;
@@ -29,17 +33,25 @@ class StockSyncService
                 $price = (float) ($supplierProduct->gudangProducts()->max('price') ?? 0);
             }
 
-            // Find matching TikTok Product by seller_sku or product_name
+            // Find matching TikTok Product by current or previous seller_sku / product_name
             $product = null;
-            if (!empty($supplierProduct->sku)) {
-                $product = Product::where('seller_sku', $supplierProduct->sku)->first();
+            foreach (array_filter([$supplierProduct->sku, $previousSku]) as $skuLookup) {
+                $product = Product::where('seller_sku', $skuLookup)->first();
+                if ($product) {
+                    break;
+                }
             }
 
-            if (!$product && !empty($supplierProduct->item_name)) {
-                $product = Product::where('product_name', $supplierProduct->item_name)->first();
+            if (!$product) {
+                foreach (array_filter([$supplierProduct->item_name, $previousItemName]) as $nameLookup) {
+                    $product = Product::where('product_name', $nameLookup)->first();
+                    if ($product) {
+                        break;
+                    }
+                }
             }
 
-            $productData = [
+            $productData = array_merge([
                 'seller_sku' => $supplierProduct->sku ?: ('SKU-' . strtoupper(substr(md5($supplierProduct->item_name), 0, 8))),
                 'product_name' => $supplierProduct->item_name,
                 'brand' => $supplierProduct->brand,
@@ -47,7 +59,7 @@ class StockSyncService
                 'sub_category' => $supplierProduct->sub_category,
                 'price' => $price,
                 'quantity' => $totalQty,
-            ];
+            ], $catalogAttributes);
 
             if ($product) {
                 $product->update($productData);

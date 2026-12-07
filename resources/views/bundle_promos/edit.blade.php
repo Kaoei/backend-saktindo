@@ -10,17 +10,7 @@
     @csrf
     @method('PUT')
 
-    @if($errors->any())
-        <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
-            <i class="feather icon-alert-octagon me-1"></i> Terdapat beberapa kesalahan pengisian form:
-            <ul class="mb-0 mt-1">
-                @foreach($errors->all() as $err)
-                    <li>{{ $err }}</li>
-                @endforeach
-            </ul>
-            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-        </div>
-    @endif
+    <x-dashboard.form-alerts />
 
     <div class="row">
         <!-- Detail Promo -->

@@ -4708,41 +4708,29 @@ private function findActiveMergedInvoice(
             return null;
         }
 
-        $year =
-            now()->format('y');
-
-        $month =
-            now()->format('m');
-
+        $year = now()->format('y');
+        $month = now()->format('m');
         $prefix = 'SJB';
+        $pattern = "{$prefix}/{$year}/{$month}/%";
 
-        $count =
-            \App\Models\Invoice::where('tax_type', 'sjb_pajak')
-                ->whereYear(
-                    'invoice_date',
-                    now()->year
-                )
-                ->whereMonth(
-                    'invoice_date',
-                    now()->month
-                )
-                ->where(
-                    'faktur_number',
-                    'like',
-                    "{$prefix}/{$year}/{$month}/%"
-                )
-                ->count();
+        // Gunakan nomor urut tertinggi (bukan count) agar tidak bentrok jika ada nomor sebelumnya yang terhapus atau berbeda batas UTC bulan.
+        $existingNumbers = \App\Models\Invoice::where('faktur_number', 'like', $pattern)
+            ->lockForUpdate()
+            ->pluck('faktur_number');
 
-        $sequence =
-            str_pad(
-                $count + 1,
-                4,
-                '0',
-                STR_PAD_LEFT
-            );
+        $maxSeq = 0;
+        foreach ($existingNumbers as $num) {
+            if (preg_match('/\/(\d+)$/', (string) $num, $m)) {
+                $seq = (int) $m[1];
+                if ($seq > $maxSeq) {
+                    $maxSeq = $seq;
+                }
+            }
+        }
 
-        return
-            "{$prefix}/{$year}/{$month}/{$sequence}";
+        $sequence = str_pad((string) ($maxSeq + 1), 4, '0', STR_PAD_LEFT);
+
+        return "{$prefix}/{$year}/{$month}/{$sequence}";
     }
 
     /*

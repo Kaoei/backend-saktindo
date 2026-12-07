@@ -22,15 +22,7 @@
                 <a href="{{ route('roles.index') }}" class="btn btn-outline-secondary btn-sm">Kembali</a>
             </div>
             <div class="card-body">
-                @if ($errors->any())
-                    <div class="alert alert-danger">
-                        <ul class="mb-0">
-                            @foreach ($errors->all() as $error)
-                                <li>{{ $error }}</li>
-                            @endforeach
-                        </ul>
-                    </div>
-                @endif
+                <x-dashboard.form-alerts />
                 @if (session('status'))
                     <div class="alert alert-success alert-dismissible fade show mt-4" role="alert">
                         {{ session('status') }}
