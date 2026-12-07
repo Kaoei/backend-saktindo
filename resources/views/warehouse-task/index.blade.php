@@ -90,6 +90,7 @@
                         <thead class="table-light">
                             <tr>
                                 <th>ID Task</th>
+                                <th>Tanggal</th>
                                 <th>Sales Order</th>
                                 <th>Invoice</th>
                                 <th>Keterangan Barang</th>
@@ -107,14 +108,24 @@
                                         <span class="fw-semibold text-primary">{{ $task->id }}</span>
                                     </td>
 
+                                    @php
+                                        $taskOrderDate = $task->salesOrder?->order_date
+                                            ?? ($task->invoice?->invoice_date ? \Carbon\Carbon::parse($task->invoice->invoice_date) : null)
+                                            ?? $task->created_at;
+                                    @endphp
+                                    <td data-order="{{ $taskOrderDate ? $taskOrderDate->format('Y-m-d') : '' }}">
+                                        <div class="fw-semibold text-dark small">{{ $taskOrderDate ? $taskOrderDate->format('d/m/Y') : '-' }}</div>
+                                        @if($task->created_at)
+                                            <small class="text-muted">Task: {{ $task->created_at->format('d/m/Y H:i') }}</small>
+                                        @endif
+                                    </td>
+
                                     <td>{{ $task->sales_order_id }}</td>
 
                                     <td>
-                                        <code>{{ $task->invoice->id ?? '-' }}</code>
-                                        <br>
-                                        <small class="text-muted">
-                                            {{ $task->invoice->invoice_number ?? '-' }}
-                                        </small>
+                                        <span class="fw-semibold text-dark">
+                                            {{ $task->invoice->invoice_number ?? $task->invoice_id ?? '-' }}
+                                        </span>
                                     </td>
 
                                     <td>
@@ -299,7 +310,7 @@ $(function () {
         columnDefs: [
             {
                 orderable: false,
-                targets: [7]
+                targets: [8]
             }
         ]
     });

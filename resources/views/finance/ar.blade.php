@@ -29,15 +29,33 @@
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Piutang Customer</h5>
-                    <a href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
-                        <i class="feather icon-printer me-1"></i> Print Laporan Piutang
-                    </a>
+                    <div class="btn-group">
+                        <a href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
+                            <i class="feather icon-printer me-1"></i> Print Laporan Piutang
+                        </a>
+                        <button type="button" class="btn btn-sm btn-outline-dark dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">
+                            <span class="visually-hidden">Pilih Metode</span>
+                        </button>
+                        <ul class="dropdown-menu">
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank">Semua Metode (Dikelompokkan)</a></li>
+                            <li><hr class="dropdown-divider"></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'cash']) }}" target="_blank">Per Cash / Tunai</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'qris']) }}" target="_blank">Per QRIS</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'transfer_js']) }}" target="_blank">Per Transfer JS</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'transfer_sjb']) }}" target="_blank">Per Transfer SJB</a></li>
+                        </ul>
+                    </div>
                     <button type="button" id="btn-open-batch-payment" class="btn btn-sm btn-success text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#batchPaymentModal" data-toggle="modal" data-target="#batchPaymentModal" disabled>
                         <i class="feather icon-check-square me-1"></i> Pelunasan Sekaligus (<span id="selected-ar-count">0</span>)
                     </button>
                 </div>
                 <form method="GET" action="{{ route('finance.ar') }}" class="d-flex flex-wrap align-items-center gap-2">
-                    <input type="text" name="search" value="{{ request('search') }}" class="form-control form-control-sm" style="width: 190px;" placeholder="Cari invoice / customer...">
+                    <input type="text" name="search" value="{{ request('search') }}" class="form-control form-control-sm" style="width: 190px;" placeholder="Cari invoice / faktur / customer...">
+                    <select name="ppn_type" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+                        <option value="">PPN &amp; Non-PPN</option>
+                        <option value="ppn" @selected(request('ppn_type') === 'ppn')>PPN</option>
+                        <option value="non_ppn" @selected(request('ppn_type') === 'non_ppn')>Non-PPN</option>
+                    </select>
                     <select name="tax_type" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
                         <option value="">Semua Entitas</option>
                         <option value="js" @selected(request('tax_type') === 'js')>JS</option>
@@ -56,7 +74,7 @@
                         <label class="form-check-label small" for="filter-revised-only">Sudah Diubah</label>
                     </div>
                     <button type="submit" class="btn btn-sm btn-primary">Filter</button>
-                    @if(request()->hasAny(['search', 'tax_type', 'status', 'revised_only']))
+                    @if(request()->hasAny(['search', 'ppn_type', 'tax_type', 'status', 'revised_only']))
                         <a href="{{ route('finance.ar') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
                     @endif
                 </form>
@@ -70,6 +88,7 @@
                                     <input type="checkbox" id="select-all-ar-invoices" class="form-check-input" title="Pilih semua piutang belum lunas">
                                 </th>
                                 <th>No. Invoice</th>
+                                <th>No. Faktur Pajak</th>
                                 <th>Customer</th>
                                 <th>Tgl Invoice</th>
                                 <th>Jatuh Tempo</th>
@@ -130,6 +149,25 @@
                                             </div>
                                         @endif
                                     </td>
+                                    <td>
+                                        <div class="d-flex align-items-center gap-1">
+                                            <span class="small {{ !empty($invoice->faktur_number) ? 'fw-semibold text-dark' : 'text-muted' }}">
+                                                {{ $invoice->faktur_number ?: '-' }}
+                                            </span>
+                                            <button type="button"
+                                                    class="btn btn-sm btn-link p-0 text-primary btn-edit-faktur-pajak"
+                                                    data-number="{{ $invoice->invoice_number }}"
+                                                    data-faktur="{{ $invoice->faktur_number ?? '' }}"
+                                                    data-action="{{ route('finance.invoices.update-faktur', $invoice->id) }}"
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#editFakturPajakArModal"
+                                                    data-toggle="modal"
+                                                    data-target="#editFakturPajakArModal"
+                                                    title="Input / Edit No. Faktur Pajak">
+                                                <i class="feather icon-edit-2" style="font-size: 13px;"></i>
+                                            </button>
+                                        </div>
+                                    </td>
                                     <td>{{ $invoice->salesOrder->customer_name ?? '-' }}</td>
                                     <td>{{ \Carbon\Carbon::parse($invoice->invoice_date)->format('d/m/Y') }}</td>
                                     <td>{{ $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('d/m/Y') : '-' }}</td>
@@ -186,9 +224,6 @@
                                     </td>
                                 </tr>
                             @empty
-                                <tr>
-                                    <td colspan="10" class="text-center text-muted py-4">Tidak ada data piutang ditemukan.</td>
-                                </tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -278,10 +313,12 @@
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label">Nama & Nomor Bank / Rekening Penerimaan <span class="text-danger">*</span></label>
+                    <label class="form-label">Nama &amp; Nomor Bank / Rekening Penerimaan <span class="text-danger">*</span></label>
                     <select name="receiving_account" class="form-select" required>
-                        <option value="js">JS (BCA / Bank Rekening JS)</option>
-                        <option value="sjb">SJB (Mandiri / Bank Rekening SJB)</option>
+                        <option value="bca_sjb">BCA SJB</option>
+                        <option value="mandiri_sjb">Mandiri SJB</option>
+                        <option value="bca_js">BCA JS</option>
+                        <option value="mandiri_js">Mandiri JS</option>
                     </select>
                 </div>
                 <div class="mb-3">
@@ -411,8 +448,10 @@
                     <div class="col-md-6">
                         <label class="form-label fw-semibold">Rekening Penerimaan <span class="text-danger">*</span></label>
                         <select name="receiving_account" class="form-select" required>
-                            <option value="sjb">SJB (Mandiri / Bank Rekening SJB)</option>
-                            <option value="js">JS (BCA / Bank Rekening JS)</option>
+                            <option value="bca_sjb">BCA SJB</option>
+                            <option value="mandiri_sjb">Mandiri SJB</option>
+                            <option value="bca_js">BCA JS</option>
+                            <option value="mandiri_js">Mandiri JS</option>
                         </select>
                     </div>
                     <div class="col-md-6">
@@ -435,6 +474,34 @@
     </div>
 </div>
 
+<!-- Modal Input / Edit No. Faktur Pajak -->
+<div class="modal fade" id="editFakturPajakArModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form method="POST" id="formEditFakturPajakAr" action="" class="modal-content">
+            @csrf
+            <div class="modal-header">
+                <h5 class="modal-title fw-semibold">Input / Ubah No. Faktur Pajak</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">No. Invoice</label>
+                    <input type="text" class="form-control" id="fakturArInvoiceNumber" readonly>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">No. Seri Faktur Pajak</label>
+                    <input type="text" name="faktur_number" id="fakturArNumberInput" class="form-control" placeholder="Contoh: 04.0026.00.48098.8182">
+                    <small class="text-muted">Kosongkan untuk menghapus nomor faktur pajak.</small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-primary">Simpan Faktur Pajak</button>
+            </div>
+        </form>
+    </div>
+</div>
+
 @endsection
 
 @push('scripts')
@@ -445,13 +512,19 @@
             if ($('#ar-table').length) {
                 $('#ar-table').DataTable({
                     pageLength: 10,
-                    order: [[3, 'desc']],
+                    order: [[4, 'desc']],
                     language: { emptyTable: 'Tidak ada data piutang ditemukan.' },
                     columnDefs: [
-                        { orderable: false, searchable: false, targets: [0, 9] }
+                        { orderable: false, searchable: false, targets: [0, 10] }
                     ]
                 });
             }
+
+            $(document).on('click', '.btn-edit-faktur-pajak', function () {
+                $('#fakturArInvoiceNumber').val($(this).data('number') || '');
+                $('#fakturArNumberInput').val($(this).data('faktur') || '');
+                $('#formEditFakturPajakAr').attr('action', $(this).data('action') || '');
+            });
 
             // Batch multi-select pelunasan piutang
             const selectedAr = new Map();

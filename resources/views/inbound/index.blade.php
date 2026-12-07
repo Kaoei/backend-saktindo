@@ -90,14 +90,21 @@
                         </select>
                     </div>
 
-                    <div class="col-md-3">
-                        <label class="form-label">Tanggal Masuk</label>
+                    <div class="col-md-2">
+                        <label for="filterStartDate" class="form-label">Tanggal Awal</label>
                         <input type="date"
-                            id="filterDate"
+                            id="filterStartDate"
                             class="form-control">
                     </div>
 
-                    <div class="col-md-3 d-flex align-items-end">
+                    <div class="col-md-2">
+                        <label for="filterEndDate" class="form-label">Tanggal Akhir</label>
+                        <input type="date"
+                            id="filterEndDate"
+                            class="form-control">
+                    </div>
+
+                    <div class="col-md-2 d-flex align-items-end">
                         <button type="button"
                                 id="resetFilter"
                                 class="btn btn-secondary w-100">
@@ -345,22 +352,43 @@ $(function () {
         table.column(4).search(this.value).draw();
     });
 
-    // Filter Tanggal (kolom 1)
-    $.fn.dataTable.ext.search.push(function (settings, data, dataIndex) {
-
-        const filterDate = $('#filterDate').val();
-        if (!filterDate) {
+    // Filter Rentang Periode Tanggal Masuk (kolom 1: dd/mm/yyyy)
+    $.fn.dataTable.ext.search.push(function (settings, data) {
+        if (settings.nTable && settings.nTable.id !== 'inbound-table') {
             return true;
         }
 
-        const tableDate = (data[1] || '').trim();
-        const parts = filterDate.split('-');
-        const formattedFilter = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : filterDate;
+        const startDate = $('#filterStartDate').val();
+        const endDate = $('#filterEndDate').val();
+        if (!startDate && !endDate) {
+            return true;
+        }
 
-        return tableDate.includes(formattedFilter) || tableDate.includes(filterDate);
+        const raw = (data[1] || '').trim();
+        let rowIso = '';
+        const dmyMatch = raw.match(/(\d{2})\/(\d{2})\/(\d{4})/);
+        if (dmyMatch) {
+            rowIso = `${dmyMatch[3]}-${dmyMatch[2]}-${dmyMatch[1]}`;
+        } else {
+            const isoMatch = raw.match(/(\d{4}-\d{2}-\d{2})/);
+            if (isoMatch) {
+                rowIso = isoMatch[1];
+            }
+        }
+
+        if (!rowIso) {
+            return false;
+        }
+        if (startDate && rowIso < startDate) {
+            return false;
+        }
+        if (endDate && rowIso > endDate) {
+            return false;
+        }
+        return true;
     });
 
-    $('#filterDate').on('change', function () {
+    $('#filterStartDate, #filterEndDate').on('change', function () {
         table.draw();
     });
 
@@ -369,7 +397,8 @@ $(function () {
 
         $('#filterStatus').val('');
         $('#filterSupplier').val('');
-        $('#filterDate').val('');
+        $('#filterStartDate').val('');
+        $('#filterEndDate').val('');
 
         table.search('').columns().search('').draw();
     });

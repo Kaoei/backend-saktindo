@@ -27,6 +27,7 @@ class SalesOrder extends Model
         'po_date',
         'order_date',
         'sales_type',
+        'faktur_number',
         'toko',
         'jenis_invoice',
         'order_status',

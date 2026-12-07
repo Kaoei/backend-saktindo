@@ -126,10 +126,25 @@
     $computerName = !empty($c['computer_name']) ? $c['computer_name'] : 'JAYA';
 
     // Entity / Nama Toko
-    $taxType = $invoice->tax_type ?? $order?->sales_type ?? 'sjb_pajak';
-    $isJs = in_array($taxType, ['js', 'non_pajak', 'js_non_pajak'])
+    // Pastikan tax_type pada invoice (misal setelah pindah JS -> SJB) menjadi sumber utama,
+    // jangan sampai tertimpa sales_type lama milik SO.
+    $taxType = strtolower((string) ($invoice->tax_type ?? ''));
+    if ($taxType === '') {
+        $taxType = strtolower((string) ($order?->sales_type ?? 'sjb_pajak'));
+    }
+    $isSjbExplicit = in_array($taxType, ['sjb_pajak', 'sjb_non_pajak', 'sjb'], true);
+    $isJs = !$isSjbExplicit && (
+        in_array($taxType, ['js', 'non_pajak', 'js_non_pajak'], true)
         || ($order?->sales_type === 'js')
-        || (!empty($c['company_name']) && str_contains(strtoupper($c['company_name']), 'JAYA SAKTI'));
+    );
+    if (!empty($c['company_name'])) {
+        $upperCustomCo = strtoupper((string) $c['company_name']);
+        if (str_contains($upperCustomCo, 'JAYA SAKTI')) {
+            $isJs = true;
+        } elseif (str_contains($upperCustomCo, 'SAKTINDO') || str_contains($upperCustomCo, 'SJB')) {
+            $isJs = false;
+        }
+    }
     $defaultCompanyName = $isJs ? 'JAYA SAKTI' : 'PT. SAKTINDO JAYA BERSAMA';
     $companyName = !empty($c['company_name']) ? $c['company_name'] : $defaultCompanyName;
     $companyAddress = !empty($c['company_address']) ? $c['company_address'] : ($isJs 
@@ -183,6 +198,12 @@
             @if($isHtmlPrint)
                 {{-- Pada mode Direct Browser Print, jangan kunci size di @page agar dropdown Layout (Portrait / Landscape) tetap muncul di Chrome/Edge --}}
                 margin: 0;
+            @elseif($paperSize === 'b5_landscape')
+                size: 250mm 176mm landscape;
+                margin: 0;
+            @elseif($paperSize === 'b5_portrait')
+                size: 176mm 250mm portrait;
+                margin: 0;
             @elseif($paperSize === 'continuous_half')
                 size: 8.5in 5.5in;
                 margin: 0;
@@ -206,23 +227,26 @@
 
         body {
             @if($fontMode === 'dotmatrix')
-                font-family: Tahoma, Verdana, 'Segoe UI', Arial, 'Consolas', 'Courier New', Courier, sans-serif !important;
-                font-size: 10px;
-                font-weight: 700 !important;
+                font-family: 'Courier New', 'Lucida Console', Consolas, monospace !important;
+                font-size: 12px;
+                font-weight: 600 !important;
+                letter-spacing: 0.25px;
                 color: #000000 !important;
-                -webkit-font-smoothing: antialiased !important;
+                -webkit-font-smoothing: none !important;
                 text-rendering: geometricPrecision !important;
             @else
-                font-family: Tahoma, Verdana, 'Segoe UI', Arial, Helvetica, sans-serif !important;
-                font-size: 10px;
-                font-weight: 700 !important;
+                font-family: Arial, Helvetica, Verdana, Tahoma, sans-serif !important;
+                font-size: 12px;
+                font-weight: 600 !important;
+                letter-spacing: 0.2px;
                 color: #000000 !important;
                 -webkit-font-smoothing: antialiased !important;
             @endif
             margin: 0;
             padding: 0;
             background: #ffffff;
-            line-height: 1.25;
+            line-height: 1.4;
+            font-variant-numeric: tabular-nums;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
         }
@@ -316,24 +340,27 @@
         .items-table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 3px;
+            margin-top: 4px;
             table-layout: fixed;
-            font-size: 10px;
-            font-weight: 700;
+            font-size: 11.5px;
+            font-weight: 600;
             border: 1.5px solid #000000;
         }
 
         .items-table th,
         .items-table td {
-            font-size: 10px;
+            font-size: 11.5px;
+            line-height: 1.38;
             word-wrap: break-word;
-            overflow: hidden;
+            word-break: break-word;
+            overflow: visible;
+            font-variant-numeric: tabular-nums;
         }
 
         .items-table th {
             border: 1.5px solid #000000;
-            padding: 4px 6px;
-            font-weight: 900;
+            padding: 5px 6px;
+            font-weight: 700;
             text-align: center;
             background: #ffffff;
         }
@@ -343,8 +370,8 @@
             border-right: 1.5px solid #000000;
             border-top: none;
             border-bottom: none;
-            padding: 3px 6px;
-            font-weight: 700;
+            padding: 4px 6px;
+            font-weight: 600;
             vertical-align: top;
         }
 
@@ -369,10 +396,11 @@
 
         .subtotal-table {
             width: 100%;
-            margin-top: 3px;
+            margin-top: 4px;
             border-collapse: collapse;
-            font-size: 10.5px;
-            font-weight: 800;
+            font-size: 12px;
+            font-weight: 700;
+            font-variant-numeric: tabular-nums;
         }
 
         .bottom-section {
@@ -409,29 +437,30 @@
         .total-line {
             display: flex;
             justify-content: space-between;
-            font-weight: 900;
-            font-size: 12.5px;
+            font-weight: 700;
+            font-size: 13.5px;
             border-bottom: 2px solid #000000;
             padding-bottom: 2px;
-            margin-top: 28px;
+            margin-top: 26px;
+            font-variant-numeric: tabular-nums;
         }
 
         .footer-table {
             width: 100%;
-            margin-top: 3px;
+            margin-top: 4px;
             border-collapse: collapse;
         }
 
         .page-container {
-            padding: 5px 8mm;
+            padding: 12mm 8mm 5mm 8mm;
             page-break-inside: avoid;
         }
 
-        @if($isHtmlPrint && $paperSize === 'continuous_half')
+        @if($isHtmlPrint && in_array($paperSize, ['continuous_half', 'b5_landscape'], true))
         .page-container {
             width: 100%;
-            height: 526px;
-            padding: 5px 8mm;
+            min-height: {{ $paperSize === 'b5_landscape' ? '170mm' : '526px' }};
+            padding: 12mm 8mm 5mm 8mm;
             display: flex;
             flex-direction: column;
         }

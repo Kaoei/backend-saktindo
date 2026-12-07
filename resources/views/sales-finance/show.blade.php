@@ -187,16 +187,30 @@
                                         <div class="small text-muted">
                                             SKU: <code>{{ $item->product_code ?: '-' }}</code>
                                             @if($item->rack_id)
-                                                <span class="badge bg-light-primary text-primary ms-1 border" title="Ambil dari Rak">
-                                                    <i class="feather icon-box me-1"></i>Rak: {{ $item->rack_id }}
+                                                <span class="badge bg-light-primary text-primary ms-1 border" title="Rak Dipilih pada SO">
+                                                    <i class="feather icon-box me-1"></i>Rak Dipilih: {{ $item->rack_id }}
                                                 </span>
                                             @endif
                                             @php
-                                                $gpLocs = \App\Models\GudangProduct::with('rack')->where('supplier_product_id', $item->product_code)->where('qty', '>', 0)->get();
+                                                $gpLocs = \App\Models\GudangProduct::with('rack')
+                                                    ->where('supplier_product_id', $item->product_code)
+                                                    ->where('qty', '>', 0)
+                                                    ->get()
+                                                    ->map(function ($gp) {
+                                                        $rakKode = trim((string) ($gp->rack->rak_kode ?? $gp->rack_id ?? ''));
+                                                        if ($rakKode === '' || $rakKode === '-') {
+                                                            return null;
+                                                        }
+                                                        $gudang = strtoupper(trim((string) ($gp->gudang_type ?: 'GUDANG')));
+                                                        return "{$gudang}: {$rakKode}";
+                                                    })
+                                                    ->filter()
+                                                    ->unique()
+                                                    ->values();
                                             @endphp
                                             @if($gpLocs->count() > 0)
-                                                <span class="badge bg-light-info text-info ms-1">
-                                                    <i class="feather icon-map-pin me-1"></i>{{ $gpLocs->map(fn($gp) => strtoupper($gp->gudang_type ?: 'JS').' : '.($gp->rack->rak_kode ?? $gp->rack_id ?? '-'))->implode(', ') }}
+                                                <span class="badge bg-light-info text-info ms-1" title="Lokasi Stok Tersedia di Gudang">
+                                                    <i class="feather icon-map-pin me-1"></i>Stok di {{ $gpLocs->implode(', ') }}
                                                 </span>
                                             @endif
                                         </div>
@@ -697,7 +711,11 @@
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Tanggal Invoice</label>
-                        <input type="date" name="invoice_date" class="form-control form-control-sm" value="{{ now()->toDateString() }}" required>
+                        <input type="date" name="invoice_date" class="form-control form-control-sm" value="{{ $order->order_date ? $order->order_date->format('Y-m-d') : now()->toDateString() }}" required>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">No. Seri Faktur Pajak (Opsional, khusus SJB Pajak)</label>
+                        <input type="text" name="faktur_number" class="form-control form-control-sm" value="{{ old('faktur_number', $order->faktur_number ?? '') }}" placeholder="Contoh: 04.0026.00.48098.8182">
                     </div>
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Jatuh Tempo</label>
@@ -1063,8 +1081,10 @@
                                 name="receiving_account"
                                 class="form-select"
                             >
-                                <option value="js">JS</option>
-                                <option value="sjb">SJB</option>
+                                <option value="bca_sjb">BCA SJB</option>
+                                <option value="mandiri_sjb">Mandiri SJB</option>
+                                <option value="bca_js">BCA JS</option>
+                                <option value="mandiri_js">Mandiri JS</option>
                             </select>
 
                         </div>
@@ -1360,7 +1380,9 @@
                                 <div class="col-md-5">
                                     <label class="form-label small fw-semibold text-dark">Ukuran Kertas</label>
                                     <select name="paper_size" id="fakturPaperSize" class="form-select form-select-sm">
-                                        <option value="continuous_half" selected>Continuous Form Bagi 2 (9.5" x 5.5" / Wartel - Epson LX-310)</option>
+                                        <option value="b5_landscape" selected>Kertas B5 Landscape (250mm x 176mm — Rekomendasi Faktur)</option>
+                                        <option value="b5_portrait">Kertas B5 Portrait (176mm x 250mm)</option>
+                                        <option value="continuous_half">Continuous Form Bagi 2 (9.5" x 5.5" / Wartel - Epson LX-310)</option>
                                         <option value="continuous_full">Continuous Form 1 Lembar Penuh (9.5" x 11" - Epson LX-310)</option>
                                         <option value="a4_landscape">Kertas A4 Landscape (Laserjet / Inkjet)</option>
                                         <option value="a4_portrait">Kertas A4 Portrait (Laserjet / Inkjet)</option>

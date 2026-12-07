@@ -91,7 +91,7 @@
                                 @foreach($invoices as $invoice)
                                     <option value="{{ $invoice->id }}"
                                         {{ old('invoice_id', $warehouseTask->invoice_id) == $invoice->id ? 'selected' : '' }}>
-                                        {{ $invoice->id }} - {{ $invoice->invoice_number }}
+                                        {{ $invoice->invoice_number ?: $invoice->id }}
                                     </option>
                                 @endforeach
                             </select>
@@ -117,6 +117,23 @@
                             @enderror
                         </div>
 
+                    </div>
+
+                    <div class="row">
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">Tanggal Order / Invoice</label>
+                            <input type="text"
+                                   class="form-control bg-light"
+                                   value="{{ $warehouseTask->salesOrder?->order_date ? $warehouseTask->salesOrder->order_date->format('d/m/Y') : ($warehouseTask->invoice?->invoice_date ? \Carbon\Carbon::parse($warehouseTask->invoice->invoice_date)->format('d/m/Y') : '-') }}"
+                                   readonly>
+                        </div>
+                        <div class="col-md-6 mb-3">
+                            <label class="form-label">Tanggal Dibuat Task</label>
+                            <input type="text"
+                                   class="form-control bg-light"
+                                   value="{{ $warehouseTask->created_at ? $warehouseTask->created_at->format('d/m/Y H:i') : '-' }}"
+                                   readonly>
+                        </div>
                     </div>
 
                     <div class="row">

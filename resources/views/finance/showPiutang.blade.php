@@ -54,12 +54,16 @@
                         <td class="fw-semibold">{{ $invoice->invoice_number }}</td>
                     </tr>
 
-                    @if(!empty($invoice->faktur_number))
                     <tr>
                         <th>No. Faktur Pajak</th>
-                        <td>{{ $invoice->faktur_number }}</td>
+                        <td>
+                            <form method="POST" action="{{ route('finance.invoices.update-faktur', $invoice->id) }}" class="d-flex flex-wrap align-items-center gap-2">
+                                @csrf
+                                <input type="text" name="faktur_number" value="{{ old('faktur_number', $invoice->faktur_number) }}" class="form-control form-control-sm" style="max-width: 280px;" placeholder="Masukkan No. Seri Faktur Pajak">
+                                <button type="submit" class="btn btn-sm btn-outline-primary">Simpan</button>
+                            </form>
+                        </td>
                     </tr>
-                    @endif
 
                     <tr>
                         <th>Customer</th>

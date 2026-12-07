@@ -87,6 +87,20 @@ class FinanceController extends Controller
             }
         }
 
+        if ($request->filled('ppn_type')) {
+            if ($request->ppn_type === 'ppn') {
+                $query->where(function ($q) {
+                    $q->where('tax_type', 'sjb_pajak')
+                      ->orWhere('tax_amount', '>', 0);
+                });
+            } elseif ($request->ppn_type === 'non_ppn') {
+                $query->where('tax_type', '!=', 'sjb_pajak')
+                    ->where(function ($q) {
+                        $q->whereNull('tax_amount')->orWhere('tax_amount', '<=', 0);
+                    });
+            }
+        }
+
         if ($request->boolean('revised_only')) {
             $query->where('is_revised', true);
         }
@@ -151,7 +165,7 @@ class FinanceController extends Controller
             'signer_title' => $request->input('signer_title', 'DIREKTUR'),
             'user_name' => auth()->user()?->name ?? 'FINANCE',
             'computer_name' => 'FINANCE',
-            'paper_size' => $request->input('paper_size', 'a4_portrait'),
+            'paper_size' => $request->input('paper_size', 'b5_landscape'),
             'font_mode' => $request->input('font_mode', 'standard'),
             'show_logo' => true,
         ];
@@ -170,7 +184,26 @@ class FinanceController extends Controller
             'isHtmlPrint' => false,
         ]);
 
-        $pdf->setPaper('a4', 'portrait');
+        $paperSize = $custom['paper_size'] ?? 'b5_landscape';
+        switch ($paperSize) {
+            case 'b5_portrait':
+                $pdf->setPaper([0, 0, 498.9, 708.66], 'portrait');
+                break;
+            case 'a4_portrait':
+                $pdf->setPaper('a4', 'portrait');
+                break;
+            case 'a4_landscape':
+                $pdf->setPaper('a4', 'landscape');
+                break;
+            case 'continuous_half':
+                $pdf->setPaper([0, 0, 612, 396], 'portrait');
+                break;
+            case 'b5_landscape':
+            default:
+                $pdf->setPaper([0, 0, 708.66, 498.9], 'portrait');
+                break;
+        }
+
         $safeNumber = str_replace(['/', '\\'], '-', $invoice->invoice_number ?? $invoice->id);
 
         if ($request->boolean('download')) {
@@ -344,7 +377,7 @@ class FinanceController extends Controller
             'amount' => 'required|numeric|min:0.01',
             'payment_date' => 'required|date',
             'payment_method' => 'required|string',
-            'receiving_account' => 'required_if:type,ar|nullable|in:js,sjb',
+            'receiving_account' => 'required_if:type,ar|nullable|in:js,sjb,bca_sjb,mandiri_sjb,bca_js,mandiri_js',
             'bank_name' => 'nullable|string|max:255',
             'bank_account_number' => 'nullable|string|max:255',
             'giro_number' => 'nullable|string|max:255',
@@ -408,13 +441,19 @@ class FinanceController extends Controller
                 if ($method === 'transfer') $method = 'transfer_bank';
                 if ($method === 'cheque') $method = 'giro';
 
+                [$resolvedAccount, $resolvedBank] = self::resolveReceivingAccountAndBank(
+                    $request->receiving_account,
+                    $request->bank_name,
+                    $method
+                );
+
                 InvoicePayment::create([
                     'invoice_id' => $invoice->id,
                     'payment_number' => 'PAY-' . now()->format('YmdHis') . '-' . random_int(100, 999),
                     'payment_date' => $request->payment_date,
                     'method' => $method,
-                    'receiving_account' => $request->receiving_account,
-                    'bank_name' => $method === 'giro' ? $request->bank_name : null,
+                    'receiving_account' => $resolvedAccount,
+                    'bank_name' => $resolvedBank,
                     'giro_number' => $method === 'giro' ? ($request->giro_number ?: $request->reference_number) : null,
                     'giro_due_date' => $method === 'giro' ? $request->giro_due_date : null,
                     'giro_status' => $method === 'giro' ? ($request->giro_status ?: 'pending') : null,
@@ -599,6 +638,11 @@ class FinanceController extends Controller
             ->get();
 
         // Detailed AR Payments (Pelunasan Piutang)
+        $paymentGroup = $request->query('payment_group');
+        if (!in_array($paymentGroup, ['cash', 'qris', 'transfer_js', 'transfer_sjb', 'giro'], true)) {
+            $paymentGroup = null;
+        }
+
         $arPaymentsQuery = InvoicePayment::query()
             ->with(['invoice.salesOrder'])
             ->latest('payment_date')
@@ -610,7 +654,53 @@ class FinanceController extends Controller
         if ($endDate) {
             $arPaymentsQuery->whereDate('payment_date', '<=', $endDate);
         }
-        $arPayments = $arPaymentsQuery->limit(200)->get();
+        $arPaymentsAll = $arPaymentsQuery->limit(500)->get();
+
+        $classifyArPayment = static function (InvoicePayment $pay): string {
+            $m = strtolower((string) $pay->method);
+            if ($m === 'cash') {
+                return 'cash';
+            }
+            if ($m === 'qris') {
+                return 'qris';
+            }
+            if ($m === 'giro') {
+                return 'giro';
+            }
+            $acc = strtolower((string) $pay->receiving_account);
+            $bank = strtoupper((string) ($pay->bank_name ?? ''));
+            if ($acc === 'js' || (str_contains($bank, 'JS') && !str_contains($bank, 'SJB'))) {
+                return 'transfer_js';
+            }
+            return 'transfer_sjb';
+        };
+
+        $arPayments = $paymentGroup
+            ? $arPaymentsAll->filter(fn (InvoicePayment $p) => $classifyArPayment($p) === $paymentGroup)->values()
+            : $arPaymentsAll;
+
+        $groupDefs = [
+            'cash' => 'Cash / Tunai',
+            'qris' => 'QRIS',
+            'transfer_js' => 'Transfer JS (BCA JS / Mandiri JS)',
+            'transfer_sjb' => 'Transfer SJB (BCA SJB / Mandiri SJB)',
+            'giro' => 'Cek / Giro',
+        ];
+
+        $arGroupedPayments = [];
+        foreach ($groupDefs as $key => $label) {
+            if ($paymentGroup && $paymentGroup !== $key) {
+                continue;
+            }
+            $items = $arPayments->filter(fn (InvoicePayment $p) => $classifyArPayment($p) === $key)->values();
+            $arGroupedPayments[$key] = [
+                'key' => $key,
+                'label' => $label,
+                'count' => $items->count(),
+                'total' => (float) $items->sum('amount'),
+                'items' => $items,
+            ];
+        }
 
         // Monthly AP report summaries from SupplierPO
         $apMonthlyQuery = SupplierPO::selectRaw("{$poMonthExpr} as month, SUM(total_amount) as total_purchase, SUM(COALESCE(paid_amount, 0)) as total_paid")
@@ -655,7 +745,44 @@ class FinanceController extends Controller
         if ($endDate) {
             $apPaymentsQuery->whereDate('payment_date', '<=', $endDate);
         }
-        $apPayments = $apPaymentsQuery->limit(200)->get();
+        $apPaymentsAll = $apPaymentsQuery->limit(500)->get();
+
+        $classifyApPayment = static function (SupplierPoPayment $pay): string {
+            $m = strtolower((string) ($pay->payment_method ?? ''));
+            if ($m === 'cash') {
+                return 'cash';
+            }
+            if ($m === 'qris') {
+                return 'qris';
+            }
+            if (in_array($m, ['giro', 'cheque'], true)) {
+                return 'giro';
+            }
+            $bank = strtoupper((string) ($pay->bank_name ?? ''));
+            if (str_contains($bank, 'JS') && !str_contains($bank, 'SJB')) {
+                return 'transfer_js';
+            }
+            return 'transfer_sjb';
+        };
+
+        $apPayments = $paymentGroup
+            ? $apPaymentsAll->filter(fn (SupplierPoPayment $p) => $classifyApPayment($p) === $paymentGroup)->values()
+            : $apPaymentsAll;
+
+        $apGroupedPayments = [];
+        foreach ($groupDefs as $key => $label) {
+            if ($paymentGroup && $paymentGroup !== $key) {
+                continue;
+            }
+            $items = $apPayments->filter(fn (SupplierPoPayment $p) => $classifyApPayment($p) === $key)->values();
+            $apGroupedPayments[$key] = [
+                'key' => $key,
+                'label' => $label,
+                'count' => $items->count(),
+                'total' => (float) $items->sum('amount'),
+                'items' => $items,
+            ];
+        }
 
         $summary = [
             'ar_billing' => (float) $arMonthly->sum('total_billing'),
@@ -673,6 +800,9 @@ class FinanceController extends Controller
             'apMonthly',
             'arPayments',
             'apPayments',
+            'arGroupedPayments',
+            'apGroupedPayments',
+            'paymentGroup',
             'summary',
             'startDate',
             'endDate'
@@ -730,7 +860,7 @@ class FinanceController extends Controller
             'invoice_ids.*' => ['required', 'distinct', 'exists:invoices,id'],
             'payment_date' => ['required', 'date'],
             'method' => ['required', 'in:transfer_bank,cash,qris,giro'],
-            'receiving_account' => ['required', 'in:js,sjb'],
+            'receiving_account' => ['required', 'in:js,sjb,bca_sjb,mandiri_sjb,bca_js,mandiri_js'],
             'reference_number' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:500'],
             'bank_name' => ['required_if:method,giro', 'nullable', 'string', 'max:100'],
@@ -770,13 +900,19 @@ class FinanceController extends Controller
 
                     $paymentNumber = 'PAY-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -6));
 
+                    [$resolvedAccount, $resolvedBank] = self::resolveReceivingAccountAndBank(
+                        $data['receiving_account'],
+                        $data['bank_name'] ?? null,
+                        $data['method']
+                    );
+
                     $payment = InvoicePayment::create([
                         'invoice_id' => $invoice->id,
                         'payment_number' => $paymentNumber,
                         'payment_date' => $data['payment_date'],
                         'method' => $data['method'],
-                        'receiving_account' => $data['receiving_account'],
-                        'bank_name' => $data['method'] === 'giro' ? ($data['bank_name'] ?? null) : null,
+                        'receiving_account' => $resolvedAccount,
+                        'bank_name' => $resolvedBank,
                         'giro_number' => $data['method'] === 'giro' ? ($data['giro_number'] ?? null) : null,
                         'giro_due_date' => $data['method'] === 'giro' ? ($data['giro_due_date'] ?? null) : null,
                         'giro_status' => $data['method'] === 'giro' ? ($data['giro_status'] ?? 'pending') : null,
@@ -820,6 +956,59 @@ class FinanceController extends Controller
         } catch (\Throwable $e) {
             return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses pelunasan sekaligus'));
         }
+    }
+
+    /**
+     * Input / Update Nomor Faktur Pajak langsung dari modul Finance Piutang (AR)
+     */
+    public function updateFakturPajak(Request $request, Invoice $invoice): RedirectResponse
+    {
+        $validated = $request->validate([
+            'faktur_number' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        $fakturNumber = trim((string) ($validated['faktur_number'] ?? ''));
+        $invoice->update([
+            'faktur_number' => $fakturNumber !== '' ? $fakturNumber : null,
+        ]);
+
+        if ($invoice->salesOrder) {
+            $invoice->salesOrder->update([
+                'faktur_number' => $fakturNumber !== '' ? $fakturNumber : null,
+            ]);
+        }
+
+        ActivityLogger::log('update_faktur_pajak', 'finance', $invoice, [
+            'invoice_number' => $invoice->invoice_number,
+            'faktur_number' => $fakturNumber !== '' ? $fakturNumber : null,
+        ]);
+
+        return back()->with('status', "No. Faktur Pajak untuk invoice {$invoice->invoice_number} berhasil diperbarui.");
+    }
+
+    /**
+     * Konversi pilihan 4 bank (BCA SJB, Mandiri SJB, BCA JS, Mandiri JS) ke pasangan [receiving_account, bank_name]
+     */
+    public static function resolveReceivingAccountAndBank(?string $rawAccount, ?string $rawBankName, string $method): array
+    {
+        $map = [
+            'bca_sjb' => ['sjb', 'BCA SJB'],
+            'mandiri_sjb' => ['sjb', 'Mandiri SJB'],
+            'bca_js' => ['js', 'BCA JS'],
+            'mandiri_js' => ['js', 'Mandiri JS'],
+        ];
+
+        $key = strtolower(trim((string) $rawAccount));
+        if (isset($map[$key])) {
+            [$entity, $bankLabel] = $map[$key];
+            $bankName = $method === 'giro' && !empty($rawBankName) ? $rawBankName : $bankLabel;
+            return [$entity, $bankName];
+        }
+
+        $entity = $key === 'sjb' ? 'sjb' : 'js';
+        $bankName = !empty($rawBankName) ? $rawBankName : null;
+
+        return [$entity, $bankName];
     }
 }
 

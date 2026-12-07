@@ -248,8 +248,10 @@
                 <div class="mb-3">
                     <label class="form-label">Rekening Penerimaan <span class="text-danger">*</span></label>
                     <select name="receiving_account" class="form-select" required>
-                        <option value="js">JS</option>
-                        <option value="sjb">SJB</option>
+                        <option value="bca_sjb">BCA SJB</option>
+                        <option value="mandiri_sjb">Mandiri SJB</option>
+                        <option value="bca_js">BCA JS</option>
+                        <option value="mandiri_js">Mandiri JS</option>
                     </select>
                 </div>
                 <div class="mb-3">

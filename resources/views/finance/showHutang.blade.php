@@ -363,12 +363,19 @@
                     <select name="payment_method" class="form-select" required>
                         <option value="transfer">Transfer Bank</option>
                         <option value="cash">Tunai / Kas</option>
+                        <option value="qris">QRIS</option>
                         <option value="cheque">Bilyet Giro / Cheque</option>
                     </select>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label fw-semibold">Bank / Rekening Pengirim (Opsional)</label>
-                    <input type="text" name="bank_name" class="form-control" placeholder="Contoh: Rekening BCA Operasional">
+                    <label class="form-label fw-semibold">Bank / Rekening Pengirim</label>
+                    <select name="bank_name" class="form-select">
+                        <option value="">-- Pilih Rekening Bank --</option>
+                        <option value="BCA SJB">BCA SJB</option>
+                        <option value="Mandiri SJB">Mandiri SJB</option>
+                        <option value="BCA JS">BCA JS</option>
+                        <option value="Mandiri JS">Mandiri JS</option>
+                    </select>
                 </div>
                 <div class="mb-3">
                     <label class="form-label fw-semibold">No. Bukti Transfer / No. Referensi / No. Giro</label>

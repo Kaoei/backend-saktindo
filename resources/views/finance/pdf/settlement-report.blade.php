@@ -210,45 +210,80 @@
         @endif
     </table>
 
-    <div class="section-title">Rincian Transaksi Pelunasan Piutang (AR)</div>
+    <div class="section-title">Rekap &amp; Rincian Pelunasan Piutang (AR) per Metode Pembayaran</div>
     <table class="data-table">
         <thead>
             <tr>
-                <th style="width: 15%;">No. Payment</th>
-                <th style="width: 11%;">Tanggal</th>
-                <th style="width: 18%;">No. Invoice</th>
-                <th style="width: 22%;">Customer</th>
-                <th style="width: 12%;">Metode</th>
-                <th style="width: 8%;">Rek.</th>
-                <th class="text-right" style="width: 14%;">Nominal</th>
+                <th style="width: 50%;">Metode / Rekening Pembayaran</th>
+                <th class="text-right" style="width: 20%;">Jumlah Transaksi</th>
+                <th class="text-right" style="width: 30%;">Total Nominal</th>
             </tr>
         </thead>
         <tbody>
-            @forelse($arPayments as $pay)
+            @foreach(($arGroupedPayments ?? []) as $grp)
                 <tr>
-                    <td><strong>{{ $pay->payment_number }}</strong></td>
-                    <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
-                    <td>{{ $pay->invoice->invoice_number ?? '-' }}</td>
-                    <td>{{ $pay->invoice?->salesOrder?->customer_name ?? '-' }}</td>
-                    <td>{{ ucfirst(str_replace('_', ' ', (string) $pay->method)) }}</td>
-                    <td>{{ strtoupper((string) ($pay->receiving_account ?? '-')) }}</td>
-                    <td class="text-right text-success"><strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong></td>
+                    <td><strong>{{ $grp['label'] }}</strong></td>
+                    <td class="text-right">{{ $grp['count'] }} transaksi</td>
+                    <td class="text-right text-success"><strong>Rp {{ number_format($grp['total'], 0, ',', '.') }}</strong></td>
                 </tr>
-            @empty
-                <tr>
-                    <td colspan="7" class="text-center" style="color: #64748b;">Belum ada transaksi pelunasan piutang pada periode ini.</td>
-                </tr>
-            @endforelse
+            @endforeach
         </tbody>
-        @if($arPayments->isNotEmpty())
-            <tfoot>
-                <tr>
-                    <td colspan="6">TOTAL PELUNASAN PIUTANG ({{ $arPayments->count() }} Transaksi)</td>
-                    <td class="text-right text-success">Rp {{ number_format($summary['ar_payments_total'] ?? 0, 0, ',', '.') }}</td>
-                </tr>
-            </tfoot>
-        @endif
+        <tfoot>
+            <tr>
+                <td>TOTAL PELUNASAN PIUTANG</td>
+                <td class="text-right">{{ $arPayments->count() }} transaksi</td>
+                <td class="text-right text-success">Rp {{ number_format($summary['ar_payments_total'] ?? 0, 0, ',', '.') }}</td>
+            </tr>
+        </tfoot>
     </table>
+
+    @foreach(($arGroupedPayments ?? []) as $grp)
+        @if($grp['count'] > 0)
+            <div style="font-size: 9.5px; font-weight: bold; color: #1e293b; margin: 10px 0 4px;">
+                {{ $grp['label'] }} ({{ $grp['count'] }} Transaksi — Subtotal: Rp {{ number_format($grp['total'], 0, ',', '.') }})
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width: 16%;">No. Payment</th>
+                        <th style="width: 11%;">Tanggal</th>
+                        <th style="width: 18%;">No. Invoice</th>
+                        <th style="width: 23%;">Customer</th>
+                        <th style="width: 18%;">Bank / Ref</th>
+                        <th class="text-right" style="width: 14%;">Nominal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($grp['items'] as $pay)
+                        <tr>
+                            <td><strong>{{ $pay->payment_number }}</strong></td>
+                            <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
+                            <td>{{ $pay->invoice->invoice_number ?? '-' }}</td>
+                            <td>{{ $pay->invoice?->salesOrder?->customer_name ?? '-' }}</td>
+                            <td>{{ $pay->bank_name ?: strtoupper((string) ($pay->receiving_account ?? '-')) }}{{ $pay->reference_number ? ' / ' . $pay->reference_number : '' }}</td>
+                            <td class="text-right text-success"><strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong></td>
+                        </tr>
+                    @endforeach
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="5">SUBTOTAL {{ strtoupper($grp['label']) }}</td>
+                        <td class="text-right text-success">Rp {{ number_format($grp['total'], 0, ',', '.') }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        @endif
+    @endforeach
+
+    @if($arPayments->isEmpty())
+        <table class="data-table">
+            <tbody>
+                <tr>
+                    <td class="text-center" style="color: #64748b;">Belum ada transaksi pelunasan piutang pada periode ini.</td>
+                </tr>
+            </tbody>
+        </table>
+    @endif
 @endif
 
 @if(($type ?? 'all') !== 'ar')
@@ -292,45 +327,80 @@
         @endif
     </table>
 
-    <div class="section-title">Rincian Transaksi Pelunasan Hutang (AP)</div>
+    <div class="section-title">Rekap &amp; Rincian Pelunasan Hutang (AP) per Metode Pembayaran</div>
     <table class="data-table">
         <thead>
             <tr>
-                <th style="width: 15%;">No. Payment</th>
-                <th style="width: 11%;">Tanggal</th>
-                <th style="width: 18%;">No. PO Supplier</th>
-                <th style="width: 22%;">Supplier</th>
-                <th style="width: 12%;">Metode</th>
-                <th style="width: 8%;">Bank/Ref</th>
-                <th class="text-right" style="width: 14%;">Nominal</th>
+                <th style="width: 50%;">Metode / Rekening Pembayaran</th>
+                <th class="text-right" style="width: 20%;">Jumlah Transaksi</th>
+                <th class="text-right" style="width: 30%;">Total Nominal</th>
             </tr>
         </thead>
         <tbody>
-            @forelse($apPayments as $pay)
+            @foreach(($apGroupedPayments ?? []) as $grp)
                 <tr>
-                    <td><strong>{{ $pay->payment_number ?: ('AP-' . $pay->id) }}</strong></td>
-                    <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
-                    <td>{{ $pay->supplierPo->po_number ?? '-' }}</td>
-                    <td>{{ $pay->supplierPo?->supplier?->name ?? '-' }}</td>
-                    <td>{{ ucfirst(str_replace('_', ' ', (string) ($pay->payment_method ?? '-'))) }}</td>
-                    <td>{{ $pay->bank_name ?: ($pay->reference_number ?: '-') }}</td>
-                    <td class="text-right text-success"><strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong></td>
+                    <td><strong>{{ $grp['label'] }}</strong></td>
+                    <td class="text-right">{{ $grp['count'] }} transaksi</td>
+                    <td class="text-right text-success"><strong>Rp {{ number_format($grp['total'], 0, ',', '.') }}</strong></td>
                 </tr>
-            @empty
-                <tr>
-                    <td colspan="7" class="text-center" style="color: #64748b;">Belum ada transaksi pelunasan hutang pada periode ini.</td>
-                </tr>
-            @endforelse
+            @endforeach
         </tbody>
-        @if($apPayments->isNotEmpty())
-            <tfoot>
-                <tr>
-                    <td colspan="6">TOTAL PELUNASAN HUTANG ({{ $apPayments->count() }} Transaksi)</td>
-                    <td class="text-right text-success">Rp {{ number_format($summary['ap_payments_total'] ?? 0, 0, ',', '.') }}</td>
-                </tr>
-            </tfoot>
-        @endif
+        <tfoot>
+            <tr>
+                <td>TOTAL PELUNASAN HUTANG</td>
+                <td class="text-right">{{ $apPayments->count() }} transaksi</td>
+                <td class="text-right text-success">Rp {{ number_format($summary['ap_payments_total'] ?? 0, 0, ',', '.') }}</td>
+            </tr>
+        </tfoot>
     </table>
+
+    @foreach(($apGroupedPayments ?? []) as $grp)
+        @if($grp['count'] > 0)
+            <div style="font-size: 9.5px; font-weight: bold; color: #1e293b; margin: 10px 0 4px;">
+                {{ $grp['label'] }} ({{ $grp['count'] }} Transaksi — Subtotal: Rp {{ number_format($grp['total'], 0, ',', '.') }})
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th style="width: 16%;">No. Payment</th>
+                        <th style="width: 11%;">Tanggal</th>
+                        <th style="width: 18%;">No. PO Supplier</th>
+                        <th style="width: 23%;">Supplier</th>
+                        <th style="width: 18%;">Bank / Ref</th>
+                        <th class="text-right" style="width: 14%;">Nominal</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach($grp['items'] as $pay)
+                        <tr>
+                            <td><strong>{{ $pay->payment_number ?: ('AP-' . $pay->id) }}</strong></td>
+                            <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
+                            <td>{{ $pay->supplierPo->po_number ?? '-' }}</td>
+                            <td>{{ $pay->supplierPo?->supplier?->name ?? '-' }}</td>
+                            <td>{{ $pay->bank_name ?: '-' }}{{ $pay->reference_number ? ' / ' . $pay->reference_number : '' }}</td>
+                            <td class="text-right text-success"><strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong></td>
+                        </tr>
+                    @endforeach
+                </tbody>
+                <tfoot>
+                    <tr>
+                        <td colspan="5">SUBTOTAL {{ strtoupper($grp['label']) }}</td>
+                        <td class="text-right text-success">Rp {{ number_format($grp['total'], 0, ',', '.') }}</td>
+                    </tr>
+                </tfoot>
+            </table>
+        @endif
+    @endforeach
+
+    @if($apPayments->isEmpty())
+        <table class="data-table">
+            <tbody>
+                <tr>
+                    <td class="text-center" style="color: #64748b;">Belum ada transaksi pelunasan hutang pada periode ini.</td>
+                </tr>
+            </tbody>
+        </table>
+    @endif
 @endif
 
 <div class="footer-meta">

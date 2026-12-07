@@ -183,6 +183,11 @@
                                                   <span class="pc-mtext">Invoice SJB</span>
                                               </a>
                                           </li>
+                                          <li class="pc-item">
+                                              <a href="{{ route('sales-finance.invoices.nearby') }}" class="pc-link">
+                                                  <span class="pc-mtext">TT Nearby</span>
+                                              </a>
+                                          </li>
                                       </ul>
                                   </li>
                                   <li class="pc-item">

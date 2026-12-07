@@ -363,6 +363,7 @@
                         <a href="{{ route('sales-finance.index') }}" class="btn {{ ($scope ?? 'draft') === 'draft' ? 'btn-primary' : 'btn-outline-primary' }}">Order Draft</a>
                         <a href="{{ route('sales-finance.invoices.js') }}" class="btn {{ ($scope ?? '') === 'js' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice JS</a>
                         <a href="{{ route('sales-finance.invoices.sjb') }}" class="btn {{ ($scope ?? '') === 'sjb' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice SJB</a>
+                        <a href="{{ route('sales-finance.invoices.nearby') }}" class="btn {{ ($scope ?? '') === 'nearby' ? 'btn-primary' : 'btn-outline-primary' }}">Invoice Nearby</a>
                     </div>
                     <form method="GET" action="{{ url()->current() }}" class="d-inline-flex align-items-center gap-1">
                         <select name="status" class="form-select form-select-sm" onchange="this.form.submit()" title="Filter Status Order">
@@ -381,10 +382,10 @@
                         id="btn-print-selected-invoices"
                         class="btn btn-outline-dark fw-semibold"
                         disabled
-                        title="Cetak semua invoice yang dicentang"
+                        title="{{ ($scope ?? 'draft') === 'draft' ? 'Cetak semua Order Draft yang dicentang' : 'Cetak semua invoice yang dicentang' }}"
                     >
                         <i class="feather icon-printer me-1"></i>
-                        Print Terpilih (<span id="selected-print-count">0</span>)
+                        {{ ($scope ?? 'draft') === 'draft' ? 'Print Draft Terpilih' : 'Print Terpilih' }} (<span id="selected-print-count">0</span>)
                     </button>
 
                     @if(($scope ?? '') === 'js' && auth()->user()?->hasPermission('sales_finance.edit'))
@@ -403,17 +404,33 @@
                         </button>
                     @endif
 
+                    @if(($scope ?? '') === 'nearby' && auth()->user()?->hasPermission('sales_finance.edit'))
+                        <button
+                            type="button"
+                            id="btn-open-merge-nearby"
+                            class="btn btn-success text-white fw-semibold"
+                            data-bs-toggle="modal"
+                            data-bs-target="#mergeNearbyModal"
+                            data-toggle="modal"
+                            data-target="#mergeNearbyModal"
+                            disabled
+                        >
+                            <i class="feather icon-layers me-1"></i>
+                            Gabung TT Nearby Terpilih (<span id="selected-nearby-count">0</span>)
+                        </button>
+                    @endif
+
                     @if(auth()->user()?->hasPermission('sales_finance.create'))
 
                         <a
-                            href="{{ route('sales-finance.create') }}"
+                            href="{{ ($scope ?? '') === 'nearby' ? route('sales-finance.create', ['sales_type' => 'nearby_store']) : route('sales-finance.create') }}"
                             class="btn btn-primary"
                         >
                             <i class="material-icons-two-tone text-white">
                                 add_shopping_cart
                             </i>
 
-                            Input SO
+                            {{ ($scope ?? '') === 'nearby' ? 'Input TT Nearby' : 'Input SO' }}
                         </a>
 
                     @endif
@@ -666,7 +683,21 @@
                                             aria-label="Pilih Invoice {{ $invoice->invoice_number }}"
                                         >
                                     @else
-                                        <span class="text-muted" title="Belum ada invoice aktif">-</span>
+                                        <input
+                                            type="checkbox"
+                                            class="form-check-input js-invoice-checkbox"
+                                            value="DRAFT-{{ $order->id }}"
+                                            data-tax-type="draft"
+                                            data-is-draft="1"
+                                            data-order-id="{{ $order->id }}"
+                                            data-invoice-number="{{ $order->id }}"
+                                            data-customer-id="{{ $order->customer_id }}"
+                                            data-customer-name="{{ $order->customer_name }}"
+                                            data-subtotal="{{ (float) $order->subtotal }}"
+                                            data-grand-total="{{ (float) $order->grand_total }}"
+                                            data-print-url="{{ route('sales-finance.draft.print', $order->id) }}"
+                                            aria-label="Pilih Draft {{ $order->id }}"
+                                        >
                                     @endif
                                 </td>
 
@@ -1180,6 +1211,60 @@
 </div>
 @endif
 
+@if(($scope ?? '') === 'nearby' && auth()->user()?->hasPermission('sales_finance.edit'))
+<div class="modal fade" id="mergeNearbyModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <form method="POST" action="{{ route('sales-finance.invoices.merge-nearby') }}" class="modal-content">
+            @csrf
+            <div id="merge-nearby-hidden-inputs"></div>
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title text-white fw-semibold">
+                    <i class="feather icon-layers me-1"></i> Gabung TT Nearby Terpilih (<span id="modal-nearby-count">0</span> Transaksi)
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-light border mb-3">
+                    <div class="fw-semibold text-dark mb-1">Daftar TT Nearby yang Dipilih (Hanya yang Dicentang):</div>
+                    <div id="modal-nearby-list" class="small text-secondary">Belum ada TT Nearby dipilih.</div>
+                    <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">
+                        <span class="fw-semibold">Total Subtotal Gabungan:</span>
+                        <span class="fs-6 fw-bold text-success" id="modal-nearby-subtotal">Rp 0</span>
+                    </div>
+                </div>
+                <div class="row g-3">
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Jenis Invoice Gabungan <span class="text-danger">*</span></label>
+                        <select name="target_tax_type" id="nearby-merge-tax-type" class="form-select" required>
+                            <option value="sjb_non_pajak" selected>Nearby Non-Pajak (0% — Default)</option>
+                            <option value="sjb_pajak">Nearby Pajak (PPN 11%)</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6">
+                        <label class="form-label fw-semibold">Tanggal Invoice Gabungan <span class="text-danger">*</span></label>
+                        <input type="date" name="invoice_date" class="form-control" value="{{ date('Y-m-d') }}" required>
+                    </div>
+                    <div class="col-12" id="nearby-merge-faktur-group" style="display: none;">
+                        <label class="form-label fw-semibold">No. Seri Faktur Pajak (Opsional)</label>
+                        <input type="text" name="faktur_number" class="form-control" placeholder="Otomatis jika dikosongkan">
+                    </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold">Catatan (Opsional)</label>
+                        <textarea name="notes" class="form-control" rows="2" placeholder="Catatan penggabungan TT Nearby"></textarea>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-success fw-semibold">
+                    <i class="feather icon-check-circle me-1"></i> Gabung Menjadi 1 Invoice Nearby
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
+
 @endsection
 
 
@@ -1248,6 +1333,32 @@
                 }
             });
 
+            if ($('#btn-open-merge-nearby').length) {
+                let nearbyCount = 0;
+                let nearbySub = 0;
+                const nearbyList = [];
+                const $nearbyHidden = $('#merge-nearby-hidden-inputs').empty();
+                selectedMap.forEach(function (item, id) {
+                    if (item.taxType !== 'draft') {
+                        nearbyCount++;
+                        nearbySub += item.subtotal;
+                        $nearbyHidden.append($('<input>', { type: 'hidden', name: 'invoice_ids[]', value: id }));
+                        nearbyList.push(
+                            '<div class="d-flex justify-content-between py-1 border-bottom">' +
+                            '<span><strong>' + $('<div>').text(item.number).html() + '</strong> &mdash; ' + $('<div>').text(item.customerName).html() + '</span>' +
+                            '<span class="fw-semibold">' + formatRupiah(item.subtotal) + '</span>' +
+                            '</div>'
+                        );
+                    }
+                });
+                $('#selected-nearby-count').text(nearbyCount);
+                $('#modal-nearby-count').text(nearbyCount);
+                $('#btn-open-merge-nearby').prop('disabled', nearbyCount === 0);
+                $('#modal-nearby-list').html(nearbyList.length ? nearbyList.join('') : 'Belum ada TT Nearby dipilih.');
+                $('#modal-nearby-subtotal').text(formatRupiah(nearbySub));
+                $('#nearby-merge-faktur-group').toggle($('#nearby-merge-tax-type').val() === 'sjb_pajak');
+            }
+
             if ($('#btn-open-transfer-merge-sjb').length) {
                 $('#selected-js-count').text(jsCount);
                 $('#modal-js-count').text(jsCount);
@@ -1275,6 +1386,8 @@
             if ($cb.is(':checked')) {
                 selectedMap.set(id, {
                     taxType: String($cb.data('tax-type') || ''),
+                    isDraft: String($cb.data('is-draft') || '') === '1',
+                    orderId: String($cb.data('order-id') || ''),
                     number: $cb.data('invoice-number') || id,
                     customerId: String($cb.data('customer-id') || ''),
                     customerName: $cb.data('customer-name') || '-',
@@ -1296,11 +1409,29 @@
         });
 
         $('#btn-print-selected-invoices').on('click', function () {
+            const draftIds = [];
+            const nonDraftUrls = [];
+
             selectedMap.forEach(function (item) {
-                if (item.printUrl) {
-                    window.open(item.printUrl, '_blank');
+                if (item.isDraft && item.orderId) {
+                    draftIds.push(item.orderId);
+                } else if (item.printUrl) {
+                    nonDraftUrls.push(item.printUrl);
                 }
             });
+
+            if (draftIds.length > 0) {
+                const batchUrl = '{{ route('sales-finance.draft.print-batch') }}?ids=' + encodeURIComponent(draftIds.join(','));
+                window.open(batchUrl, '_blank');
+            }
+
+            nonDraftUrls.forEach(function (url) {
+                window.open(url, '_blank');
+            });
+        });
+
+        $('#nearby-merge-tax-type').on('change', function () {
+            $('#nearby-merge-faktur-group').toggle($(this).val() === 'sjb_pajak');
         });
 
         $('#transfer-target-type').on('change', refreshSelectionUI);

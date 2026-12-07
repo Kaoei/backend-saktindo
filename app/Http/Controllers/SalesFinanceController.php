@@ -47,6 +47,11 @@ class SalesFinanceController extends Controller
        return $this->renderSalesFinanceList('sjb');
    }
 
+   public function invoicesNearby()
+   {
+       return $this->renderSalesFinanceList('nearby');
+   }
+
    private function renderSalesFinanceList(string $scope = 'draft')
    {
        $statusFilter = request()->query('status');
@@ -85,14 +90,29 @@ class SalesFinanceController extends Controller
                $query->where('order_status', $activeStatus);
            }
            $pageScopeTitle = 'Invoice JS';
-       } else {
+       } elseif ($scope === 'nearby') {
            $activeStatus = $statusFilter ?: 'all';
            $query->where(function ($q) {
-               $q->whereHas('invoice', fn ($iq) => $iq->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']))
-                   ->orWhere(function ($sq) {
-                       $sq->whereDoesntHave('invoice')->where('sales_type', '!=', 'js');
-                   });
+               $q->where('sales_type', 'nearby_store')
+                   ->orWhereHas('invoice', fn ($iq) => $iq->where('invoice_number', 'like', 'TT-%'));
            });
+           if ($activeStatus === 'draft') {
+               $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } elseif ($activeStatus === 'all') {
+               $query->whereIn('order_status', ['invoiced', 'completed', 'delivered']);
+           } else {
+               $query->where('order_status', $activeStatus);
+           }
+           $pageScopeTitle = 'Invoice Nearby (TT Nearby)';
+       } else {
+           $activeStatus = $statusFilter ?: 'all';
+           $query->where('sales_type', '!=', 'nearby_store')
+               ->where(function ($q) {
+                   $q->whereHas('invoice', fn ($iq) => $iq->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak'])->where('invoice_number', 'not like', 'TT-%'))
+                       ->orWhere(function ($sq) {
+                           $sq->whereDoesntHave('invoice')->where('sales_type', '!=', 'js');
+                       });
+               });
            if ($activeStatus === 'draft') {
                $query->whereNotIn('order_status', ['invoiced', 'completed', 'delivered']);
            } elseif ($activeStatus === 'all') {
@@ -135,10 +155,17 @@ class SalesFinanceController extends Controller
            'activeStatus'
        ));
    }
- public function create()
+ public function create(Request $request)
     {
+        $presetSalesType = in_array($request->query('sales_type'), ['js', 'sjb', 'nearby_store'], true)
+            ? $request->query('sales_type')
+            : null;
+
         return view('sales-finance.form', [
-            'order' => new SalesOrder(['order_date' => now()]),
+            'order' => new SalesOrder([
+                'order_date' => now(),
+                'sales_type' => $presetSalesType,
+            ]),
             'customers' => $this->customerOptions(),
             'productOptions' => $this->productOptions(),
             'action' => route('sales-finance.store'),
@@ -806,14 +833,18 @@ class SalesFinanceController extends Controller
                         $newFakturNumber = null;
                     }
 
+                    $refDate = $data['invoice_date']
+                        ?? ($oldInvoice->invoice_date ? \Carbon\Carbon::parse($oldInvoice->invoice_date)->toDateString() : null)
+                        ?? ($salesOrder->order_date ? \Carbon\Carbon::parse($salesOrder->order_date)->toDateString() : $now->toDateString());
+
                     // Buat Invoice Baru
                     $newInvoice = Invoice::create([
                         'sales_order_id' => $salesOrder->id,
-                        'invoice_number' => $this->nextInvoiceNumberByTaxType($targetTaxType),
+                        'invoice_number' => $this->nextInvoiceNumberByTaxType($targetTaxType, $refDate),
                         'invoice_type' => $oldInvoice->invoice_type ?: 'normal',
                         'tax_type' => $targetTaxType,
                         'faktur_number' => $newFakturNumber,
-                        'invoice_date' => $data['invoice_date'] ?? $now->toDateString(),
+                        'invoice_date' => $refDate,
                         'due_date' => $oldInvoice->due_date,
                         'status' => $oldInvoice->status === 'paid' ? 'paid' : 'outstanding',
                         'subtotal' => $subtotal,
@@ -1264,6 +1295,12 @@ class SalesFinanceController extends Controller
                 'date',
                 'after_or_equal:invoice_date',
             ],
+
+            'faktur_number' => [
+                'nullable',
+                'string',
+                'max:64',
+            ],
         ]);
 
         $existingInvoice = null;
@@ -1339,19 +1376,24 @@ class SalesFinanceController extends Controller
                     $isWalkIn = Master_customer::isWalkInCustomerName($salesOrder->customer_name)
                         || Master_customer::isWalkInCustomerName($salesOrder->customer?->nama_customer);
 
+                    $isNearby = ($salesOrder->sales_type === 'nearby_store');
+                    $manualFaktur = trim((string) ($data['faktur_number'] ?? $salesOrder->faktur_number ?? ''));
+                    $resolvedFaktur = $data['tax_type'] === 'sjb_pajak'
+                        ? ($manualFaktur !== '' ? $manualFaktur : $this->nextFakturNumber($data['tax_type'], $data['invoice_date']))
+                        : null;
+
                     $invoice = Invoice::query()->create([
                         'sales_order_id' => $salesOrder->id,
                         'invoice_number' =>
                             $this->nextInvoiceNumberByTaxType(
-                                $data['tax_type']
+                                $data['tax_type'],
+                                $data['invoice_date'],
+                                $isNearby
                             ),
                         'invoice_type' => 'normal',
                         'tax_type' =>
                             $data['tax_type'],
-                        'faktur_number' =>
-                            $this->nextFakturNumber(
-                                $data['tax_type']
-                            ),
+                        'faktur_number' => $resolvedFaktur,
                         'invoice_date' =>
                             $data['invoice_date'],
                         'due_date' =>
@@ -1382,16 +1424,18 @@ class SalesFinanceController extends Controller
                         ]);
                     }
 
-                    $salesOrder->update([
-                        'invoice_id' =>
-                            $invoice->id,
-                        'order_status' =>
-                            'invoiced',
-                        'tax_amount' =>
-                            $taxAmount,
-                        'grand_total' =>
-                            $grandTotal,
-                    ]);
+                    $soUpdateData = [
+                        'invoice_id' => $invoice->id,
+                        'order_status' => 'invoiced',
+                        'tax_amount' => $taxAmount,
+                        'grand_total' => $grandTotal,
+                        'faktur_number' => $resolvedFaktur,
+                    ];
+                    if (!$isNearby) {
+                        $soUpdateData['sales_type'] = $data['tax_type'] === 'js' ? 'js' : 'sjb';
+                        $soUpdateData['toko'] = $data['tax_type'] === 'js' ? 'js' : 'sjb';
+                    }
+                    $salesOrder->update($soUpdateData);
 
                     $warehouseTask =
                         WarehouseTask::query()
@@ -2943,7 +2987,7 @@ class SalesFinanceController extends Controller
 
             'receiving_account' => [
                 'required',
-                'in:js,sjb',
+                'in:js,sjb,bca_sjb,mandiri_sjb,bca_js,mandiri_js',
             ],
 
             'amount' => [
@@ -3029,6 +3073,12 @@ class SalesFinanceController extends Controller
                     |--------------------------------------------------------------------------
                     */
 
+                    [$resolvedAccount, $resolvedBank] = \App\Http\Controllers\FinanceController::resolveReceivingAccountAndBank(
+                        $data['receiving_account'],
+                        $data['bank_name'] ?? null,
+                        $data['method']
+                    );
+
                     $payment =
                         InvoicePayment::query()
                             ->create([
@@ -3047,14 +3097,13 @@ class SalesFinanceController extends Controller
                                     $data['method'],
 
                                 'receiving_account' =>
-                                    $data['receiving_account'],
+                                    $resolvedAccount,
 
                                 'amount' =>
                                     $data['amount'],
 
                                 'bank_name' =>
-                                    $data['bank_name']
-                                    ?? null,
+                                    $resolvedBank,
 
                                 'giro_number' =>
                                     $data['giro_number']
@@ -3832,6 +3881,13 @@ private function findActiveMergedInvoice(
                     'date',
                 ],
 
+            'faktur_number' =>
+                [
+                    'nullable',
+                    'string',
+                    'max:64',
+                ],
+
             'sales_type' =>
                 [
                     'nullable',
@@ -4543,17 +4599,28 @@ private function findActiveMergedInvoice(
             ? 'sjb_pajak'
             : ($order->sales_type === 'js' ? 'js' : 'sjb_non_pajak');
 
+        $isNearby = ($order->sales_type === 'nearby_store');
+        $orderDate = $order->order_date
+            ? \Carbon\Carbon::parse($order->order_date)
+            : now();
+        $orderDateStr = $orderDate->toDateString();
+        $manualFaktur = trim((string) ($order->faktur_number ?? ''));
+
         if (!$existingInvoice) {
             $isWalkIn = Master_customer::isWalkInCustomerName($order->customer_name)
                 || Master_customer::isWalkInCustomerName($order->customer?->nama_customer);
 
+            $resolvedFaktur = $taxType === 'sjb_pajak'
+                ? ($manualFaktur !== '' ? $manualFaktur : $this->nextFakturNumber($taxType, $orderDate))
+                : null;
+
             $existingInvoice = Invoice::query()->create([
                 'sales_order_id' => $order->id,
-                'invoice_number' => $this->nextInvoiceNumberByTaxType($taxType),
+                'invoice_number' => $this->nextInvoiceNumberByTaxType($taxType, $orderDate, $isNearby),
                 'invoice_type' => 'normal',
                 'tax_type' => $taxType,
-                'faktur_number' => $this->nextFakturNumber($taxType),
-                'invoice_date' => now()->toDateString(),
+                'faktur_number' => $resolvedFaktur,
+                'invoice_date' => $orderDateStr,
                 'due_date' => null,
                 'status' => $isWalkIn ? 'paid' : 'outstanding',
                 'subtotal' => $subtotal,
@@ -4567,7 +4634,7 @@ private function findActiveMergedInvoice(
                 InvoicePayment::query()->create([
                     'invoice_id' => $existingInvoice->id,
                     'payment_number' => $this->nextDocumentNumber('PAY'),
-                    'payment_date' => now()->toDateString(),
+                    'payment_date' => $orderDateStr,
                     'method' => 'cash',
                     'receiving_account' => $taxType === 'js' ? 'js' : 'sjb',
                     'amount' => $grandTotal,
@@ -4578,7 +4645,11 @@ private function findActiveMergedInvoice(
             $paid = (float) ($existingInvoice->paid_amount ?? 0);
             $outstanding = round(max(0, $grandTotal - $paid), 2);
             $fakturNumber = $taxType === 'sjb_pajak'
-                ? ($existingInvoice->faktur_number ?: $this->nextFakturNumber('sjb_pajak'))
+                ? ($manualFaktur !== '' ? $manualFaktur : ($existingInvoice->faktur_number ?: $this->nextFakturNumber('sjb_pajak', $orderDate)))
+                : null;
+
+            $existingInvDateStr = $existingInvoice->invoice_date
+                ? \Carbon\Carbon::parse($existingInvoice->invoice_date)->toDateString()
                 : null;
 
             $hasMeaningfulChange =
@@ -4586,11 +4657,13 @@ private function findActiveMergedInvoice(
                 || round((float) $existingInvoice->subtotal, 2) !== $subtotal
                 || round((float) $existingInvoice->tax_amount, 2) !== $taxAmount
                 || round((float) $existingInvoice->grand_total, 2) !== $grandTotal
-                || (string) ($existingInvoice->faktur_number ?? '') !== (string) ($fakturNumber ?? '');
+                || (string) ($existingInvoice->faktur_number ?? '') !== (string) ($fakturNumber ?? '')
+                || (string) ($existingInvDateStr ?? '') !== $orderDateStr;
 
             $updatePayload = [
                 'tax_type' => $taxType,
                 'faktur_number' => $fakturNumber,
+                'invoice_date' => $orderDateStr,
                 'subtotal' => $subtotal,
                 'tax_amount' => $taxAmount,
                 'grand_total' => $grandTotal,
@@ -4629,15 +4702,39 @@ private function findActiveMergedInvoice(
         ]);
     }
 
-    private function nextInvoiceNumberByTaxType(string $taxType): string
+    private function nextInvoiceNumberByTaxType(string $taxType, $date = null, bool $isNearby = false): string
     {
+        $refDate = $date ? \Carbon\Carbon::parse($date) : now();
+
+        if ($isNearby) {
+            $ymShort = $refDate->format('ym');
+            $pattern = "TT-{$ymShort}%";
+
+            $existingNumbers = Invoice::query()
+                ->where('invoice_number', 'like', $pattern)
+                ->pluck('invoice_number');
+
+            $maxSeq = 0;
+            foreach ($existingNumbers as $num) {
+                if (preg_match('/^TT-\d{4}(\d+)$/', (string) $num, $m)) {
+                    $seq = (int) $m[1];
+                    if ($seq > $maxSeq) {
+                        $maxSeq = $seq;
+                    }
+                }
+            }
+
+            $nextSeq = str_pad((string) ($maxSeq + 1), 4, '0', STR_PAD_LEFT);
+            return "TT-{$ymShort}{$nextSeq}";
+        }
+
         $prefix = match ($taxType) {
             'sjb_pajak' => 'F',
             'js' => 'J',
             default => 'C',
         };
 
-        $ymDash = now()->format('Y-m');
+        $ymDash = $refDate->format('Y-m');
         $pattern = "{$prefix}-{$ymDash}-%";
 
         $existingNumbers = Invoice::query()
@@ -4701,48 +4798,228 @@ private function findActiveMergedInvoice(
     }
 
     private function nextFakturNumber(
-        string $taxType = 'sjb_pajak'
+        string $taxType = 'sjb_pajak',
+        $date = null
     ): ?string {
         // Jika bukan SJB Pajak, nomor seri faktur pajak tidak diperlukan
         if ($taxType !== 'sjb_pajak') {
             return null;
         }
 
-        $year =
-            now()->format('y');
+        $refDate = $date ? \Carbon\Carbon::parse($date) : now();
 
-        $month =
-            now()->format('m');
-
+        $year = $refDate->format('y');
+        $month = $refDate->format('m');
         $prefix = 'SJB';
 
         $count =
             \App\Models\Invoice::where('tax_type', 'sjb_pajak')
-                ->whereYear(
-                    'invoice_date',
-                    now()->year
-                )
-                ->whereMonth(
-                    'invoice_date',
-                    now()->month
-                )
-                ->where(
-                    'faktur_number',
-                    'like',
-                    "{$prefix}/{$year}/{$month}/%"
-                )
+                ->whereYear('invoice_date', $refDate->year)
+                ->whereMonth('invoice_date', $refDate->month)
+                ->where('faktur_number', 'like', "{$prefix}/{$year}/{$month}/%")
                 ->count();
 
-        $sequence =
-            str_pad(
-                $count + 1,
-                4,
-                '0',
-                STR_PAD_LEFT
-            );
+        $sequence = str_pad((string) ($count + 1), 4, '0', STR_PAD_LEFT);
 
-        return
-            "{$prefix}/{$year}/{$month}/{$sequence}";
+        return "{$prefix}/{$year}/{$month}/{$sequence}";
+    }
+
+    public function printDraft(SalesOrder $salesOrder)
+    {
+        $salesOrder->load(['items', 'customer', 'invoice']);
+
+        $pdf = Pdf::loadView('sales-finance.pdf.draft-order', [
+            'orders' => collect([$salesOrder]),
+            'printedBy' => auth()->user()?->name ?? 'Admin',
+            'printedAt' => now(),
+        ]);
+        $pdf->setPaper('a4', 'portrait');
+
+        $safeId = str_replace(['/', '\\'], '-', (string) $salesOrder->id);
+        return $pdf->stream("Draft-SO-{$safeId}.pdf");
+    }
+
+    public function printDraftBatch(Request $request)
+    {
+        $rawIds = $request->query('ids', '');
+        $ids = is_array($rawIds)
+            ? array_values(array_filter(array_map('trim', $rawIds)))
+            : array_values(array_filter(array_map('trim', explode(',', (string) $rawIds))));
+
+        if (empty($ids)) {
+            return back()->with('error', 'Pilih minimal 1 Order Draft untuk dicetak.');
+        }
+
+        $orders = SalesOrder::query()
+            ->with(['items', 'customer', 'invoice'])
+            ->whereIn('id', $ids)
+            ->orderBy('order_date')
+            ->orderBy('id')
+            ->get();
+
+        if ($orders->isEmpty()) {
+            return back()->with('error', 'Order Draft yang dipilih tidak ditemukan.');
+        }
+
+        $pdf = Pdf::loadView('sales-finance.pdf.draft-order', [
+            'orders' => $orders,
+            'printedBy' => auth()->user()?->name ?? 'Admin',
+            'printedAt' => now(),
+        ]);
+        $pdf->setPaper('a4', 'portrait');
+
+        $filename = $orders->count() === 1
+            ? 'Draft-SO-' . str_replace(['/', '\\'], '-', (string) $orders->first()->id) . '.pdf'
+            : 'Draft-SO-Terpilih-' . now()->format('Ymd-His') . '.pdf';
+
+        return $pdf->stream($filename);
+    }
+
+    /**
+     * Gabungkan TT Nearby terpilih (selektif) menjadi 1 Invoice Nearby (Non-Pajak / Pajak)
+     */
+    public function mergeNearbyInvoices(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'invoice_ids' => ['required', 'array', 'min:1'],
+            'invoice_ids.*' => ['required', 'distinct', 'exists:invoices,id'],
+            'target_tax_type' => ['required', 'in:sjb_non_pajak,sjb_pajak'],
+            'invoice_date' => ['required', 'date'],
+            'faktur_number' => ['nullable', 'string', 'max:64'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ], [
+            'invoice_ids.required' => 'Pilih minimal 1 TT Nearby yang ingin digabungkan.',
+        ]);
+
+        try {
+            $newInvoice = DB::transaction(function () use ($data) {
+                $sourceInvoices = Invoice::query()
+                    ->with(['salesOrder.items', 'salesOrder.customer', 'payments'])
+                    ->whereIn('id', $data['invoice_ids'])
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($sourceInvoices->isEmpty()) {
+                    throw new \RuntimeException('Tidak ada TT Nearby valid yang ditemukan.');
+                }
+
+                $firstOrder = $sourceInvoices->first()->salesOrder;
+                $targetTaxType = $data['target_tax_type'];
+                $invoiceDate = $data['invoice_date'];
+
+                $combinedSubtotal = 0.0;
+                $combinedPaid = 0.0;
+                $sourceNumbers = [];
+                $mergedItems = [];
+
+                foreach ($sourceInvoices as $inv) {
+                    if ($inv->status === 'cancelled' || !empty($inv->merged_into_invoice_id)) {
+                        throw new \RuntimeException("Transaksi {$inv->invoice_number} sudah dibatalkan atau sudah pernah digabungkan.");
+                    }
+                    $combinedSubtotal += (float) $inv->subtotal;
+                    $combinedPaid += (float) $inv->paid_amount;
+                    $sourceNumbers[] = $inv->invoice_number;
+
+                    if ($inv->salesOrder && $inv->salesOrder->items) {
+                        foreach ($inv->salesOrder->items as $it) {
+                            $mergedItems[] = $it;
+                        }
+                    }
+                }
+
+                $combinedSubtotal = round($combinedSubtotal, 2);
+                $taxAmount = $targetTaxType === 'sjb_pajak' ? round($combinedSubtotal * 0.11, 2) : 0.0;
+                $grandTotal = round($combinedSubtotal + $taxAmount, 2);
+                $outstanding = round(max(0, $grandTotal - $combinedPaid), 2);
+
+                $manualFaktur = trim((string) ($data['faktur_number'] ?? ''));
+                $fakturNumber = $targetTaxType === 'sjb_pajak'
+                    ? ($manualFaktur !== '' ? $manualFaktur : $this->nextFakturNumber('sjb_pajak', $invoiceDate))
+                    : null;
+
+                $mergedOrder = SalesOrder::query()->create([
+                    'customer_id' => $firstOrder?->customer_id,
+                    'customer_name' => $firstOrder?->customer_name ?? 'Customer Nearby',
+                    'customer_po_number' => 'GAB-TT-' . now()->format('YmdHis'),
+                    'order_date' => $invoiceDate,
+                    'sales_type' => 'nearby_store',
+                    'toko' => 'sjb',
+                    'faktur_number' => $fakturNumber,
+                    'order_status' => $outstanding <= 0 ? 'completed' : 'invoiced',
+                    'stock_status' => 'available',
+                    'subtotal' => $combinedSubtotal,
+                    'tax_amount' => $taxAmount,
+                    'grand_total' => $grandTotal,
+                    'notes' => trim((string) ($data['notes'] ?? '')) ?: ('Gabungan TT Nearby: ' . implode(', ', $sourceNumbers)),
+                ]);
+
+                foreach ($mergedItems as $it) {
+                    $mergedOrder->items()->create([
+                        'product_code' => $it->product_code,
+                        'product_name' => $it->product_name,
+                        'rack_id' => $it->rack_id,
+                        'unit' => $it->unit,
+                        'quantity' => $it->quantity,
+                        'delivered_qty' => $it->delivered_qty ?? 0,
+                        'available_stock' => $it->available_stock ?? 0,
+                        'stock_status' => $it->stock_status ?? 'available',
+                        'unit_price' => $it->unit_price,
+                        'discount_1' => $it->discount_1 ?? 0,
+                        'discount_2' => $it->discount_2 ?? 0,
+                        'discount_3' => $it->discount_3 ?? 0,
+                        'discount_4' => $it->discount_4 ?? 0,
+                        'line_total' => $it->line_total,
+                    ]);
+                }
+
+                $createdInvoice = Invoice::query()->create([
+                    'sales_order_id' => $mergedOrder->id,
+                    'invoice_number' => $this->nextInvoiceNumberByTaxType($targetTaxType, $invoiceDate, false),
+                    'invoice_type' => 'gabungan',
+                    'tax_type' => $targetTaxType,
+                    'faktur_number' => $fakturNumber,
+                    'invoice_date' => $invoiceDate,
+                    'status' => $outstanding <= 0 ? 'paid' : 'outstanding',
+                    'subtotal' => $combinedSubtotal,
+                    'tax_amount' => $taxAmount,
+                    'grand_total' => $grandTotal,
+                    'paid_amount' => $combinedPaid,
+                    'outstanding_amount' => $outstanding,
+                    'transferred_from_invoice_numbers' => implode(', ', $sourceNumbers),
+                    'transfer_reason' => 'Penggabungan TT Nearby terpilih',
+                    'transferred_at' => now(),
+                    'transferred_by' => auth()->user()?->name ?? 'Admin',
+                ]);
+
+                $mergedOrder->update(['invoice_id' => $createdInvoice->id]);
+
+                foreach ($sourceInvoices as $inv) {
+                    foreach ($inv->payments as $pay) {
+                        $pay->update(['invoice_id' => $createdInvoice->id]);
+                    }
+                    $inv->update([
+                        'status' => 'cancelled',
+                        'outstanding_amount' => 0,
+                        'merged_into_invoice_id' => $createdInvoice->id,
+                        'transferred_to_invoice_id' => $createdInvoice->id,
+                        'transferred_to_invoice_number' => $createdInvoice->invoice_number,
+                    ]);
+                    if ($inv->salesOrder) {
+                        $inv->salesOrder->update([
+                            'merged_into_sales_order_id' => $mergedOrder->id,
+                        ]);
+                    }
+                }
+
+                return $createdInvoice;
+            });
+
+            return redirect()
+                ->route('sales-finance.invoices.nearby')
+                ->with('status', "TT Nearby terpilih berhasil digabung menjadi Invoice {$newInvoice->invoice_number}.");
+        } catch (\Throwable $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal menggabungkan TT Nearby'));
+        }
     }
 
     /*
@@ -4783,7 +5060,7 @@ private function findActiveMergedInvoice(
             'signer_title' => $request->input('signer_title', 'DIREKTUR'),
             'user_name' => $request->input('user_name', auth()->user()?->name ?? 'SALSA'),
             'computer_name' => $request->input('computer_name', 'JAYA'),
-            'paper_size' => $request->input('paper_size', 'continuous_half'),
+            'paper_size' => $request->input('paper_size', 'b5_landscape'),
             'font_mode' => $request->input('font_mode', 'dotmatrix'),
             'show_logo' => $request->has('show_logo') ? $request->boolean('show_logo') : false,
         ];
@@ -4803,8 +5080,16 @@ private function findActiveMergedInvoice(
             'isHtmlPrint' => false,
         ]);
 
-        $paperSize = $custom['paper_size'] ?? 'continuous_half';
+        $paperSize = $custom['paper_size'] ?? 'b5_landscape';
         switch ($paperSize) {
+            case 'b5_landscape':
+                // Kertas B5 Landscape (250mm x 176mm)
+                $pdf->setPaper([0, 0, 708.66, 498.9], 'portrait');
+                break;
+            case 'b5_portrait':
+                // Kertas B5 Portrait (176mm x 250mm)
+                $pdf->setPaper([0, 0, 498.9, 708.66], 'portrait');
+                break;
             case 'continuous_full':
                 // Continuous form 1 lembar penuh (8.5" x 11" / 9.5" x 11")
                 $pdf->setPaper([0, 0, 612, 792], 'portrait');

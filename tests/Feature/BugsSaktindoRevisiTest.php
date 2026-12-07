@@ -259,7 +259,7 @@ class BugsSaktindoRevisiTest extends TestCase
         $this->assertEquals('sjb_non_pajak', $invNonPajak->tax_type);
         $this->assertEquals(0.0, (float) $invNonPajak->tax_amount);
 
-        $this->actingAs($this->superAdmin)->get(route('sales-finance.invoices.sjb'))
+        $this->actingAs($this->superAdmin)->get(route('sales-finance.invoices.nearby'))
             ->assertOk()
             ->assertSee('NEARBY PAJAK')
             ->assertSee('NEARBY NON PAJAK');

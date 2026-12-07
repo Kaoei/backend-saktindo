@@ -9,6 +9,7 @@
     $queryParams = array_filter([
         'start_date' => $startDate ?? null,
         'end_date' => $endDate ?? null,
+        'payment_group' => $paymentGroup ?? null,
     ]);
 @endphp
 
@@ -23,8 +24,19 @@
                 <label for="report-end-date" class="form-label small fw-semibold mb-1">Tanggal Akhir</label>
                 <input type="date" id="report-end-date" name="end_date" value="{{ $endDate ?? '' }}" class="form-control form-control-sm">
             </div>
+            <div>
+                <label for="report-payment-group" class="form-label small fw-semibold mb-1">Metode Pembayaran</label>
+                <select id="report-payment-group" name="payment_group" class="form-select form-select-sm">
+                    <option value="">Semua Metode (Dikelompokkan)</option>
+                    <option value="cash" @selected(($paymentGroup ?? '') === 'cash')>Cash / Tunai</option>
+                    <option value="qris" @selected(($paymentGroup ?? '') === 'qris')>QRIS</option>
+                    <option value="transfer_js" @selected(($paymentGroup ?? '') === 'transfer_js')>Transfer JS</option>
+                    <option value="transfer_sjb" @selected(($paymentGroup ?? '') === 'transfer_sjb')>Transfer SJB</option>
+                    <option value="giro" @selected(($paymentGroup ?? '') === 'giro')>Cek / Giro</option>
+                </select>
+            </div>
             <button type="submit" class="btn btn-sm btn-primary">Filter</button>
-            @if(!empty($startDate) || !empty($endDate))
+            @if(!empty($startDate) || !empty($endDate) || !empty($paymentGroup))
                 <a href="{{ route('finance.report') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
             @endif
         </form>

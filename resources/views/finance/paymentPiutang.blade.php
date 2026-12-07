@@ -95,8 +95,10 @@
                         <select name="receiving_account"
                                 class="form-select @error('receiving_account') is-invalid @enderror">
                             <option value="">Pilih Rekening</option>
-                            <option value="js" {{ old('receiving_account') == 'js' ? 'selected' : '' }}>JS</option>
-                            <option value="sjb" {{ old('receiving_account') == 'sjb' ? 'selected' : '' }}>SJB</option>
+                            <option value="bca_sjb" {{ old('receiving_account') == 'bca_sjb' ? 'selected' : '' }}>BCA SJB</option>
+                            <option value="mandiri_sjb" {{ old('receiving_account') == 'mandiri_sjb' ? 'selected' : '' }}>Mandiri SJB</option>
+                            <option value="bca_js" {{ old('receiving_account') == 'bca_js' ? 'selected' : '' }}>BCA JS</option>
+                            <option value="mandiri_js" {{ old('receiving_account') == 'mandiri_js' ? 'selected' : '' }}>Mandiri JS</option>
                         </select>
                         @error('receiving_account')
                             <div class="invalid-feedback">{{ $message }}</div>

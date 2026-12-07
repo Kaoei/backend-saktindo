@@ -96,6 +96,7 @@
     $items = old('items', $order->exists ? $order->items->map(fn ($item) => [
         'product_code' => $item->product_code,
         'product_name' => $item->product_name,
+        'rack_id' => $item->rack_id,
         'unit' => $item->unit,
         'quantity' => $item->quantity,
         'unit_price' => $item->unit_price,
@@ -103,7 +104,7 @@
         'discount_2' => $item->discount_2 ?? 0,
         'discount_3' => $item->discount_3 ?? 0,
         'discount_4' => $item->discount_4 ?? 0,
-    ])->toArray() : [['product_code' => '', 'product_name' => '', 'unit' => 'pcs', 'quantity' => 1, 'unit_price' => 0, 'discount_1' => 0, 'discount_2' => 0, 'discount_3' => 0, 'discount_4' => 0]]);
+    ])->toArray() : [['product_code' => '', 'product_name' => '', 'rack_id' => '', 'unit' => 'pcs', 'quantity' => 1, 'unit_price' => 0, 'discount_1' => 0, 'discount_2' => 0, 'discount_3' => 0, 'discount_4' => 0]]);
 @endphp
 
 <div class="row">
@@ -242,6 +243,22 @@
                                 <option value="non_pajak" @selected($defaultNearbyTaxMode === 'non_pajak')>Non Pajak (0% — SJB Non Pajak)</option>
                             </select>
                         </div>
+                        @php
+                            $currentFakturNumber = old('faktur_number', $order->faktur_number ?? $order->invoice?->faktur_number ?? '');
+                            $showFakturInput = in_array($currentSalesType, ['sjb', 'sjb_pajak'], true)
+                                || ($currentSalesType === 'nearby_store' && $defaultNearbyTaxMode === 'pajak')
+                                || !empty($currentFakturNumber);
+                        @endphp
+                        <div id="faktur_number_wrapper" class="mt-2" style="{{ $showFakturInput ? '' : 'display: none;' }}">
+                            <label for="faktur_number_input" class="form-label small fw-semibold mb-1">No. Seri Faktur Pajak</label>
+                            <input type="text"
+                                   name="faktur_number"
+                                   id="faktur_number_input"
+                                   value="{{ $currentFakturNumber }}"
+                                   class="form-control form-control-sm @error('faktur_number') is-invalid @enderror"
+                                   placeholder="Contoh: 04.0026.00.48098.8182 (opsional)">
+                            <div class="form-text text-muted" style="font-size: 10.5px;">Khusus SJB Pajak / PPN. Kosongkan jika ingin auto-generate saat invoice dibuat.</div>
+                        </div>
                     </div>
 
                     <!-- Pre-Order (Indent) Configuration -->
@@ -351,10 +368,22 @@
                                         <input type="hidden" name="items[{{ $index }}][product_name]" class="product-name-input" value="{{ $item['product_name'] ?? $selectedProduct?->item_name }}">
                                     </td>
                                     <td>
+                                        @php
+                                            $savedRackInList = false;
+                                            foreach ($racksForSelected as $rkCheck) {
+                                                if ((string) $rkCheck['rack_id'] === (string) $itemRackId) {
+                                                    $savedRackInList = true;
+                                                    break;
+                                                }
+                                            }
+                                        @endphp
                                         <select name="items[{{ $index }}][rack_id]" class="form-select form-select-sm rack-select">
                                             <option value="">-- Auto / Bebas --</option>
+                                            @if($itemRackId !== '' && !$savedRackInList)
+                                                <option value="{{ $itemRackId }}" selected>Rak {{ $itemRackId }} (Tersimpan)</option>
+                                            @endif
                                             @foreach($racksForSelected as $rk)
-                                                <option value="{{ $rk['rack_id'] }}" @selected($itemRackId === $rk['rack_id'])>
+                                                <option value="{{ $rk['rack_id'] }}" @selected((string) $itemRackId === (string) $rk['rack_id'])>
                                                     {{ $rk['label'] }}
                                                 </option>
                                             @endforeach
@@ -972,12 +1001,17 @@
                 $('#ppn_toggle').prop('checked', mode === 'pajak');
                 calculateSummary();
             }
+            const stVal = ($('#sales_type_select').val() || '').toLowerCase();
+            const showFaktur = stVal.includes('sjb') || (isNearby && $('#nearby_tax_mode_select').val() === 'pajak') || $('#ppn_toggle').is(':checked') || ($('#faktur_number_input').val() || '').trim() !== '';
+            $('#faktur_number_wrapper').toggle(showFaktur);
         }
 
         $('#sales_type_select').on('change', syncNearbyTaxUI);
+        $('#ppn_toggle').on('change', syncNearbyTaxUI);
         $('#nearby_tax_mode_select').on('change', function() {
             $('#ppn_toggle').prop('checked', $(this).val() === 'pajak');
             calculateSummary();
+            syncNearbyTaxUI();
         });
         syncNearbyTaxUI();
 

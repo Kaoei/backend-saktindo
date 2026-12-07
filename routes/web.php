@@ -119,6 +119,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/pre-orders', [SalesFinanceController::class, 'preOrders'])->middleware('permission:sales_finance.view')->name('pre-orders.index');
         Route::get('/invoices/js', [SalesFinanceController::class, 'invoicesJs'])->middleware('permission:sales_finance.view')->name('invoices.js');
         Route::get('/invoices/sjb', [SalesFinanceController::class, 'invoicesSjb'])->middleware('permission:sales_finance.view')->name('invoices.sjb');
+        Route::get('/invoices/nearby', [SalesFinanceController::class, 'invoicesNearby'])->middleware('permission:sales_finance.view')->name('invoices.nearby');
+        Route::get('/drafts/print-batch', [SalesFinanceController::class, 'printDraftBatch'])->middleware('permission:sales_finance.view')->name('draft.print-batch');
         Route::get('/', [SalesFinanceController::class, 'index'])->middleware('permission:sales_finance.view')->name('index');
         Route::get('/create', [SalesFinanceController::class, 'create'])->middleware('permission:sales_finance.create')->name('create');
         Route::post('/', [SalesFinanceController::class, 'store'])->middleware('permission:sales_finance.create')->name('store');
@@ -130,10 +132,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/{salesOrder}/stock-approve', [SalesFinanceController::class, 'approveStock'])->middleware('permission:sales_finance.edit')->name('stock-approve');
         Route::post('/{salesOrder}/transfer-transaction', [SalesFinanceController::class, 'transferTransaction'])->middleware('permission:sales_finance.edit')->name('transfer-transaction');
         Route::post('/invoices/transfer-merge-js-to-sjb', [SalesFinanceController::class, 'transferMergeJsToSjb'])->middleware('permission:sales_finance.edit')->name('invoices.transfer-merge-js-to-sjb');
+        Route::post('/invoices/merge-nearby', [SalesFinanceController::class, 'mergeNearbyInvoices'])->middleware('permission:sales_finance.edit')->name('invoices.merge-nearby');
         Route::post('/invoices/{invoice}/faktur-pajak', [SalesFinanceController::class, 'updateFakturPajak'])->middleware('permission:sales_finance.edit')->name('invoices.update-faktur');
         Route::post('/{salesOrder}/invoice', [SalesFinanceController::class, 'generateInvoice'])->middleware('permission:sales_finance.create')->name('invoice.generate');
         Route::post('/{salesOrder}/proforma-invoice', [SalesFinanceController::class, 'generateProformaInvoice'])->middleware('permission:sales_finance.create')->name('proforma.generate');
         Route::get('/{salesOrder}/proforma-invoice/print', [SalesFinanceController::class, 'printProformaInvoice'])->middleware('permission:sales_finance.view')->name('proforma.print');
+        Route::get('/{salesOrder}/print-draft', [SalesFinanceController::class, 'printDraft'])->middleware('permission:sales_finance.view')->name('draft.print');
         Route::match(['get', 'post'], '/invoices/{invoice}/pdf', [SalesFinanceController::class, 'invoicePdf'])
             ->middleware('permission:sales_finance.view')
             ->name('invoices.pdf');
@@ -164,6 +168,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/ap/{supplierPo}/receipt', [FinanceController::class, 'printApReceipt'])->name('ap.receipt');
         Route::post('/payment-batch', [FinanceController::class, 'storeBatchPayment'])->name('payment.batch');
         Route::post('/payment/{invoice?}', [FinanceController::class, 'storePayment'])->name('payment.store');
+        Route::post('/invoices/{invoice}/faktur-pajak', [FinanceController::class, 'updateFakturPajak'])->name('invoices.update-faktur');
         Route::post('/invoices/{invoice}/send-email', [FinanceController::class, 'sendInvoiceEmail'])->name('invoices.send-email');
         Route::get('/report', [FinanceController::class, 'report'])->name('report');
         Route::get('/report/print', [FinanceController::class, 'printReport'])->name('report.print');
