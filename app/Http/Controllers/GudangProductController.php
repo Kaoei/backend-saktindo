@@ -151,11 +151,11 @@ class GudangProductController extends Controller
         if ($hasAllocations) {
             $rules['allocations'] = 'required|array|min:1';
             $rules['allocations.*.rack_id'] = 'required|exists:raks,rak_kode';
-            $rules['allocations.*.gudang_type'] = 'nullable|in:JS,SJB,RK';
+            $rules['allocations.*.gudang_type'] = 'nullable|string|max:100';
             $rules['allocations.*.qty'] = 'required|integer|min:1';
         } else {
             $rules['qty'] = 'required|integer|min:1';
-            $rules['gudang_type'] = 'required|in:JS,SJB,RK';
+            $rules['gudang_type'] = 'required|string|max:100';
             $rules['rack_id'] = 'required|exists:raks,rak_kode';
         }
 
@@ -319,7 +319,7 @@ class GudangProductController extends Controller
                 'in_bound_id' => 'required|exists:in_bounds,id',
                 'allocations' => 'required|array|min:1',
                 'allocations.*.rack_id' => 'required|exists:raks,rak_kode',
-                'allocations.*.gudang_type' => 'nullable|in:JS,SJB,RK',
+                'allocations.*.gudang_type' => 'nullable|string|max:100',
                 'allocations.*.qty' => 'required|integer|min:1',
             ]);
 
@@ -394,7 +394,7 @@ class GudangProductController extends Controller
         $request->validate([
             'in_bound_id' => 'required|exists:in_bounds,id',
             'rack_id' => 'required|exists:raks,rak_kode',
-            'gudang_type' => 'nullable|in:JS,SJB,RK',
+            'gudang_type' => 'nullable|string|max:100',
             'qty' => 'nullable|integer|min:1',
         ]);
 
@@ -465,7 +465,7 @@ class GudangProductController extends Controller
         $request->validate([
             'source_id' => 'required|exists:gudang_products,id',
             'target_rack_id' => 'required|exists:raks,rak_kode',
-            'target_gudang_type' => 'nullable|in:JS,SJB,RK',
+            'target_gudang_type' => 'nullable|string|max:100',
             'qty' => 'required|integer|min:1',
         ]);
 

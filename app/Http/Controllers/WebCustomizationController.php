@@ -65,15 +65,22 @@ class WebCustomizationController extends Controller
     public function saveOptionType(Request $request)
     {
         $data = $request->validate([
-            'group' => ['required', 'in:customer_types,sales_types'],
+            'group' => ['required', 'in:customer_types,sales_types,gudang_locations'],
             'action' => ['required', 'in:add,edit,delete'],
             'key' => ['nullable', 'string', 'max:100'],
             'label' => ['nullable', 'string', 'max:150'],
         ]);
 
-        $defaults = $data['group'] === 'customer_types'
-            ? ['perorangan' => 'Perorangan', 'perusahaan' => 'Perusahaan']
-            : ['js' => 'JS', 'sjb' => 'SJB', 'nearby_store' => 'Nearby Store (Cabang/Toko Terdekat)'];
+        $defaults = match ($data['group']) {
+            'customer_types' => ['perorangan' => 'Perorangan', 'perusahaan' => 'Perusahaan'],
+            'gudang_locations' => [
+                'js' => 'Gudang JS',
+                'sjb' => 'Gudang SJB',
+                'rk' => 'Gudang RK',
+                'nearby' => 'Gudang Nearby',
+            ],
+            default => ['js' => 'JS', 'sjb' => 'SJB', 'nearby_store' => 'Nearby Store (Cabang/Toko Terdekat)'],
+        };
 
         $options = WebSetting::getOptionList($data['group'], $defaults);
 

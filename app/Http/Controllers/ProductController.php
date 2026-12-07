@@ -110,7 +110,7 @@ class ProductController extends Controller
             'unit' => 'nullable|string|max:50',
             'initial_qty' => 'nullable|integer|min:0',
             'rack_id' => 'nullable|exists:raks,rak_kode',
-            'gudang_type' => 'nullable|in:JS,SJB,RK',
+            'gudang_type' => 'nullable|string|max:100',
         ]);
 
         try {

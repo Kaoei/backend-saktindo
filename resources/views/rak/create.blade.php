@@ -64,11 +64,26 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Gudang <span class="text-danger">*</span></label>
-                        <select name="gudang" class="form-select @error('gudang') is-invalid @enderror" required>
-                            <option value="js" {{ old('gudang', 'js') === 'js' ? 'selected' : '' }}>Gudang JS</option>
-                            <option value="sjb" {{ old('gudang') === 'sjb' ? 'selected' : '' }}>Gudang SJB</option>
-                            <option value="rk" {{ old('gudang') === 'rk' ? 'selected' : '' }}>Gudang RK</option>
+                        @php
+                            $gudangLocations = \App\Models\WebSetting::getOptionList('gudang_locations', [
+                                'js' => 'Gudang JS',
+                                'sjb' => 'Gudang SJB',
+                                'rk' => 'Gudang RK',
+                                'nearby' => 'Gudang Nearby',
+                            ]);
+                            $currentGudang = strtolower((string) old('gudang', 'js'));
+                            if ($currentGudang !== '' && !isset($gudangLocations[$currentGudang])) {
+                                $gudangLocations[$currentGudang] = strtoupper(str_replace('_', ' ', $currentGudang));
+                            }
+                        @endphp
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <label for="gudang_select" class="form-label mb-0">Gudang <span class="text-danger">*</span></label>
+                            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" data-bs-toggle="modal" data-bs-target="#optionManagerModal-gudang_locations">+ Tambah / Edit Gudang</button>
+                        </div>
+                        <select name="gudang" id="gudang_select" class="form-select @error('gudang') is-invalid @enderror" required>
+                            @foreach($gudangLocations as $gKey => $gLabel)
+                                <option value="{{ $gKey }}" @selected($currentGudang === strtolower((string) $gKey))>{{ $gLabel }}</option>
+                            @endforeach
                         </select>
                         @error('gudang') <div class="invalid-feedback">{{ $message }}</div> @enderror
                     </div>
@@ -90,5 +105,12 @@
 
     </div>
 </div>
+
+<x-option-type-manager
+    group="gudang_locations"
+    title="Kelola Lokasi Gudang"
+    select-id="gudang_select"
+    :options="$gudangLocations"
+/>
 
 @endsection

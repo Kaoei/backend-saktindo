@@ -28,7 +28,7 @@ class RakController extends Controller
         $request->validate([
             'rak_kode' => 'required|string|max:255|unique:raks,rak_kode',
             'location' => 'required|string|max:255',
-            'gudang' => 'nullable|in:js,sjb,rk,JS,SJB,RK',
+            'gudang' => 'nullable|string|max:100',
         ]);
 
         Rak::create([
@@ -64,7 +64,7 @@ class RakController extends Controller
                 Rule::unique('raks', 'rak_kode')->ignore($rak_kode, 'rak_kode')
             ],
             'location' => 'required|string|max:255',
-            'gudang' => 'nullable|in:js,sjb,rk,JS,SJB,RK',
+            'gudang' => 'nullable|string|max:100',
         ]);
 
         $rak = Rak::findOrFail($rak_kode);
