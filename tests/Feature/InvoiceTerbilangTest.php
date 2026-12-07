@@ -149,7 +149,7 @@ class InvoiceTerbilangTest extends TestCase
             ->get(route('sales-finance.invoices.pdf', [$this->invoice, 'action' => 'print_html']));
 
         $response->assertStatus(200);
-        $response->assertSee('PPN 11%');
+        $response->assertSee('PPN Rp.');
         $response->assertSee('44.219,98');
         $response->assertSee('446.219,83');
         $response->assertSee('Empat Ratus Empat Puluh Enam Ribu Dua Ratus Sembilan Belas Koma Delapan Puluh Tiga Rupiah');
