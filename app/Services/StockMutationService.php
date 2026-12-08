@@ -220,6 +220,61 @@ class StockMutationService
     }
 
     /**
+     * Remove duplicate synthetic "Auto Reconcile" inbound mutations when the same product
+     * already has an `initial_stock` mutation with the same opening qty, then recalculate balances.
+     */
+    public static function deduplicateAutoReconcileInitialStock(): array
+    {
+        $removedIds = [];
+        $affectedProductIds = [];
+
+        DB::transaction(function () use (&$removedIds, &$affectedProductIds) {
+            $autoReconcileMutations = StockMutation::where('reference_type', 'inbound')
+                ->where('mutation_type', 'inbound')
+                ->whereRaw("LOWER(COALESCE(notes, '')) LIKE ?", ['%auto reconcile%'])
+                ->orderBy('id', 'asc')
+                ->get();
+
+            if ($autoReconcileMutations->isEmpty()) {
+                return;
+            }
+
+            $productIds = $autoReconcileMutations->pluck('supplier_product_id')->unique()->values();
+            $initialStocksByProduct = StockMutation::whereIn('supplier_product_id', $productIds)
+                ->where('mutation_type', 'initial_stock')
+                ->get()
+                ->groupBy('supplier_product_id');
+
+            foreach ($autoReconcileMutations as $dup) {
+                $initials = $initialStocksByProduct->get($dup->supplier_product_id);
+                if (!$initials || $initials->isEmpty()) {
+                    continue;
+                }
+
+                $hasMatchingInitial = $initials->contains(function (StockMutation $init) use ($dup) {
+                    return $init->id !== $dup->id && (int) $init->qty_in === (int) $dup->qty_in;
+                });
+
+                if ($hasMatchingInitial) {
+                    $removedIds[] = $dup->id;
+                    $affectedProductIds[$dup->supplier_product_id] = true;
+                    $dup->delete();
+                }
+            }
+
+            foreach (array_keys($affectedProductIds) as $spId) {
+                self::recalculateBalances($spId);
+            }
+        });
+
+        return [
+            'removed_count' => count($removedIds),
+            'removed_ids'   => $removedIds,
+            'affected_products' => array_keys($affectedProductIds),
+        ];
+    }
+
+    /**
      * Backfill historical movements from existing Inbound, Outbound, and GudangProduct records.
      * Idempotent: Only backfills records that have not been recorded yet.
      */
@@ -229,28 +284,50 @@ class StockMutationService
             'initial_stock' => 0,
             'inbound'       => 0,
             'outbound'      => 0,
+            'deduplicated'  => 0,
         ];
 
         DB::transaction(function () use (&$stats) {
+            // 0. Clean up any previously duplicated Auto Reconcile inbound rows
+            $dedup = self::deduplicateAutoReconcileInitialStock();
+            $stats['deduplicated'] = $dedup['removed_count'];
+
             // 1. Existing stored InBound records
-            $inbounds = InBound::with(['supplierProduct', 'supplierPo'])->where('status', 'stored')->get();
+            $inbounds = InBound::with(['supplierProduct.gudangProducts', 'supplierPo'])->where('status', 'stored')->get();
             foreach ($inbounds as $inb) {
                 if (!$inb->supplier_product_id) continue;
 
                 $resolvedRef = self::resolveInboundReference($inb);
+                $notesLower = strtolower((string) ($inb->notes ?? ''));
+                $isInitialStockInbound = str_contains($notesLower, 'saldo awal')
+                    || str_contains($notesLower, 'auto reconcile');
 
                 $existingMutation = StockMutation::where('reference_type', 'inbound')
                     ->where('reference_id', $inb->id)
                     ->first();
 
+                // Skip synthetic Saldo Awal / Auto Reconcile inbound if product already has an initial_stock mutation
+                if (!$existingMutation && $isInitialStockInbound) {
+                    $hasInitialStock = StockMutation::where('supplier_product_id', $inb->supplier_product_id)
+                        ->where('mutation_type', 'initial_stock')
+                        ->exists();
+                    if ($hasInitialStock) {
+                        continue;
+                    }
+                }
+
                 if (!$existingMutation) {
                     $unitCost = (float)$inb->hpp > 0 ? (float)$inb->hpp : (float)($inb->supplierProduct?->last_purchase_price ?? 0);
+                    $firstGp = $isInitialStockInbound
+                        ? $inb->supplierProduct?->gudangProducts?->first()
+                        : null;
                     StockMutation::create([
                         'mutation_code'       => StockMutation::generateMutationCode(),
                         'supplier_product_id' => $inb->supplier_product_id,
-                        'rack_id'             => null,
+                        'rack_id'             => $firstGp?->rack_id,
+                        'gudang_type'         => $firstGp?->gudang_type,
                         'transaction_date'    => $inb->received_date ? date('Y-m-d 09:00:00', strtotime($inb->received_date)) : $inb->created_at,
-                        'mutation_type'       => 'inbound',
+                        'mutation_type'       => $isInitialStockInbound ? 'initial_stock' : 'inbound',
                         'reference_type'      => 'inbound',
                         'reference_id'        => $inb->id,
                         'reference_number'    => $resolvedRef,
@@ -262,7 +339,7 @@ class StockMutationService
                         'balance_value'       => 0,
                         'notes'               => $inb->notes ?: 'Pencatatan Barang Masuk',
                     ]);
-                    $stats['inbound']++;
+                    $stats[$isInitialStockInbound ? 'initial_stock' : 'inbound']++;
                 } elseif ($resolvedRef !== '' && $existingMutation->reference_number !== $resolvedRef) {
                     StockMutation::where('reference_type', 'inbound')
                         ->where('reference_id', $inb->id)

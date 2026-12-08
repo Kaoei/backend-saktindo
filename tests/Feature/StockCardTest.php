@@ -355,4 +355,145 @@ class StockCardTest extends TestCase
         $this->assertStringContainsString('86271', $csvContent);
         $this->assertStringContainsString('167787', $csvContent);
     }
+
+    public function test_backfill_does_not_duplicate_saldo_awal_from_auto_reconcile_inbound(): void
+    {
+        $this->authenticateSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier Auto Reconcile Dedup', 'status' => 'active']);
+        $rack = Rak::firstOrCreate(['rak_kode' => 'SB 2-5'], ['location' => 'Gudang SJB', 'gudang' => 'sjb']);
+
+        $productA = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-DEDUP-A',
+            'item_name' => 'WEJP 1131-7W Test Dedup',
+            'last_purchase_price' => 30350,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+
+        GudangProduct::create([
+            'id' => 'GP-DEDUP-A',
+            'supplier_product_id' => $productA->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'SJB',
+            'qty' => 96,
+            'price' => 30350,
+            'status' => 'stored',
+        ]);
+
+        // Step 1: First backfill creates manual initial_stock (+96)
+        StockMutationService::backfillHistoricalMovements();
+        $this->assertEquals(1, StockMutation::where('supplier_product_id', $productA->id)->count());
+
+        // Step 2: Reconcile creates synthetic Auto Reconcile InBound (+96)
+        $autoInb = InBound::create([
+            'id' => InBound::generateId(),
+            'supplier_id' => $supplier->id,
+            'supplier_product_id' => $productA->id,
+            'qty_received' => 96,
+            'hpp' => 30350,
+            'received_date' => now()->toDateString(),
+            'status' => 'stored',
+            'notes' => 'Saldo Awal Stok (Auto Reconcile)',
+        ]);
+
+        // Step 3: Second backfill MUST NOT create a duplicate mutation for $autoInb
+        StockMutationService::backfillHistoricalMovements();
+        $mutsA = StockMutation::where('supplier_product_id', $productA->id)->get();
+        $this->assertCount(1, $mutsA);
+        $this->assertEquals('initial_stock', $mutsA->first()->mutation_type);
+        $this->assertEquals(96, (int) $mutsA->first()->qty_in);
+
+        // Step 4: Simulate an existing duplicate Auto Reconcile row + outbound (-16) and verify deduplication
+        StockMutation::create([
+            'mutation_code' => StockMutation::generateMutationCode(),
+            'supplier_product_id' => $productA->id,
+            'transaction_date' => now()->subHours(2),
+            'mutation_type' => 'inbound',
+            'reference_type' => 'inbound',
+            'reference_id' => $autoInb->id,
+            'reference_number' => 'SALDO-AWAL',
+            'qty_in' => 96,
+            'qty_out' => 0,
+            'balance' => 192,
+            'unit_cost' => 30350,
+            'total_cost' => 96 * 30350,
+            'balance_value' => 192 * 30350,
+            'notes' => 'Saldo Awal Stok (Auto Reconcile)',
+        ]);
+
+        StockMutation::create([
+            'mutation_code' => StockMutation::generateMutationCode(),
+            'supplier_product_id' => $productA->id,
+            'transaction_date' => now()->subHour(),
+            'mutation_type' => 'outbound',
+            'reference_type' => 'sales_order',
+            'reference_id' => 'SO-TEST-0143',
+            'reference_number' => 'SO-TEST-0143',
+            'qty_in' => 0,
+            'qty_out' => 16,
+            'balance' => 176,
+            'unit_cost' => 30350,
+            'total_cost' => 16 * 30350,
+            'balance_value' => 176 * 30350,
+            'notes' => 'Penjualan SO-TEST-0143',
+        ]);
+
+        // Product B only has a single Auto Reconcile inbound row (NO initial_stock) -> MUST NOT be deleted
+        $productB = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-DEDUP-B',
+            'item_name' => 'Produk Single Auto Reconcile',
+            'last_purchase_price' => 10000,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+
+        $autoInbB = InBound::create([
+            'id' => InBound::generateId(),
+            'supplier_id' => $supplier->id,
+            'supplier_product_id' => $productB->id,
+            'qty_received' => 50,
+            'hpp' => 10000,
+            'received_date' => now()->toDateString(),
+            'status' => 'stored',
+            'notes' => 'Saldo Awal Stok (Auto Reconcile)',
+        ]);
+
+        StockMutation::create([
+            'mutation_code' => StockMutation::generateMutationCode(),
+            'supplier_product_id' => $productB->id,
+            'transaction_date' => now()->subHours(2),
+            'mutation_type' => 'inbound',
+            'reference_type' => 'inbound',
+            'reference_id' => $autoInbB->id,
+            'reference_number' => 'SALDO-AWAL',
+            'qty_in' => 50,
+            'qty_out' => 0,
+            'balance' => 50,
+            'unit_cost' => 10000,
+            'total_cost' => 500000,
+            'balance_value' => 500000,
+            'notes' => 'Saldo Awal Stok (Auto Reconcile)',
+        ]);
+
+        // Run deduplication
+        $dedupResult = StockMutationService::deduplicateAutoReconcileInitialStock();
+        $this->assertEquals(1, $dedupResult['removed_count']);
+        $this->assertContains($productA->id, $dedupResult['affected_products']);
+
+        // Product A now has 2 mutations (initial +96, outbound -16) and balance = 80
+        $finalMutsA = StockMutation::where('supplier_product_id', $productA->id)
+            ->orderBy('transaction_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+        $this->assertCount(2, $finalMutsA);
+        $this->assertEquals(96, (int) $finalMutsA->sum('qty_in'));
+        $this->assertEquals(16, (int) $finalMutsA->sum('qty_out'));
+        $this->assertEquals(80, (int) $finalMutsA->last()->balance);
+
+        // Product B's single Auto Reconcile row remains untouched
+        $this->assertEquals(1, StockMutation::where('supplier_product_id', $productB->id)->count());
+    }
 }
