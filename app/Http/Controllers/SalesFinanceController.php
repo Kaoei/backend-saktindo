@@ -16,6 +16,7 @@ use App\Models\SupplierProduct;
 use App\Models\WarehouseTask;
 use App\Models\Product;
 use App\Models\ActivityLog;
+use App\Services\StockSyncService;
 use App\Support\ActivityLogger;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\RedirectResponse;
@@ -494,6 +495,8 @@ class SalesFinanceController extends Controller
 
             if (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
                 $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder);
+            } elseif ($salesOrder->order_status === 'cancelled') {
+                StockSyncService::reverseSalesOrderStock($salesOrder, 'Pembatalan Sales Order ' . $salesOrder->id);
             }
 
             if ($existingInvBefore && $existingInvBefore->status !== 'cancelled') {
@@ -539,7 +542,10 @@ class SalesFinanceController extends Controller
             ]
         );
 
-        $salesOrder->delete();
+        DB::transaction(function () use ($salesOrder) {
+            StockSyncService::reverseSalesOrderStock($salesOrder, 'Penghapusan Sales Order ' . $salesOrder->id);
+            $salesOrder->delete();
+        });
 
         return redirect()
             ->route('sales-finance.index')
@@ -1333,6 +1339,8 @@ class SalesFinanceController extends Controller
                 ]);
             }
 
+            StockSyncService::syncSalesOrderStock($salesOrder);
+
             return redirect()
                 ->route(
                     'sales-finance.show',
@@ -1463,6 +1471,8 @@ class SalesFinanceController extends Controller
                         'warehouse_task_reference' =>
                             $warehouseTask->id,
                     ]);
+
+                    StockSyncService::syncSalesOrderStock($salesOrder);
 
                     return $invoice;
                 }
@@ -4700,6 +4710,8 @@ private function findActiveMergedInvoice(
             'order_status' => 'invoiced',
             'warehouse_task_reference' => $warehouseTask->id,
         ]);
+
+        StockSyncService::syncSalesOrderStock($order);
     }
 
     private function nextInvoiceNumberByTaxType(string $taxType, $date = null, bool $isNearby = false): string

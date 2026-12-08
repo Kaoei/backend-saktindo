@@ -8,6 +8,8 @@ use App\Models\GudangProduct;
 use App\Models\InBound;
 use App\Models\Product;
 use App\Models\Rak;
+use App\Models\SalesOrder;
+use App\Models\StockMutation;
 use App\Models\SubCategory;
 use App\Models\Supplier;
 use App\Models\SupplierProduct;
@@ -425,5 +427,334 @@ class StockSyncService
         });
 
         return $report;
+    }
+
+    /**
+     * Resolve SupplierProduct for a SalesOrderItem by product_code (id/sku/part_number) or product_name.
+     */
+    private static function resolveSupplierProductForSalesItem($item): ?SupplierProduct
+    {
+        $code = trim((string) ($item->product_code ?? ''));
+        $name = trim((string) ($item->product_name ?? ''));
+
+        if ($code !== '') {
+            $sp = SupplierProduct::where('id', $code)
+                ->orWhere('sku', $code)
+                ->orWhere('part_number', $code)
+                ->first();
+            if ($sp) {
+                return $sp;
+            }
+        }
+
+        if ($name !== '') {
+            return SupplierProduct::where('item_name', $name)->first();
+        }
+
+        return null;
+    }
+
+    /**
+     * Synchronize physical rack stock & Kartu Stok (StockMutation) when a Sales Order is invoiced or edited.
+     * Idempotent: computes the delta between net previously-deducted qty and current SO item qty.
+     */
+    public static function syncSalesOrderStock(SalesOrder $salesOrder): void
+    {
+        DB::transaction(function () use ($salesOrder) {
+            $salesOrder->loadMissing('items');
+
+            // 1. Build target qty map keyed by "supplier_product_id|rack_id"
+            $targetMap = [];
+            $spCache = [];
+
+            foreach ($salesOrder->items as $item) {
+                $qty = (int) round((float) ($item->quantity ?? 0));
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                $sp = self::resolveSupplierProductForSalesItem($item);
+                if (!$sp) {
+                    continue;
+                }
+                $spCache[$sp->id] = $sp;
+
+                $rackId = trim((string) ($item->rack_id ?? ''));
+                $key = $sp->id . '|' . $rackId;
+                if (!isset($targetMap[$key])) {
+                    $targetMap[$key] = [
+                        'supplier_product_id' => $sp->id,
+                        'rack_id' => $rackId !== '' ? $rackId : null,
+                        'qty' => 0,
+                    ];
+                }
+                $targetMap[$key]['qty'] += $qty;
+            }
+
+            // 2. Compute net already-deducted qty for this SO from StockMutation (immutability-safe)
+            $existingMutations = StockMutation::where('reference_id', $salesOrder->id)
+                ->whereIn('reference_type', ['sales_order', 'sales_order_reversal'])
+                ->get();
+
+            $deductedBySp = [];
+            $deductedByKey = [];
+            foreach ($existingMutations as $mut) {
+                $spId = (string) $mut->supplier_product_id;
+                $rId = trim((string) ($mut->rack_id ?? ''));
+                $net = (int) $mut->qty_out - (int) $mut->qty_in;
+                $deductedBySp[$spId] = ($deductedBySp[$spId] ?? 0) + $net;
+
+                $key = $spId . '|' . $rId;
+                if (!isset($deductedByKey[$key])) {
+                    $deductedByKey[$key] = [
+                        'supplier_product_id' => $spId,
+                        'rack_id' => $rId !== '' ? $rId : null,
+                        'gudang_product_id' => $mut->gudang_product_id,
+                        'net' => 0,
+                    ];
+                }
+                $deductedByKey[$key]['net'] += $net;
+                if ($mut->gudang_product_id) {
+                    $deductedByKey[$key]['gudang_product_id'] = $mut->gudang_product_id;
+                }
+            }
+
+            // Aggregate target by supplier_product_id to check if anything changed
+            $targetBySp = [];
+            foreach ($targetMap as $entry) {
+                $spId = $entry['supplier_product_id'];
+                $targetBySp[$spId] = ($targetBySp[$spId] ?? 0) + $entry['qty'];
+            }
+
+            $allSpIds = array_values(array_unique(array_merge(array_keys($targetBySp), array_keys($deductedBySp))));
+            $txDate = $salesOrder->order_date
+                ? date('Y-m-d', strtotime((string) $salesOrder->order_date)) . ' ' . now()->format('H:i:s')
+                : now();
+            $customerLabel = trim((string) ($salesOrder->customer_name ?? ''));
+            $isInitialDeduction = $existingMutations->isEmpty();
+
+            foreach ($allSpIds as $spId) {
+                $targetQty = (int) ($targetBySp[$spId] ?? 0);
+                $prevNet = (int) ($deductedBySp[$spId] ?? 0);
+                $delta = $targetQty - $prevNet;
+
+                if ($delta === 0) {
+                    continue;
+                }
+
+                $sp = $spCache[$spId] ?? SupplierProduct::find($spId);
+                if (!$sp) {
+                    continue;
+                }
+
+                if ($delta > 0) {
+                    // Need to deduct additional $delta pcs
+                    $preferredRack = null;
+                    foreach ($targetMap as $entry) {
+                        if ($entry['supplier_product_id'] === $spId && !empty($entry['rack_id'])) {
+                            $preferredRack = $entry['rack_id'];
+                            break;
+                        }
+                    }
+
+                    $remaining = $delta;
+                    $candidates = GudangProduct::where('supplier_product_id', $spId)
+                        ->lockForUpdate()
+                        ->get()
+                        ->sortByDesc(function ($gp) use ($preferredRack) {
+                            $rackBoost = ($preferredRack && $gp->rack_id === $preferredRack) ? 1000000000 : 0;
+                            return $rackBoost + (int) $gp->qty;
+                        })
+                        ->values();
+
+                    $primaryGp = $candidates->first();
+
+                    foreach ($candidates as $gp) {
+                        if ($remaining <= 0) {
+                            break;
+                        }
+                        $available = max(0, (int) $gp->qty);
+                        if ($available <= 0) {
+                            continue;
+                        }
+
+                        $take = min($available, $remaining);
+                        $gp->update(['qty' => $available - $take]);
+                        $remaining -= $take;
+
+                        $unitCost = (float) $sp->last_purchase_price > 0
+                            ? (float) $sp->last_purchase_price
+                            : (float) ($gp->price ?? 0);
+
+                        StockMutationService::recordMutation([
+                            'supplier_product_id' => $sp->id,
+                            'gudang_product_id'   => $gp->id,
+                            'rack_id'             => $gp->rack_id,
+                            'gudang_type'         => $gp->gudang_type,
+                            'transaction_date'    => $txDate,
+                            'mutation_type'       => 'outbound',
+                            'reference_type'      => 'sales_order',
+                            'reference_id'        => $salesOrder->id,
+                            'reference_number'    => $salesOrder->id,
+                            'qty_in'              => 0,
+                            'qty_out'             => $take,
+                            'unit_cost'           => $unitCost,
+                            'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
+                                . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
+                        ]);
+                    }
+
+                    // If physical stock was insufficient, still record remaining qty_out on Kartu Stok
+                    if ($remaining > 0) {
+                        $unitCost = (float) $sp->last_purchase_price > 0
+                            ? (float) $sp->last_purchase_price
+                            : (float) ($primaryGp?->price ?? 0);
+
+                        $resolvedRackId = $preferredRack ?: $primaryGp?->rack_id;
+                        if ($resolvedRackId && !Rak::where('rak_kode', $resolvedRackId)->exists()) {
+                            $resolvedRackId = $primaryGp?->rack_id && Rak::where('rak_kode', $primaryGp->rack_id)->exists()
+                                ? $primaryGp->rack_id
+                                : null;
+                        }
+
+                        StockMutationService::recordMutation([
+                            'supplier_product_id' => $sp->id,
+                            'gudang_product_id'   => $primaryGp?->id,
+                            'rack_id'             => $resolvedRackId,
+                            'gudang_type'         => $primaryGp?->gudang_type,
+                            'transaction_date'    => $txDate,
+                            'mutation_type'       => 'outbound',
+                            'reference_type'      => 'sales_order',
+                            'reference_id'        => $salesOrder->id,
+                            'reference_number'    => $salesOrder->id,
+                            'qty_in'              => 0,
+                            'qty_out'             => $remaining,
+                            'unit_cost'           => $unitCost,
+                            'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
+                                . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
+                        ]);
+                    }
+                } else {
+                    // $delta < 0 -> restore abs($delta) pcs back to stock
+                    $restoreQty = abs($delta);
+                    $targetGp = null;
+
+                    foreach ($deductedByKey as $entry) {
+                        if ($entry['supplier_product_id'] === $spId && $entry['net'] > 0 && !empty($entry['gudang_product_id'])) {
+                            $targetGp = GudangProduct::where('id', $entry['gudang_product_id'])
+                                ->lockForUpdate()
+                                ->first();
+                            if ($targetGp) {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!$targetGp) {
+                        $targetGp = GudangProduct::where('supplier_product_id', $spId)
+                            ->lockForUpdate()
+                            ->first();
+                    }
+
+                    if ($targetGp) {
+                        $targetGp->update(['qty' => (int) $targetGp->qty + $restoreQty]);
+                    }
+
+                    $unitCost = (float) $sp->last_purchase_price > 0
+                        ? (float) $sp->last_purchase_price
+                        : (float) ($targetGp?->price ?? 0);
+
+                    StockMutationService::recordMutation([
+                        'supplier_product_id' => $sp->id,
+                        'gudang_product_id'   => $targetGp?->id,
+                        'rack_id'             => $targetGp?->rack_id,
+                        'gudang_type'         => $targetGp?->gudang_type,
+                        'transaction_date'    => now(),
+                        'mutation_type'       => 'adjustment',
+                        'reference_type'      => 'sales_order_reversal',
+                        'reference_id'        => $salesOrder->id,
+                        'reference_number'    => $salesOrder->id,
+                        'qty_in'              => $restoreQty,
+                        'qty_out'             => 0,
+                        'unit_cost'           => $unitCost,
+                        'notes'               => 'Koreksi Pengurangan Penjualan ' . $salesOrder->id,
+                    ]);
+                }
+
+                self::syncProductCatalog($sp);
+            }
+        });
+    }
+
+    /**
+     * Reverse all net stock deductions made for a cancelled or deleted Sales Order.
+     */
+    public static function reverseSalesOrderStock(SalesOrder $salesOrder, ?string $reason = null): void
+    {
+        DB::transaction(function () use ($salesOrder, $reason) {
+            $existingMutations = StockMutation::where('reference_id', $salesOrder->id)
+                ->whereIn('reference_type', ['sales_order', 'sales_order_reversal'])
+                ->get();
+
+            if ($existingMutations->isEmpty()) {
+                return;
+            }
+
+            $grouped = [];
+            foreach ($existingMutations as $mut) {
+                $key = $mut->supplier_product_id . '|' . ($mut->gudang_product_id ?? '');
+                if (!isset($grouped[$key])) {
+                    $grouped[$key] = [
+                        'supplier_product_id' => $mut->supplier_product_id,
+                        'gudang_product_id'   => $mut->gudang_product_id,
+                        'rack_id'             => $mut->rack_id,
+                        'gudang_type'         => $mut->gudang_type,
+                        'unit_cost'           => (float) $mut->unit_cost,
+                        'net'                 => 0,
+                    ];
+                }
+                $grouped[$key]['net'] += ((int) $mut->qty_out - (int) $mut->qty_in);
+            }
+
+            foreach ($grouped as $entry) {
+                $restoreQty = (int) $entry['net'];
+                if ($restoreQty <= 0) {
+                    continue;
+                }
+
+                $gp = !empty($entry['gudang_product_id'])
+                    ? GudangProduct::where('id', $entry['gudang_product_id'])->lockForUpdate()->first()
+                    : GudangProduct::where('supplier_product_id', $entry['supplier_product_id'])->lockForUpdate()->first();
+
+                if ($gp) {
+                    $gp->update(['qty' => (int) $gp->qty + $restoreQty]);
+                }
+
+                $sp = SupplierProduct::find($entry['supplier_product_id']);
+                $unitCost = $entry['unit_cost'] > 0
+                    ? $entry['unit_cost']
+                    : (float) ($sp?->last_purchase_price ?? $gp?->price ?? 0);
+
+                StockMutationService::recordMutation([
+                    'supplier_product_id' => $entry['supplier_product_id'],
+                    'gudang_product_id'   => $gp?->id ?? $entry['gudang_product_id'],
+                    'rack_id'             => $gp?->rack_id ?? $entry['rack_id'],
+                    'gudang_type'         => $gp?->gudang_type ?? $entry['gudang_type'],
+                    'transaction_date'    => now(),
+                    'mutation_type'       => 'adjustment',
+                    'reference_type'      => 'sales_order_reversal',
+                    'reference_id'        => $salesOrder->id,
+                    'reference_number'    => 'REV-' . $salesOrder->id,
+                    'qty_in'              => $restoreQty,
+                    'qty_out'             => 0,
+                    'unit_cost'           => $unitCost,
+                    'notes'               => $reason ?: ('Pembatalan/Penghapusan Penjualan ' . $salesOrder->id),
+                ]);
+
+                if ($sp) {
+                    self::syncProductCatalog($sp);
+                }
+            }
+        });
     }
 }

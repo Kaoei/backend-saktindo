@@ -67,7 +67,18 @@ class OutBoundController extends Controller
             DB::transaction(function () use ($request) {
                 $gudangProduct = GudangProduct::findOrFail($request->gudang_product_id);
 
-                if ($request->qty > $gudangProduct->qty) {
+                $warehouseTask = WarehouseTask::with(['salesOrder', 'invoice.salesOrders'])
+                    ->find($request->warehouse_task_id);
+
+                $alreadyDeductedBySo = false;
+                if (!empty($warehouseTask?->sales_order_id)) {
+                    $alreadyDeductedBySo = \App\Models\StockMutation::where('reference_type', 'sales_order')
+                        ->where('reference_id', $warehouseTask->sales_order_id)
+                        ->where('supplier_product_id', $gudangProduct->supplier_product_id)
+                        ->exists();
+                }
+
+                if (!$alreadyDeductedBySo && $request->qty > $gudangProduct->qty) {
                     throw \Illuminate\Validation\ValidationException::withMessages([
                         'qty' => "Qty keluar ({$request->qty}) melebihi stok gudang yang tersedia ({$gudangProduct->qty})."
                     ]);
@@ -84,31 +95,30 @@ class OutBoundController extends Controller
                     'note' => $request->note,
                 ]);
 
-                $gudangProduct->update([
-                    'qty' => $gudangProduct->qty - $request->qty,
-                ]);
-
-                $warehouseTask = WarehouseTask::with(['salesOrder', 'invoice.salesOrders'])
-                    ->find($request->warehouse_task_id);
-
-                try {
-                    \App\Services\StockMutationService::recordMutation([
-                        'supplier_product_id' => $gudangProduct->supplier_product_id,
-                        'gudang_product_id'   => $gudangProduct->id,
-                        'rack_id'             => $gudangProduct->rack_id,
-                        'gudang_type'         => $gudangProduct->gudang_type,
-                        'transaction_date'    => $request->outbound_date ? date('Y-m-d H:i:s', strtotime($request->outbound_date)) : now(),
-                        'mutation_type'       => 'outbound',
-                        'reference_type'      => 'outbound',
-                        'reference_id'        => $outBound->id,
-                        'reference_number'    => \App\Services\StockMutationService::resolveOutboundReference($outBound, $warehouseTask),
-                        'qty_in'              => 0,
-                        'qty_out'             => (int)$request->qty,
-                        'unit_cost'           => (float)$gudangProduct->price,
-                        'notes'               => $request->note ?: 'Pengeluaran Barang (Outbound)',
+                if (!$alreadyDeductedBySo) {
+                    $gudangProduct->update([
+                        'qty' => $gudangProduct->qty - $request->qty,
                     ]);
-                } catch (\Throwable $e) {
-                    \Illuminate\Support\Facades\Log::error('Failed to record stock mutation for outbound: ' . $e->getMessage());
+
+                    try {
+                        \App\Services\StockMutationService::recordMutation([
+                            'supplier_product_id' => $gudangProduct->supplier_product_id,
+                            'gudang_product_id'   => $gudangProduct->id,
+                            'rack_id'             => $gudangProduct->rack_id,
+                            'gudang_type'         => $gudangProduct->gudang_type,
+                            'transaction_date'    => $request->outbound_date ? date('Y-m-d H:i:s', strtotime($request->outbound_date)) : now(),
+                            'mutation_type'       => 'outbound',
+                            'reference_type'      => 'outbound',
+                            'reference_id'        => $outBound->id,
+                            'reference_number'    => \App\Services\StockMutationService::resolveOutboundReference($outBound, $warehouseTask),
+                            'qty_in'              => 0,
+                            'qty_out'             => (int)$request->qty,
+                            'unit_cost'           => (float)$gudangProduct->price,
+                            'notes'               => $request->note ?: 'Pengeluaran Barang (Outbound)',
+                        ]);
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::error('Failed to record stock mutation for outbound: ' . $e->getMessage());
+                    }
                 }
 
                 WarehouseTask::where('id', $request->warehouse_task_id)
@@ -160,7 +170,11 @@ class OutBoundController extends Controller
                 $gudangProduct = $outBound->gudangProduct;
                 $qty = $outBound->qty;
 
-                if ($gudangProduct) {
+                $hadOutboundMutation = \App\Models\StockMutation::where('reference_type', 'outbound')
+                    ->where('reference_id', $outBound->id)
+                    ->exists();
+
+                if ($gudangProduct && $hadOutboundMutation) {
                     $gudangProduct->increment('qty', $qty);
                     if ($gudangProduct->supplierProduct) {
                         StockSyncService::syncProductCatalog($gudangProduct->supplierProduct);
