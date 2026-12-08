@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\InBound;
+use App\Models\OutBound;
 use App\Models\Rak;
 use App\Models\StockMutation;
 use App\Models\SupplierProduct;
@@ -159,6 +161,8 @@ class StockCardController extends Controller
             $mut->calculated_balance = $currentRunningBal;
             $mut->calculated_balance_value = $currentRunningBal * (float)($mut->unit_cost ?: $unitCost);
         }
+
+        $this->applyResolvedReferences($mutations);
 
         // 5. Lookups for dropdowns
         $allProducts = SupplierProduct::select('id', 'item_name', 'sku', 'brand')
@@ -357,6 +361,8 @@ class StockCardController extends Controller
             $mut->calculated_balance_value = $currentRunningBal * (float)($mut->unit_cost ?: $unitCost);
         }
 
+        $this->applyResolvedReferences($mutations);
+
         return view('stock_cards.print', compact(
             'currentProduct',
             'mutations',
@@ -430,6 +436,8 @@ class StockCardController extends Controller
         $mutations = $mutationsQuery->orderBy('transaction_date', 'asc')
             ->orderBy('id', 'asc')
             ->get();
+
+        $this->applyResolvedReferences($mutations);
 
         $identifier = $currentProduct ? ($currentProduct->sku ?: $currentProduct->item_name) : ($rackId ? 'Rak_' . $rackId : ($gudangType ? 'Gudang_' . $gudangType : 'Global'));
         $filename = 'Kartu_Stok_' . preg_replace('/[^A-Za-z0-9_\-]/', '_', $identifier) . '_' . date('Ymd_His') . '.csv';
@@ -543,5 +551,64 @@ class StockCardController extends Controller
         // Reconcile all
         $stats = StockMutationService::backfillHistoricalMovements();
         return redirect()->back()->with('status', 'Sinkronisasi seluruh kartu stok berhasil diperbarui. Inbound: ' . $stats['inbound'] . ', Saldo Awal: ' . $stats['initial_stock']);
+    }
+
+    /**
+     * Resolve display reference numbers for inbound (PO number) and outbound (SO number) mutations
+     * without N+1 queries.
+     */
+    private function applyResolvedReferences(iterable $mutations): void
+    {
+        $inboundIds = [];
+        $outboundIds = [];
+
+        foreach ($mutations as $mut) {
+            $refId = (string) ($mut->reference_id ?? '');
+            $refNum = (string) ($mut->reference_number ?? '');
+
+            if ($mut->reference_type === 'inbound' || str_starts_with($refNum, 'INB-')) {
+                $targetId = $refId !== '' ? $refId : (str_starts_with($refNum, 'INB-') ? $refNum : '');
+                if ($targetId !== '') {
+                    $inboundIds[] = $targetId;
+                }
+            } elseif ($mut->reference_type === 'outbound' || str_starts_with($refNum, 'OUT-')) {
+                $targetId = $refId !== '' ? $refId : (str_starts_with($refNum, 'OUT-') ? $refNum : '');
+                if ($targetId !== '') {
+                    $outboundIds[] = $targetId;
+                }
+            }
+        }
+
+        $inbounds = !empty($inboundIds)
+            ? InBound::with('supplierPo')
+                ->whereIn('id', array_values(array_unique($inboundIds)))
+                ->get()
+                ->keyBy('id')
+            : collect();
+
+        $outbounds = !empty($outboundIds)
+            ? OutBound::withTrashed()
+                ->with(['warehouseTask.salesOrder', 'warehouseTask.invoice.salesOrders'])
+                ->whereIn('id', array_values(array_unique($outboundIds)))
+                ->get()
+                ->keyBy('id')
+            : collect();
+
+        foreach ($mutations as $mut) {
+            $refId = (string) ($mut->reference_id ?? '');
+            $refNum = (string) ($mut->reference_number ?? '');
+
+            if ($mut->reference_type === 'inbound' || str_starts_with($refNum, 'INB-')) {
+                $targetId = $refId !== '' ? $refId : (str_starts_with($refNum, 'INB-') ? $refNum : '');
+                if ($targetId !== '' && $inbounds->has($targetId)) {
+                    $mut->reference_number = StockMutationService::resolveInboundReference($inbounds->get($targetId));
+                }
+            } elseif ($mut->reference_type === 'outbound' || str_starts_with($refNum, 'OUT-')) {
+                $targetId = $refId !== '' ? $refId : (str_starts_with($refNum, 'OUT-') ? $refNum : '');
+                if ($targetId !== '' && $outbounds->has($targetId)) {
+                    $mut->reference_number = StockMutationService::resolveOutboundReference($outbounds->get($targetId));
+                }
+            }
+        }
     }
 }

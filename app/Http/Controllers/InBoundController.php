@@ -206,6 +206,13 @@ class InBoundController extends Controller
                 'notes' => $request->notes,
             ]);
 
+            $inbound->unsetRelation('supplierPo');
+            \App\Models\StockMutation::where('reference_type', 'inbound')
+                ->where('reference_id', $inbound->id)
+                ->update([
+                    'reference_number' => \App\Services\StockMutationService::resolveInboundReference($inbound),
+                ]);
+
             StockSyncService::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
 
             if (!empty($request->direct_rack_id)) {

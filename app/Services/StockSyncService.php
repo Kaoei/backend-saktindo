@@ -219,7 +219,7 @@ class StockSyncService
                     'mutation_type'       => 'inbound',
                     'reference_type'      => 'inbound',
                     'reference_id'        => $inbound->id,
-                    'reference_number'    => $inbound->po_number ?: $inbound->id,
+                    'reference_number'    => StockMutationService::resolveInboundReference($inbound),
                     'qty_in'              => $qty,
                     'qty_out'             => 0,
                     'unit_cost'           => (float) $inbound->hpp > 0 ? (float) $inbound->hpp : (float) $gudangProduct->price,

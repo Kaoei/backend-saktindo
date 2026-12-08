@@ -88,7 +88,8 @@ class OutBoundController extends Controller
                     'qty' => $gudangProduct->qty - $request->qty,
                 ]);
 
-                $warehouseTask = WarehouseTask::find($request->warehouse_task_id);
+                $warehouseTask = WarehouseTask::with(['salesOrder', 'invoice.salesOrders'])
+                    ->find($request->warehouse_task_id);
 
                 try {
                     \App\Services\StockMutationService::recordMutation([
@@ -100,7 +101,7 @@ class OutBoundController extends Controller
                         'mutation_type'       => 'outbound',
                         'reference_type'      => 'outbound',
                         'reference_id'        => $outBound->id,
-                        'reference_number'    => $warehouseTask?->task_number ?: ($warehouseTask?->sales_order_id ?: $outBound->id),
+                        'reference_number'    => \App\Services\StockMutationService::resolveOutboundReference($outBound, $warehouseTask),
                         'qty_in'              => 0,
                         'qty_out'             => (int)$request->qty,
                         'unit_cost'           => (float)$gudangProduct->price,
@@ -166,6 +167,7 @@ class OutBoundController extends Controller
                     }
 
                     try {
+                        $resolvedRef = \App\Services\StockMutationService::resolveOutboundReference($outBound);
                         \App\Services\StockMutationService::recordMutation([
                             'supplier_product_id' => $gudangProduct->supplier_product_id,
                             'gudang_product_id'   => $gudangProduct->id,
@@ -175,13 +177,15 @@ class OutBoundController extends Controller
                             'mutation_type'       => 'adjustment',
                             'reference_type'      => 'outbound_reversal',
                             'reference_id'        => $outBound->id,
-                            'reference_number'    => 'REV-' . $outBound->id,
+                            'reference_number'    => 'REV-' . $resolvedRef,
                             'qty_in'              => (int) $qty,
                             'qty_out'             => 0,
                             'unit_cost'           => (float) $gudangProduct->price,
-                            'notes'               => 'Pembatalan/Penghapusan Outbound ' . $outBound->id,
+                            'notes'               => 'Pembatalan/Penghapusan Outbound ' . $resolvedRef,
                         ]);
-                    } catch (\Throwable $e) {}
+                    } catch (\Throwable $e) {
+                        \Illuminate\Support\Facades\Log::error('Failed to record stock mutation for outbound reversal: ' . $e->getMessage());
+                    }
                 }
 
                 $outBound->delete();

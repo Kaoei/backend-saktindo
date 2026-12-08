@@ -7,12 +7,90 @@ use App\Models\InBound;
 use App\Models\OutBound;
 use App\Models\StockMutation;
 use App\Models\SupplierProduct;
+use App\Models\WarehouseTask;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class StockMutationService
 {
+    /**
+     * Resolve display/stored reference number for an InBound mutation.
+     * Prefers linked Supplier PO number (e.g. P-26/12/0013), then invoice_number, then InBound ID.
+     */
+    public static function resolveInboundReference(InBound $inbound): string
+    {
+        if (!$inbound->relationLoaded('supplierPo') && !empty($inbound->supplier_po_id)) {
+            $inbound->load('supplierPo');
+        }
+
+        if (!empty($inbound->supplierPo?->po_number)) {
+            return trim((string) $inbound->supplierPo->po_number);
+        }
+
+        if (!empty($inbound->invoice_number)) {
+            return trim((string) $inbound->invoice_number);
+        }
+
+        if (str_contains(strtolower((string) ($inbound->notes ?? '')), 'saldo awal')) {
+            return 'SALDO-AWAL';
+        }
+
+        return (string) $inbound->id;
+    }
+
+    /**
+     * Resolve display/stored reference number for an OutBound mutation.
+     * Prefers linked Sales Order number (e.g. SO-...), then Invoice number, then OutBound ID.
+     */
+    public static function resolveOutboundReference(OutBound $outBound, ?WarehouseTask $warehouseTask = null): string
+    {
+        $task = $warehouseTask;
+        if (!$task) {
+            if (!$outBound->relationLoaded('warehouseTask') && !empty($outBound->warehouse_task_id)) {
+                $outBound->load(['warehouseTask.salesOrder', 'warehouseTask.invoice.salesOrders']);
+            }
+            $task = $outBound->warehouseTask;
+        }
+
+        if ($task) {
+            if (!empty($task->sales_order_id)) {
+                return trim((string) $task->sales_order_id);
+            }
+
+            if (!$task->relationLoaded('salesOrder') && !empty($task->sales_order_id)) {
+                $task->load('salesOrder');
+            }
+            if (!empty($task->salesOrder?->id)) {
+                return trim((string) $task->salesOrder->id);
+            }
+
+            if (!$task->relationLoaded('invoice') && !empty($task->invoice_id)) {
+                $task->load('invoice.salesOrders');
+            } elseif ($task->invoice && !$task->invoice->relationLoaded('salesOrders')) {
+                $task->invoice->load('salesOrders');
+            }
+
+            if ($task->invoice && $task->invoice->salesOrders && $task->invoice->salesOrders->isNotEmpty()) {
+                $soNumbers = $task->invoice->salesOrders
+                    ->pluck('id')
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->implode(', ');
+                if ($soNumbers !== '') {
+                    return $soNumbers;
+                }
+            }
+
+            if (!empty($task->invoice?->invoice_number)) {
+                return trim((string) $task->invoice->invoice_number);
+            }
+        }
+
+        return (string) $outBound->id;
+    }
+
     /**
      * Record a new stock mutation (inbound, outbound, adjustment, transfer, etc.)
      */
@@ -155,15 +233,17 @@ class StockMutationService
 
         DB::transaction(function () use (&$stats) {
             // 1. Existing stored InBound records
-            $inbounds = InBound::with('supplierProduct')->where('status', 'stored')->get();
+            $inbounds = InBound::with(['supplierProduct', 'supplierPo'])->where('status', 'stored')->get();
             foreach ($inbounds as $inb) {
                 if (!$inb->supplier_product_id) continue;
 
-                $exists = StockMutation::where('reference_type', 'inbound')
-                    ->where('reference_id', $inb->id)
-                    ->exists();
+                $resolvedRef = self::resolveInboundReference($inb);
 
-                if (!$exists) {
+                $existingMutation = StockMutation::where('reference_type', 'inbound')
+                    ->where('reference_id', $inb->id)
+                    ->first();
+
+                if (!$existingMutation) {
                     $unitCost = (float)$inb->hpp > 0 ? (float)$inb->hpp : (float)($inb->supplierProduct?->last_purchase_price ?? 0);
                     StockMutation::create([
                         'mutation_code'       => StockMutation::generateMutationCode(),
@@ -173,7 +253,7 @@ class StockMutationService
                         'mutation_type'       => 'inbound',
                         'reference_type'      => 'inbound',
                         'reference_id'        => $inb->id,
-                        'reference_number'    => $inb->po_number ?: $inb->id,
+                        'reference_number'    => $resolvedRef,
                         'qty_in'              => (int)$inb->qty_received,
                         'qty_out'             => 0,
                         'balance'             => 0, // Recalculated at the end
@@ -183,26 +263,34 @@ class StockMutationService
                         'notes'               => $inb->notes ?: 'Pencatatan Barang Masuk',
                     ]);
                     $stats['inbound']++;
+                } elseif ($resolvedRef !== '' && $existingMutation->reference_number !== $resolvedRef) {
+                    StockMutation::where('reference_type', 'inbound')
+                        ->where('reference_id', $inb->id)
+                        ->update(['reference_number' => $resolvedRef]);
                 }
             }
 
             // 2. Existing OutBound records
-            $outbounds = OutBound::with(['gudangProduct.supplierProduct', 'warehouseTask'])->get();
+            $outbounds = OutBound::with([
+                'gudangProduct.supplierProduct',
+                'warehouseTask.salesOrder',
+                'warehouseTask.invoice.salesOrders',
+            ])->get();
             foreach ($outbounds as $out) {
                 $spId = $out->gudangProduct?->supplier_product_id;
                 if (!$spId) continue;
 
-                $exists = StockMutation::where('reference_type', 'outbound')
-                    ->where('reference_id', $out->id)
-                    ->exists();
+                $refNum = self::resolveOutboundReference($out);
 
-                if (!$exists) {
+                $existingMutation = StockMutation::where('reference_type', 'outbound')
+                    ->where('reference_id', $out->id)
+                    ->first();
+
+                if (!$existingMutation) {
                     $unitCost = (float)($out->gudangProduct?->price ?? 0);
                     if ($unitCost <= 0) {
                         $unitCost = (float)($out->gudangProduct?->supplierProduct?->last_purchase_price ?? 0);
                     }
-
-                    $refNum = $out->warehouseTask?->task_number ?: ($out->warehouseTask?->sales_order_id ?: $out->id);
 
                     StockMutation::create([
                         'mutation_code'       => StockMutation::generateMutationCode(),
@@ -224,6 +312,10 @@ class StockMutationService
                         'notes'               => $out->note ?: 'Pencatatan Barang Keluar (Outbound)',
                     ]);
                     $stats['outbound']++;
+                } elseif ($refNum !== '' && $existingMutation->reference_number !== $refNum) {
+                    StockMutation::where('reference_type', 'outbound')
+                        ->where('reference_id', $out->id)
+                        ->update(['reference_number' => $refNum]);
                 }
             }
 
