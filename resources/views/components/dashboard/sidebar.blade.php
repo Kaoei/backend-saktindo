@@ -95,6 +95,16 @@
                                         </a>
                                     </li>
                                 @endif
+                                @if($user?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                    <li class="pc-item">
+                                        <a href="{{ route('stock-adjustments.index') }}" class="pc-link">
+                                            <span class="pc-micon">
+                                                <i class="material-icons-two-tone">tune</i>
+                                            </span>
+                                            <span class="pc-mtext">Adjust Stok</span>
+                                        </a>
+                                    </li>
+                                @endif
                                 @if($user?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_SALES, \App\Models\User::ROLE_GUDANG]) || $user?->hasPermission('warehouse_task.view'))
                                     <li class="pc-item">
                                         <a href="{{ route('warehouse-task.index') }}" class="pc-link">

@@ -283,4 +283,171 @@ class StockCardPoSoReferenceTest extends TestCase
             'qty_in' => 4,
         ]);
     }
+
+    public function test_completing_warehouse_task_syncs_stock_and_kartu_stok_idempotently(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        $this->actingAs($admin);
+
+        $supplier = Supplier::create(['name' => 'Sup Task', 'status' => 'active']);
+        $product = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'item_name' => 'LED BULB TEST TASK',
+            'sku' => 'LED-TASK-001',
+            'last_purchase_price' => 25000,
+        ]);
+        $rack = Rak::create(['rak_kode' => 'L4-T', 'location' => 'Lantai 4', 'gudang' => 'js']);
+        $gp = GudangProduct::create([
+            'id' => GudangProduct::generateId($product->sku),
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'JS',
+            'qty' => 22,
+            'price' => 25000,
+            'discount' => 0,
+            'status' => 'stored',
+        ]);
+
+        // Legacy SO created before auto-deduct existed (no StockMutation yet)
+        $so = SalesOrder::create([
+            'customer_name' => 'Toko Nearby',
+            'customer_po_number' => 'TT-PO-001',
+            'order_date' => '2026-12-07',
+            'sales_type' => 'nearby_store',
+            'toko' => 'sjb',
+            'order_status' => 'invoiced',
+            'subtotal' => 100000,
+            'grand_total' => 100000,
+        ]);
+        $so->items()->create([
+            'product_code' => $product->id,
+            'product_name' => $product->item_name,
+            'rack_id' => $rack->rak_kode,
+            'unit' => 'pcs',
+            'quantity' => 4,
+            'unit_price' => 25000,
+            'line_total' => 100000,
+        ]);
+
+        $invoice = Invoice::create([
+            'sales_order_id' => $so->id,
+            'invoice_number' => 'TT-26120001',
+            'invoice_date' => '2026-12-07',
+            'subtotal' => 100000,
+            'grand_total' => 100000,
+            'status' => 'outstanding',
+        ]);
+
+        $task = WarehouseTask::create([
+            'id' => WarehouseTask::generateId(),
+            'sales_order_id' => $so->id,
+            'invoice_id' => $invoice->id,
+            'toko' => 'sjb',
+            'task_type' => 'warehouse',
+            'status' => 'process',
+        ]);
+
+        $this->patch(route('warehouse-task.complete', $task))
+            ->assertRedirect();
+
+        $gp->refresh();
+        $this->assertEquals(18, (int) $gp->qty);
+        $this->assertDatabaseHas('stock_mutations', [
+            'supplier_product_id' => $product->id,
+            'mutation_type' => 'outbound',
+            'reference_type' => 'sales_order',
+            'reference_id' => $so->id,
+            'reference_number' => $so->id,
+            'qty_out' => 4,
+        ]);
+
+        // Updating completed task again must NOT double-deduct
+        $this->put(route('warehouse-task.update', $task), [
+            'sales_order_id' => $so->id,
+            'invoice_id' => $invoice->id,
+            'status' => 'completed',
+            'note' => 'Updated note',
+        ])->assertRedirect(route('warehouse-task.index'));
+
+        $gp->refresh();
+        $this->assertEquals(18, (int) $gp->qty);
+    }
+
+    public function test_stock_adjustment_is_super_admin_only_and_updates_stock_and_kartu_stok(): void
+    {
+        $gudangUser = User::factory()->create(['role' => User::ROLE_GUDANG]);
+        $superAdmin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+
+        $supplier = Supplier::create(['name' => 'Sup Adj', 'status' => 'active']);
+        $product = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'item_name' => 'PRODUK ADJUST TEST',
+            'sku' => 'ADJ-TST-01',
+            'last_purchase_price' => 10000,
+        ]);
+        $rack = Rak::create(['rak_kode' => 'R-ADJ', 'location' => 'Rak Adjust', 'gudang' => 'js']);
+        $gp = GudangProduct::create([
+            'id' => GudangProduct::generateId($product->sku),
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'JS',
+            'qty' => 10,
+            'price' => 10000,
+            'discount' => 0,
+            'status' => 'stored',
+        ]);
+
+        // Non-Super Admin is blocked (403)
+        $this->actingAs($gudangUser)->get(route('stock-adjustments.index'))->assertForbidden();
+        $this->actingAs($gudangUser)->post(route('stock-adjustments.store'), [
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'adjustment_mode' => 'add',
+            'qty' => 5,
+            'notes' => 'Unauthorized',
+        ])->assertForbidden();
+
+        // Super Admin can access & adjust (+5 -> 15, -3 -> 12, set=20 -> 20)
+        $this->actingAs($superAdmin)->get(route('stock-adjustments.index'))->assertOk();
+
+        $this->actingAs($superAdmin)->post(route('stock-adjustments.store'), [
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'adjustment_mode' => 'add',
+            'qty' => 5,
+            'notes' => 'Stock opname tambah',
+        ])->assertRedirect(route('stock-adjustments.index'));
+
+        $gp->refresh();
+        $this->assertEquals(15, (int) $gp->qty);
+
+        $this->actingAs($superAdmin)->post(route('stock-adjustments.store'), [
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'adjustment_mode' => 'subtract',
+            'qty' => 3,
+            'notes' => 'Barang rusak',
+        ])->assertRedirect(route('stock-adjustments.index'));
+
+        $gp->refresh();
+        $this->assertEquals(12, (int) $gp->qty);
+
+        $this->actingAs($superAdmin)->post(route('stock-adjustments.store'), [
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'adjustment_mode' => 'set',
+            'qty' => 20,
+            'notes' => 'Opname fisik akhir',
+        ])->assertRedirect(route('stock-adjustments.index'));
+
+        $gp->refresh();
+        $this->assertEquals(20, (int) $gp->qty);
+
+        $this->assertEquals(
+            3,
+            StockMutation::where('supplier_product_id', $product->id)
+                ->where('reference_type', 'stock_adjustment')
+                ->count()
+        );
+    }
 }

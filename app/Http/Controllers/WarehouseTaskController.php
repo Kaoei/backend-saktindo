@@ -6,7 +6,9 @@ use App\Models\WarehouseTask;
 use App\Models\SalesOrder;
 use App\Models\Invoice;
 use App\Models\User;
+use App\Services\StockSyncService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class WarehouseTaskController extends Controller
 {
@@ -142,21 +144,27 @@ class WarehouseTaskController extends Controller
             'item_racks.*' => 'nullable|string|max:100',
         ]);
 
-        $warehouseTask->update([
-            'sales_order_id' => $request->sales_order_id,
-            'invoice_id' => $request->invoice_id,
-            'assigned_to' => $request->assigned_to,
-            'status' => $request->status,
-            'note' => $request->note,
-        ]);
+        DB::transaction(function () use ($request, $warehouseTask) {
+            $warehouseTask->update([
+                'sales_order_id' => $request->sales_order_id,
+                'invoice_id' => $request->invoice_id,
+                'assigned_to' => $request->assigned_to,
+                'status' => $request->status,
+                'note' => $request->note,
+            ]);
 
-        if ($request->has('item_racks') && is_array($request->item_racks)) {
-            foreach ($request->item_racks as $itemId => $rackId) {
-                \App\Models\SalesOrderItem::where('id', $itemId)->update([
-                    'rack_id' => $rackId !== '' ? $rackId : null,
-                ]);
+            if ($request->has('item_racks') && is_array($request->item_racks)) {
+                foreach ($request->item_racks as $itemId => $rackId) {
+                    \App\Models\SalesOrderItem::where('id', $itemId)->update([
+                        'rack_id' => $rackId !== '' ? $rackId : null,
+                    ]);
+                }
             }
-        }
+
+            if ($request->status === 'completed') {
+                $this->syncLinkedSalesOrdersStock($warehouseTask);
+            }
+        });
 
         return redirect()
             ->route('warehouse-task.index')
@@ -189,9 +197,40 @@ class WarehouseTaskController extends Controller
             return back()->with('error', 'Task hanya bisa diselesaikan dari status process.');
         }
 
-        $warehouseTask->update(['status' => 'completed']);
+        DB::transaction(function () use ($warehouseTask) {
+            $warehouseTask->update(['status' => 'completed']);
+            $this->syncLinkedSalesOrdersStock($warehouseTask);
+        });
 
-        return back()->with('success', 'Warehouse task selesai');
+        return back()->with('success', 'Warehouse task selesai dan stok telah disinkronkan ke Kartu Stok.');
+    }
+
+    /**
+     * Ensure stock & Kartu Stok are deducted (idempotently) for all Sales Orders linked to this task.
+     */
+    private function syncLinkedSalesOrdersStock(WarehouseTask $warehouseTask): void
+    {
+        $warehouseTask->loadMissing(['salesOrder.items', 'invoice.salesOrders.items']);
+
+        $orders = collect();
+        if ($warehouseTask->salesOrder) {
+            $orders->push($warehouseTask->salesOrder);
+        } elseif (!empty($warehouseTask->sales_order_id)) {
+            $so = SalesOrder::with('items')->find($warehouseTask->sales_order_id);
+            if ($so) {
+                $orders->push($so);
+            }
+        }
+
+        if ($warehouseTask->invoice && $warehouseTask->invoice->salesOrders) {
+            foreach ($warehouseTask->invoice->salesOrders as $linkedSo) {
+                $orders->push($linkedSo);
+            }
+        }
+
+        foreach ($orders->unique('id') as $so) {
+            StockSyncService::syncSalesOrderStock($so);
+        }
     }
 
     public function toggleAdminCheck(WarehouseTask $warehouseTask)

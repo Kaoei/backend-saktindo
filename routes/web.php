@@ -26,6 +26,7 @@ use App\Http\Controllers\InternalInvoiceController;
 use App\Http\Controllers\RekeningBankController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\BundlePromoController;
+use App\Http\Controllers\StockAdjustmentController;
 use App\Http\Controllers\StockCardController;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
@@ -303,6 +304,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/print', [StockCardController::class, 'print'])->name('print');
         Route::get('/export-excel', [StockCardController::class, 'exportExcel'])->name('export-excel');
         Route::post('/recalculate', [StockCardController::class, 'recalculate'])->name('recalculate');
+    });
+
+    Route::prefix('adjust-stok')->name('stock-adjustments.')->middleware('role:' . User::ROLE_SUPER_ADMIN)->group(function () {
+        Route::get('/', [StockAdjustmentController::class, 'index'])->name('index');
+        Route::get('/product-racks', [StockAdjustmentController::class, 'racksByProduct'])->name('product-racks');
+        Route::post('/', [StockAdjustmentController::class, 'store'])->name('store');
     });
 
     Route::resource('/brands', BrandController::class)->only(['index', 'store', 'update', 'destroy']);
