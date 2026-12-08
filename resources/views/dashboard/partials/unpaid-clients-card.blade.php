@@ -5,7 +5,7 @@
             <h5 class="card-title mb-0 fw-bold text-danger">
                 <i class="feather icon-user-x me-1"></i> Informasi Client Belum Lunas / Belum Bayar
             </h5>
-            <small class="text-muted">Daftar client dengan tagihan piutang aktif. Client dengan &ge; 3 tagihan belum lunas otomatis <strong>DIBLOKIR</strong> dari pembuatan Sales Order baru.</small>
+            <small class="text-muted">Daftar client dengan tagihan piutang aktif untuk monitoring penagihan dan pengingat email.</small>
         </div>
         <div class="d-flex align-items-center gap-2">
             @php

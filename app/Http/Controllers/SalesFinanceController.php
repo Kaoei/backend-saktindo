@@ -217,12 +217,6 @@ class SalesFinanceController extends Controller
             $data['customer_po_number'] = 'PO-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -5));
         }
 
-        if (!$isWalkIn && $unpaidInvoicesCount >= 3) {
-            return back()->withInput()->withErrors([
-                'customer_id' => "Client '{$customerName}' masih memiliki {$unpaidInvoicesCount} tagihan/invoice yang belum lunas. Pembuatan Sales Order baru diblokir sampai dilakukan pelunasan (maksimal 2 tagihan belum lunas)."
-            ]);
-        }
-
         $order = DB::transaction(function () use ($data) {
             $items = $data['items'];
 

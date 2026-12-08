@@ -154,9 +154,9 @@ test('client with 3 or more unpaid invoices is blocked from creating new SO', fu
     }
 
     expect($customer->unpaid_invoices_count)->toBe(3);
-    expect($customer->is_blocked_for_so)->toBeTrue();
+    expect($customer->is_blocked_for_so)->toBeFalse();
 
-    // Attempt to create new SO
+    // Attempt to create new SO — blocking is disabled, so SO should succeed
     $response = $this->actingAs($this->user)->post(route('sales-finance.store'), [
         'customer_id' => $customer->id,
         'customer_name' => $customer->nama_customer,
@@ -175,8 +175,8 @@ test('client with 3 or more unpaid invoices is blocked from creating new SO', fu
         ]
     ]);
 
-    $response->assertSessionHasErrors('customer_id');
-    $this->assertDatabaseMissing('sales_orders', [
+    $response->assertSessionHasNoErrors();
+    $this->assertDatabaseHas('sales_orders', [
         'customer_po_number' => 'PO-NEW-004',
     ]);
 });

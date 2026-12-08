@@ -129,13 +129,10 @@
                                 <option value="{{ $customer->id }}" 
                                         data-name="{{ $customer->nama_customer }}"
                                         data-unpaid="{{ $customer->unpaid_count ?? 0 }}"
-                                        data-blocked="{{ !empty($customer->is_blocked) ? '1' : '0' }}"
-                                        @selected(old('customer_id', $order->customer_id) === $customer->id)
-                                        @disabled(!empty($customer->is_blocked) && !$order->exists)>
+                                        data-blocked="0"
+                                        @selected(old('customer_id', $order->customer_id) === $customer->id)>
                                     {{ $customer->nama_customer }}
-                                    @if(!empty($customer->is_blocked))
-                                        (⚠️ {{ $customer->unpaid_count }} Tagihan Belum Lunas - DIBLOKIR)
-                                    @elseif(($customer->unpaid_count ?? 0) > 0)
+                                    @if(($customer->unpaid_count ?? 0) > 0)
                                         ({{ $customer->unpaid_count }} Tagihan Belum Lunas)
                                     @endif
                                 </option>
@@ -1017,22 +1014,14 @@
 
         $('#customer_select').on('change', function() {
             const $opt = $(this).find('option:selected');
-            const isBlocked = $opt.data('blocked') == 1;
-            const unpaid = parseInt($opt.data('unpaid')) || 0;
             const name = $opt.data('name');
 
             if (name && !$('input[name="customer_name"]').val()) {
                 $('input[name="customer_name"]').val(name);
             }
 
-            if (isBlocked && !$('#is_walk_in_toggle').is(':checked')) {
-                $('#customer-unpaid-badge').text(unpaid);
-                $('#customer-block-alert').slideDown(150);
-                $('button[type="submit"]').prop('disabled', true);
-            } else {
-                $('#customer-block-alert').slideUp(150);
-                $('button[type="submit"]').prop('disabled', false);
-            }
+            $('#customer-block-alert').slideUp(150);
+            $('button[type="submit"]').prop('disabled', false);
         });
 
         $('#is_walk_in_toggle').on('change', function() {

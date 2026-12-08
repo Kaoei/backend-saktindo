@@ -108,11 +108,8 @@ class Master_customer extends Model
 
     public function getIsBlockedForSoAttribute(): bool
     {
-        if (self::isWalkInCustomerName($this->nama_customer)) {
-            return false;
-        }
-
-        return $this->unpaid_invoices_count >= 3;
+        // Blokir SO untuk customer dengan >= 3 invoice belum lunas dinonaktifkan sementara
+        return false;
     }
 }
 

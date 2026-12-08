@@ -277,7 +277,7 @@ class DashboardController extends Controller
         }
 
         return collect($clientsMap)->map(function ($c) {
-            $c['is_blocked'] = $c['unpaid_count'] >= 3;
+            $c['is_blocked'] = false;
             return (object) $c;
         })->sortByDesc('unpaid_count')->values();
     }
