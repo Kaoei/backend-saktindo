@@ -405,11 +405,11 @@ class StockCardTest extends TestCase
         $this->assertEquals('initial_stock', $mutsA->first()->mutation_type);
         $this->assertEquals(96, (int) $mutsA->first()->qty_in);
 
-        // Step 4: Simulate an existing duplicate Auto Reconcile row + outbound (-16) and verify deduplication
+        // Step 4: Simulate an existing duplicate Auto Reconcile row + outbound (-16) after initial_stock and verify deduplication
         StockMutation::create([
             'mutation_code' => StockMutation::generateMutationCode(),
             'supplier_product_id' => $productA->id,
-            'transaction_date' => now()->subHours(2),
+            'transaction_date' => now()->addMinutes(5),
             'mutation_type' => 'inbound',
             'reference_type' => 'inbound',
             'reference_id' => $autoInb->id,
@@ -426,7 +426,7 @@ class StockCardTest extends TestCase
         StockMutation::create([
             'mutation_code' => StockMutation::generateMutationCode(),
             'supplier_product_id' => $productA->id,
-            'transaction_date' => now()->subHour(),
+            'transaction_date' => now()->addMinutes(10),
             'mutation_type' => 'outbound',
             'reference_type' => 'sales_order',
             'reference_id' => 'SO-TEST-0143',
