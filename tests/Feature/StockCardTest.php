@@ -293,4 +293,66 @@ class StockCardTest extends TestCase
         $exportResponse->assertStatus(200);
         $this->assertStringContainsString('text/csv', $exportResponse->headers->get('content-type'));
     }
+
+    public function test_stock_card_separates_inbound_and_outbound_transaction_totals(): void
+    {
+        $this->authenticateSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier Test Separate Totals', 'status' => 'active']);
+        $product = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-SEP-TOT',
+            'item_name' => 'MCB 1 P 20A Test',
+            'last_purchase_price' => 55929,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+
+        // Inbound: +3 @ 28,757 = Rp 86,271
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $product->id,
+            'transaction_date'    => now()->subDay(),
+            'mutation_type'       => 'inbound',
+            'reference_number'    => 'P-26/12/0020',
+            'qty_in'              => 3,
+            'qty_out'             => 0,
+            'unit_cost'           => 28757,
+            'notes'               => 'Barang Masuk PO',
+        ]);
+
+        // Outbound: -3 @ 55,929 = Rp 167,787
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $product->id,
+            'transaction_date'    => now(),
+            'mutation_type'       => 'outbound',
+            'reference_number'    => 'SO-202612-0093',
+            'qty_in'              => 0,
+            'qty_out'             => 3,
+            'unit_cost'           => 55929,
+            'notes'               => 'Barang Keluar SO',
+        ]);
+
+        // Index view must separate inbound (+Rp 86.271) and outbound (-Rp 167.787) and NOT sum them (Rp 254.058)
+        $response = $this->get(route('stock-cards.index', ['product_id' => $product->id]));
+        $response->assertStatus(200);
+        $response->assertSee('+Rp 86.271');
+        $response->assertSee('-Rp 167.787');
+        $response->assertDontSee('254.058');
+
+        // Print view must also separate inbound and outbound totals and NOT sum them
+        $printResponse = $this->get(route('stock-cards.print', ['product_id' => $product->id]));
+        $printResponse->assertStatus(200);
+        $printResponse->assertSee('+Rp 86.271');
+        $printResponse->assertSee('-Rp 167.787');
+        $printResponse->assertDontSee('254.058');
+
+        // CSV export must have separate Nilai Masuk and Nilai Keluar columns
+        $exportResponse = $this->get(route('stock-cards.export-excel', ['product_id' => $product->id]));
+        $exportResponse->assertStatus(200);
+        $csvContent = $exportResponse->streamedContent();
+        $this->assertStringContainsString('Nilai Masuk (Rp)', $csvContent);
+        $this->assertStringContainsString('Nilai Keluar (Rp)', $csvContent);
+        $this->assertStringContainsString('86271', $csvContent);
+        $this->assertStringContainsString('167787', $csvContent);
+    }
 }

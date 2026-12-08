@@ -124,11 +124,10 @@ class StockCardController extends Controller
         }
 
         // Clone query for period summary stats
-        $summaryQuery = clone $mutationsQuery;
-        $totalMasukPeriode = (int) $summaryQuery->sum('qty_in');
-        $totalKeluarPeriode = (int) $summaryQuery->sum('qty_out');
-        $totalNilaiMasuk = (float) $summaryQuery->sum(DB::raw('qty_in * unit_cost'));
-        $totalNilaiKeluar = (float) $summaryQuery->sum(DB::raw('qty_out * unit_cost'));
+        $totalMasukPeriode = (int) (clone $mutationsQuery)->sum('qty_in');
+        $totalKeluarPeriode = (int) (clone $mutationsQuery)->sum('qty_out');
+        $totalNilaiMasuk = (float) (clone $mutationsQuery)->sum(DB::raw('qty_in * unit_cost'));
+        $totalNilaiKeluar = (float) (clone $mutationsQuery)->sum(DB::raw('qty_out * unit_cost'));
 
         $saldoAkhirPeriode = max(0, $saldoAwalQty + $totalMasukPeriode - $totalKeluarPeriode);
         $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
@@ -350,6 +349,8 @@ class StockCardController extends Controller
 
         $totalMasukPeriode = (int)$mutations->sum('qty_in');
         $totalKeluarPeriode = (int)$mutations->sum('qty_out');
+        $totalNilaiMasuk = (float)$mutations->sum(fn ($m) => $m->qty_in * (float)($m->unit_cost ?: 0));
+        $totalNilaiKeluar = (float)$mutations->sum(fn ($m) => $m->qty_out * (float)($m->unit_cost ?: 0));
         $saldoAkhirPeriode = max(0, $saldoAwalQty + $totalMasukPeriode - $totalKeluarPeriode);
         $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
 
@@ -374,6 +375,8 @@ class StockCardController extends Controller
             'saldoAwalValue',
             'totalMasukPeriode',
             'totalKeluarPeriode',
+            'totalNilaiMasuk',
+            'totalNilaiKeluar',
             'saldoAkhirPeriode',
             'totalValuasiSaldo',
             'unitCost'
@@ -481,7 +484,8 @@ class StockCardController extends Controller
                 'Keluar (Qty)',
                 'Saldo (Qty)',
                 'HPP Satuan (Rp)',
-                'Total Nilai Transaksi (Rp)',
+                'Nilai Masuk (Rp)',
+                'Nilai Keluar (Rp)',
                 'Valuasi Saldo (Rp)',
                 'Keterangan',
             ]);
@@ -499,6 +503,7 @@ class StockCardController extends Controller
                 0,
                 $saldoAwalQty,
                 $unitCost,
+                0,
                 0,
                 $saldoAwalQty * $unitCost,
                 'Saldo Awal sebelum periode ' . $startDate->format('d/m/Y'),
@@ -525,7 +530,8 @@ class StockCardController extends Controller
                     $m->qty_out,
                     $runningBal,
                     $rowHpp,
-                    ($m->qty_in > 0 ? $m->qty_in : $m->qty_out) * $rowHpp,
+                    $m->qty_in * $rowHpp,
+                    $m->qty_out * $rowHpp,
                     $runningBal * $rowHpp,
                     $m->notes ?: '-',
                 ]);

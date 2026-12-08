@@ -545,8 +545,14 @@
                                 <td class="text-end text-muted small">
                                     Rp {{ number_format($m->unit_cost ?: $unitCost, 0, ',', '.') }}
                                 </td>
-                                <td class="text-end">
-                                    Rp {{ number_format($m->total_cost, 0, ',', '.') }}
+                                <td class="text-end text-nowrap">
+                                    @if($m->qty_in > 0 && $m->qty_out == 0)
+                                        <span class="fw-semibold text-success">+Rp {{ number_format($m->total_cost, 0, ',', '.') }}</span>
+                                    @elseif($m->qty_out > 0 && $m->qty_in == 0)
+                                        <span class="fw-semibold text-danger">-Rp {{ number_format($m->total_cost, 0, ',', '.') }}</span>
+                                    @else
+                                        <span class="text-muted">Rp {{ number_format($m->total_cost, 0, ',', '.') }}</span>
+                                    @endif
                                 </td>
                                 <td class="text-end fw-semibold text-dark">
                                     Rp {{ number_format($m->calculated_balance_value ?? $m->balance_value, 0, ',', '.') }}
@@ -579,7 +585,10 @@
                             <th class="text-end text-danger fw-bold">-{{ number_format($totalKeluarPeriode) }}</th>
                             <th class="text-end text-primary fw-bold fs-6">{{ number_format($saldoAkhirPeriode) }}</th>
                             <th></th>
-                            <th class="text-end text-dark fw-bold">Rp {{ number_format($totalNilaiMasuk + $totalNilaiKeluar, 0, ',', '.') }}</th>
+                            <th class="text-end text-nowrap">
+                                <div class="text-success fw-bold small">+Rp {{ number_format($totalNilaiMasuk, 0, ',', '.') }}</div>
+                                <div class="text-danger fw-bold small">-Rp {{ number_format($totalNilaiKeluar, 0, ',', '.') }}</div>
+                            </th>
                             <th class="text-end text-primary fw-bold">Rp {{ number_format($totalValuasiSaldo, 0, ',', '.') }}</th>
                             <th></th>
                         </tr>

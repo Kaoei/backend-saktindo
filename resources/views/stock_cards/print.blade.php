@@ -167,12 +167,12 @@
         <td>
             <div class="label">Total Masuk (+)</div>
             <div class="val" style="color: #008000;">+{{ number_format($totalMasukPeriode) }} {{ $currentProduct?->unit ?: 'pcs' }}</div>
-            <div class="subval">Periode Terpilih</div>
+            <div class="subval">Nilai: Rp {{ number_format($totalNilaiMasuk ?? 0, 0, ',', '.') }}</div>
         </td>
         <td>
             <div class="label">Total Keluar (-)</div>
             <div class="val" style="color: #b30000;">-{{ number_format($totalKeluarPeriode) }} {{ $currentProduct?->unit ?: 'pcs' }}</div>
-            <div class="subval">Periode Terpilih</div>
+            <div class="subval">Nilai: Rp {{ number_format($totalNilaiKeluar ?? 0, 0, ',', '.') }}</div>
         </td>
         <td>
             <div class="label">Saldo Akhir Periode</div>
@@ -237,7 +237,15 @@
                 <td class="text-end fw-bold" style="color: #b30000;">{{ $m->qty_out > 0 ? '-' . number_format($m->qty_out) : '-' }}</td>
                 <td class="text-end fw-bold">{{ number_format($m->calculated_balance ?? $m->balance) }}</td>
                 <td class="text-end">Rp {{ number_format($m->unit_cost ?: $unitCost, 0, ',', '.') }}</td>
-                <td class="text-end">Rp {{ number_format($m->total_cost, 0, ',', '.') }}</td>
+                <td class="text-end" style="white-space: nowrap;">
+                    @if($m->qty_in > 0 && $m->qty_out == 0)
+                        <span class="fw-bold" style="color: #008000;">+Rp {{ number_format($m->total_cost, 0, ',', '.') }}</span>
+                    @elseif($m->qty_out > 0 && $m->qty_in == 0)
+                        <span class="fw-bold" style="color: #b30000;">-Rp {{ number_format($m->total_cost, 0, ',', '.') }}</span>
+                    @else
+                        Rp {{ number_format($m->total_cost, 0, ',', '.') }}
+                    @endif
+                </td>
                 <td class="text-end fw-bold">Rp {{ number_format($m->calculated_balance_value ?? $m->balance_value, 0, ',', '.') }}</td>
                 <td>{{ $m->notes ?: '-' }}</td>
             </tr>
@@ -254,7 +262,10 @@
             <td class="text-end" style="color: #b30000;">-{{ number_format($totalKeluarPeriode) }}</td>
             <td class="text-end">{{ number_format($saldoAkhirPeriode) }}</td>
             <td></td>
-            <td></td>
+            <td class="text-end" style="white-space: nowrap;">
+                <div style="color: #008000;">+Rp {{ number_format($totalNilaiMasuk ?? 0, 0, ',', '.') }}</div>
+                <div style="color: #b30000;">-Rp {{ number_format($totalNilaiKeluar ?? 0, 0, ',', '.') }}</div>
+            </td>
             <td class="text-end">Rp {{ number_format($totalValuasiSaldo, 0, ',', '.') }}</td>
             <td></td>
         </tr>
