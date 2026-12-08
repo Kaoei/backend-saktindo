@@ -105,11 +105,5 @@ class Master_customer extends Model
 
         return false;
     }
-
-    public function getIsBlockedForSoAttribute(): bool
-    {
-        // Blokir SO untuk customer dengan >= 3 invoice belum lunas dinonaktifkan sementara
-        return false;
-    }
 }
 

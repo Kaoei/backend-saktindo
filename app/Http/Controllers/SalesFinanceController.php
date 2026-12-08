@@ -182,36 +182,14 @@ class SalesFinanceController extends Controller
         $customerId = $data['customer_id'] ?? null;
         $customerName = $data['customer_name'] ?? null;
 
-        $unpaidInvoicesCount = 0;
-
-        if ($customerId) {
+        if ($customerId && empty($customerName)) {
             $customer = Master_customer::find($customerId);
-
             if ($customer) {
-                $unpaidInvoicesCount = $customer->unpaid_invoices_count;
-                if (empty($customerName)) {
-                    $customerName = $customer->nama_customer;
-                }
+                $customerName = $customer->nama_customer;
             }
-        } elseif ($customerName) {
-            $unpaidInvoicesCount = Invoice::query()
-                ->where('status', '!=', 'paid')
-                ->where(function ($q) {
-                    $q->where('outstanding_amount', '>', 0)
-                        ->orWhereNull('outstanding_amount');
-                })
-                ->where(function ($q) use ($customerName) {
-                    $q->whereHas('salesOrder', function ($soQ) use ($customerName) {
-                        $soQ->where('customer_name', $customerName);
-                    })->orWhereHas('salesOrders', function ($soQ) use ($customerName) {
-                        $soQ->where('customer_name', $customerName);
-                    });
-                })
-                ->count();
         }
 
         $data['customer_name'] = $customerName ?: ($data['customer_name'] ?? 'Customer General');
-        $isWalkIn = $request->boolean('is_walk_in') || Master_customer::isWalkInCustomerName($data['customer_name']);
 
         if (empty($data['customer_po_number'])) {
             $data['customer_po_number'] = 'PO-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -5));
@@ -4328,9 +4306,6 @@ private function findActiveMergedInvoice(
 
                     $c->unpaid_count =
                         $c->unpaid_invoices_count;
-
-                    $c->is_blocked =
-                        $c->is_blocked_for_so;
 
                     return $c;
                 }

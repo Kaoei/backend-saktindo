@@ -266,7 +266,6 @@ class DashboardController extends Controller
                     'phone' => $customerPhone,
                     'unpaid_count' => 0,
                     'total_outstanding' => 0,
-                    'is_blocked' => false,
                     'invoices' => collect([]),
                 ];
             }
@@ -277,7 +276,6 @@ class DashboardController extends Controller
         }
 
         return collect($clientsMap)->map(function ($c) {
-            $c['is_blocked'] = false;
             return (object) $c;
         })->sortByDesc('unpaid_count')->values();
     }
@@ -296,15 +294,13 @@ class DashboardController extends Controller
         return response()->json([
             'results' => $customers->map(function ($c) {
                 $unpaidCount = $c->unpaid_invoices_count;
-                $isBlocked = $c->is_blocked_for_so;
-                $badge = $unpaidCount > 0 ? " [{$unpaidCount} Tagihan Belum Lunas" . ($isBlocked ? ' - DIBLOKIR' : '') . "]" : '';
+                $badge = $unpaidCount > 0 ? " [{$unpaidCount} Tagihan Belum Lunas]" : '';
 
                 return [
                     'id' => $c->id,
                     'text' => $c->nama_customer . ' (' . $c->id . ')' . $badge,
                     'termin' => $c->termin,
                     'unpaid_count' => $unpaidCount,
-                    'is_blocked' => $isBlocked,
                 ];
             })
         ]);

@@ -427,6 +427,7 @@ class WorkflowRoleSimulationTest extends TestCase
             ]);
         }
 
+        // Regular credit customer with 3 unpaid invoices is also allowed now that SO block is removed
         $respCredit = $this->actingAs($users['sales'])
             ->post(route('sales-finance.store'), [
                 'customer_id' => $creditCust->id,
@@ -441,7 +442,7 @@ class WorkflowRoleSimulationTest extends TestCase
                     'unit_price' => 20000,
                 ]],
             ]);
-        $respCredit->assertSessionHasErrors('customer_id');
+        $respCredit->assertSessionDoesntHaveErrors('customer_id');
     }
 
     public function test_nearby_store_so_created_with_invoice_status_auto_creates_invoice_and_warehouse_task(): void

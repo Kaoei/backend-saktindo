@@ -124,12 +124,11 @@
                     <div class="col-md-4 mb-3">
                         <label class="form-label">Customer Terdaftar</label>
                         <select name="customer_id" class="form-select" id="customer_select">
-                            <option value="" data-unpaid="0" data-blocked="0">Manual / belum terdaftar</option>
+                            <option value="" data-unpaid="0">Manual / belum terdaftar</option>
                             @foreach($customers as $customer)
                                 <option value="{{ $customer->id }}" 
                                         data-name="{{ $customer->nama_customer }}"
                                         data-unpaid="{{ $customer->unpaid_count ?? 0 }}"
-                                        data-blocked="0"
                                         @selected(old('customer_id', $order->customer_id) === $customer->id)>
                                     {{ $customer->nama_customer }}
                                     @if(($customer->unpaid_count ?? 0) > 0)
@@ -138,10 +137,6 @@
                                 </option>
                             @endforeach
                         </select>
-                        <div id="customer-block-alert" class="alert alert-danger py-2 px-3 mt-2 small" style="display: none;">
-                            <i class="feather icon-alert-octagon me-1"></i>
-                            <strong>Peringatan!</strong> Client ini memiliki <span id="customer-unpaid-badge">0</span> tagihan/invoice yang belum lunas. Pembuatan Sales Order baru <strong>DIBLOKIR</strong> sampai dilakukan pelunasan.
-                        </div>
                     </div>
                     <div class="col-md-4 mb-3">
                         <label class="form-label">Nama Customer</label>
@@ -1019,9 +1014,6 @@
             if (name && !$('input[name="customer_name"]').val()) {
                 $('input[name="customer_name"]').val(name);
             }
-
-            $('#customer-block-alert').slideUp(150);
-            $('button[type="submit"]').prop('disabled', false);
         });
 
         $('#is_walk_in_toggle').on('change', function() {
@@ -1030,8 +1022,6 @@
                 if (!$('#customer_name_input').val().trim()) {
                     $('#customer_name_input').val('CASH');
                 }
-                $('#customer-block-alert').slideUp(150);
-                $('button[type="submit"]').prop('disabled', false);
             }
         });
 

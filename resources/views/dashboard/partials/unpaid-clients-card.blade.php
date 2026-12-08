@@ -9,11 +9,11 @@
         </div>
         <div class="d-flex align-items-center gap-2">
             @php
-                $blockedCount = isset($unpaidClients) ? $unpaidClients->where('is_blocked', true)->count() : 0;
+                $unpaidClientCount = isset($unpaidClients) ? $unpaidClients->count() : 0;
                 $totalUnpaidSum = isset($unpaidClients) ? $unpaidClients->sum('total_outstanding') : 0;
             @endphp
-            <span class="badge bg-danger px-3 py-2 fs-6">
-                {{ $blockedCount }} Client Diblokir (&ge;3)
+            <span class="badge bg-info text-white px-3 py-2 fs-6">
+                {{ $unpaidClientCount }} Client Belum Lunas
             </span>
             <span class="badge bg-warning text-dark px-3 py-2 fs-6">
                 Total Piutang: Rp {{ number_format($totalUnpaidSum, 0, ',', '.') }}
@@ -30,13 +30,12 @@
                         <th>Kontak</th>
                         <th class="text-center">Jml Invoice Belum Lunas</th>
                         <th class="text-end">Total Sisa Tagihan</th>
-                        <th class="text-center">Status Pembuatan SO</th>
                         <th class="text-center">Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
                     @forelse($unpaidClients ?? [] as $index => $client)
-                        <tr class="{{ $client->is_blocked ? 'table-danger-subtle' : '' }}">
+                        <tr>
                             <td class="text-center fw-bold">{{ $index + 1 }}</td>
                             <td>
                                 <div class="fw-bold text-dark">{{ $client->customer_name }}</div>
@@ -51,29 +50,12 @@
                                 </div>
                             </td>
                             <td class="text-center">
-                                @if($client->is_blocked)
-                                    <span class="badge bg-danger rounded-pill px-3 py-1">
-                                        <i class="feather icon-alert-octagon me-1"></i> {{ $client->unpaid_count }} Tagihan
-                                    </span>
-                                @else
-                                    <span class="badge bg-warning text-dark rounded-pill px-3 py-1">
-                                        {{ $client->unpaid_count }} Tagihan
-                                    </span>
-                                @endif
+                                <span class="badge bg-warning text-dark rounded-pill px-3 py-1">
+                                    {{ $client->unpaid_count }} Tagihan
+                                </span>
                             </td>
                             <td class="text-end fw-bold text-danger">
                                 Rp {{ number_format($client->total_outstanding, 0, ',', '.') }}
-                            </td>
-                            <td class="text-center">
-                                @if($client->is_blocked)
-                                    <span class="badge bg-danger" title="Pembuatan SO ditolak oleh sistem sampai ada pelunasan">
-                                        <i class="feather icon-slash me-1"></i> DIBLOKIR SO
-                                    </span>
-                                @else
-                                    <span class="badge bg-success-subtle text-success border border-success">
-                                        <i class="feather icon-check me-1"></i> Diizinkan
-                                    </span>
-                                @endif
                             </td>
                             <td class="text-center">
                                 <button type="button" class="btn btn-sm btn-outline-primary btn-view-unpaid-invoices" 
@@ -81,7 +63,6 @@
                                         data-customer-email="{{ $client->email }}"
                                         data-unpaid-count="{{ $client->unpaid_count }}"
                                         data-total-outstanding="{{ number_format($client->total_outstanding, 0, ',', '.') }}"
-                                        data-is-blocked="{{ $client->is_blocked ? '1' : '0' }}"
                                         data-invoices='@json($client->invoices)'
                                         data-bs-toggle="modal"
                                         data-bs-target="#unpaidDetailModal"
@@ -93,7 +74,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="text-center text-muted py-4">
+                            <td colspan="6" class="text-center text-muted py-4">
                                 <i class="feather icon-check-circle text-success fs-4 d-block mb-1"></i>
                                 Tidak ada client yang memiliki tagihan belum lunas.
                             </td>

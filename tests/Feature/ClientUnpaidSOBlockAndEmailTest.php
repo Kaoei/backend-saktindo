@@ -85,7 +85,6 @@ test('client with less than 3 unpaid invoices can create new SO', function () {
     }
 
     expect($customer->unpaid_invoices_count)->toBe(2);
-    expect($customer->is_blocked_for_so)->toBeFalse();
 
     // Attempt to create new SO
     $response = $this->actingAs($this->user)->post(route('sales-finance.store'), [
@@ -154,9 +153,8 @@ test('client with 3 or more unpaid invoices is blocked from creating new SO', fu
     }
 
     expect($customer->unpaid_invoices_count)->toBe(3);
-    expect($customer->is_blocked_for_so)->toBeFalse();
 
-    // Attempt to create new SO — blocking is disabled, so SO should succeed
+    // Attempt to create new SO — blocking has been removed, so SO should succeed
     $response = $this->actingAs($this->user)->post(route('sales-finance.store'), [
         'customer_id' => $customer->id,
         'customer_name' => $customer->nama_customer,
