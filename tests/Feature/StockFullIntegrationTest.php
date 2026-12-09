@@ -203,14 +203,15 @@ class StockFullIntegrationTest extends TestCase
         $this->delete(route('outbound.destroy', $out->id))->assertRedirect();
         $this->assertThreeWayStockSynced($sp, 80, 'after outbound.destroy reversal');
 
-        // 8. Delete rack B GudangProduct (10 pcs) -> total drops to 70 across ALL tables!
+        // 8. Delete rack B GudangProduct (5 pcs remaining after step 5 reduction) -> total drops to 75 across ALL tables!
         $gpB = GudangProduct::where('supplier_product_id', $sp->id)->where('rack_id', $rackB->rak_kode)->firstOrFail();
+        $this->assertEquals(5, (int) $gpB->qty);
         $this->delete(route('gudang-product.destroy', $gpB->id))->assertRedirect(route('gudang-product.index'));
-        $this->assertThreeWayStockSynced($sp, 70, 'after gudang-product.destroy');
+        $this->assertThreeWayStockSynced($sp, 75, 'after gudang-product.destroy');
 
         // 9. Running reconcileAllStock() MUST NOT double stock or create bogus Auto Reconcile rows
         StockSyncService::reconcileAllStock();
-        $this->assertThreeWayStockSynced($sp, 70, 'after reconcileAllStock');
+        $this->assertThreeWayStockSynced($sp, 75, 'after reconcileAllStock');
     }
 
     public function test_stock_card_clamped_saldo_akhir_matches_physical_stock_and_reconcile_fixes_drift(): void
