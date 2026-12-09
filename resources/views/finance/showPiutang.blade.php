@@ -265,10 +265,16 @@
                 </a>
 
                 @if($invoice->status != 'paid' && $invoice->status != 'cancelled')
-                    <a href="{{ route('finance.payment.form', $invoice->id) }}"
-                       class="btn btn-success w-100 mb-2">
-                        <i class="feather icon-check-circle me-1"></i> Pelunasan Piutang
-                    </a>
+                    @if(auth()->user()?->canConfirmPayment())
+                        <a href="{{ route('finance.payment.form', $invoice->id) }}"
+                           class="btn btn-success w-100 mb-2">
+                            <i class="feather icon-check-circle me-1"></i> Konfirmasi Pelunasan Piutang
+                        </a>
+                    @else
+                        <div class="alert alert-warning small py-2 mb-2">
+                            <i class="feather icon-clock me-1"></i> Menunggu konfirmasi metode pembayaran dari Finance.
+                        </div>
+                    @endif
                     <button type="button" class="btn btn-primary w-100" data-bs-toggle="modal" data-bs-target="#sendInvoiceEmailModal" data-toggle="modal" data-target="#sendInvoiceEmailModal">
                         <i class="feather icon-mail me-1"></i> Kirim Tagihan by Email
                     </button>

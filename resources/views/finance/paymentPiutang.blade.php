@@ -17,7 +17,7 @@
                 <small class="text-muted">Input pembayaran customer untuk invoice ini</small>
             </div>
 
-            <form action="{{ route('finance.payment.store', $invoice->id) }}" method="POST">
+            <form id="payment-piutang-form" action="{{ route('finance.payment.store', $invoice->id) }}" method="POST">
                 @csrf
 
                 <div class="card-body">
@@ -41,17 +41,20 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Metode Pembayaran</label>
+                        <label for="payment-method-select" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
                         <select name="method"
                                 id="payment-method-select"
-                                class="form-select @error('method') is-invalid @enderror" required>
-                            <option value="">Pilih Metode</option>
-                            <option value="cash" {{ old('method') == 'cash' ? 'selected' : '' }}>Cash</option>
-                            <option value="transfer_bank" {{ old('method', 'transfer_bank') == 'transfer_bank' ? 'selected' : '' }}>Transfer Bank</option>
+                                class="form-select @error('method') is-invalid @enderror @error('payment_method') is-invalid @enderror" required>
+                            <option value="" {{ old('method') == '' ? 'selected' : '' }}>-- Pilih Metode Pembayaran --</option>
+                            <option value="cash" {{ old('method') == 'cash' ? 'selected' : '' }}>Tunai / Cash</option>
+                            <option value="transfer_bank" {{ old('method') == 'transfer_bank' ? 'selected' : '' }}>Transfer Bank</option>
                             <option value="qris" {{ old('method') == 'qris' ? 'selected' : '' }}>QRIS</option>
                             <option value="giro" {{ old('method') == 'giro' ? 'selected' : '' }}>Giro</option>
                         </select>
                         @error('method')
+                            <div class="invalid-feedback">{{ $message }}</div>
+                        @enderror
+                        @error('payment_method')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
                     </div>
@@ -91,14 +94,21 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Rekening Penerimaan</label>
+                        <label for="payment-receiving-account" class="form-label fw-semibold">Kas / Rekening Penerimaan <span class="text-danger">*</span></label>
                         <select name="receiving_account"
-                                class="form-select @error('receiving_account') is-invalid @enderror">
-                            <option value="">Pilih Rekening</option>
-                            <option value="bca_sjb" {{ old('receiving_account') == 'bca_sjb' ? 'selected' : '' }}>BCA SJB</option>
-                            <option value="mandiri_sjb" {{ old('receiving_account') == 'mandiri_sjb' ? 'selected' : '' }}>Mandiri SJB</option>
-                            <option value="bca_js" {{ old('receiving_account') == 'bca_js' ? 'selected' : '' }}>BCA JS</option>
-                            <option value="mandiri_js" {{ old('receiving_account') == 'mandiri_js' ? 'selected' : '' }}>Mandiri JS</option>
+                                id="payment-receiving-account"
+                                class="form-select @error('receiving_account') is-invalid @enderror" required>
+                            <option value="">-- Pilih Kas / Rekening Penerimaan --</option>
+                            <optgroup label="Kas / Tunai">
+                                <option value="js" {{ old('receiving_account') == 'js' ? 'selected' : '' }}>Kas / Tunai JS</option>
+                                <option value="sjb" {{ old('receiving_account') == 'sjb' ? 'selected' : '' }}>Kas / Tunai SJB</option>
+                            </optgroup>
+                            <optgroup label="Rekening Bank">
+                                <option value="bca_sjb" {{ old('receiving_account') == 'bca_sjb' ? 'selected' : '' }}>BCA SJB</option>
+                                <option value="mandiri_sjb" {{ old('receiving_account') == 'mandiri_sjb' ? 'selected' : '' }}>Mandiri SJB</option>
+                                <option value="bca_js" {{ old('receiving_account') == 'bca_js' ? 'selected' : '' }}>BCA JS</option>
+                                <option value="mandiri_js" {{ old('receiving_account') == 'mandiri_js' ? 'selected' : '' }}>Mandiri JS</option>
+                            </optgroup>
                         </select>
                         @error('receiving_account')
                             <div class="invalid-feedback">{{ $message }}</div>
@@ -155,8 +165,9 @@
                     </a>
 
                     <button type="submit"
+                            id="btn-submit-payment-piutang"
                             class="btn btn-success">
-                        Simpan Pembayaran
+                        Konfirmasi &amp; Simpan Pembayaran
                     </button>
                 </div>
 
@@ -250,17 +261,27 @@
 @push('scripts')
 <script>
 $(function() {
+    const invoiceTaxType = @json($invoice->tax_type ?? 'sjb_non_pajak');
+
     function toggleGiro() {
-        if ($('#payment-method-select').val() === 'giro') {
+        const method = $('#payment-method-select').val();
+        if (method === 'giro') {
             $('#giro-detail-box').slideDown(200);
             $('#giro-bank, #giro-number, #giro-due-date').prop('required', true);
         } else {
             $('#giro-detail-box').slideUp(200);
             $('#giro-bank, #giro-number, #giro-due-date').prop('required', false);
         }
+
+        if (method === 'cash' && !$('#payment-receiving-account').val()) {
+            $('#payment-receiving-account').val(invoiceTaxType === 'js' ? 'js' : 'sjb');
+        }
     }
 
     $('#payment-method-select').on('change', toggleGiro);
+    $('#payment-piutang-form').on('submit', function() {
+        $('#btn-submit-payment-piutang').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
+    });
 });
 </script>
 @endpush

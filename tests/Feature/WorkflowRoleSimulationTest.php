@@ -343,21 +343,46 @@ class WorkflowRoleSimulationTest extends TestCase
             ]);
         $respCash->assertSessionDoesntHaveErrors('customer_id');
 
-        // Generating Invoice for Walk-In / CASH must auto-settle (paid) with InvoicePayment
+        // Generating Invoice for Walk-In / CASH must stay outstanding until Finance confirms payment method
         $walkInSo = SalesOrder::where('customer_name', 'CASH')->latest('id')->firstOrFail();
-        $this->actingAs($users['sales'])
-            ->post(route('sales-finance.invoice.generate', $walkInSo), [
-                'tax_type' => 'sjb_non_pajak',
-                'invoice_date' => now()->toDateString(),
-            ])
-            ->assertRedirect(route('sales-finance.show', $walkInSo));
-
-        $walkInSo->refresh();
         $walkInInvoice = Invoice::findOrFail($walkInSo->invoice_id);
+        $this->assertEquals('outstanding', $walkInInvoice->status);
+        $this->assertEquals(0.0, (float) $walkInInvoice->paid_amount);
+        $this->assertEquals(20000.0, (float) $walkInInvoice->outstanding_amount);
+        $this->assertMatchesRegularExpression('/^C-\d{4}-\d{2}-\d{4}$/', $walkInInvoice->invoice_number);
+        $this->assertDatabaseMissing('invoice_payments', [
+            'invoice_id' => $walkInInvoice->id,
+        ]);
+
+        // Sales cannot confirm payment directly
+        $this->actingAs($users['sales'])
+            ->post(route('finance.payment.store', $walkInInvoice->id), [
+                'type' => 'ar',
+                'id' => $walkInInvoice->id,
+                'payment_date' => now()->toDateString(),
+                'method' => 'cash',
+                'receiving_account' => 'sjb',
+                'amount' => 20000,
+            ])
+            ->assertStatus(403);
+
+        // Finance confirms payment method via dropdown -> Invoice becomes paid
+        $this->actingAs($users['finance'])
+            ->post(route('finance.payment.store', $walkInInvoice->id), [
+                'type' => 'ar',
+                'id' => $walkInInvoice->id,
+                'payment_date' => now()->toDateString(),
+                'method' => 'cash',
+                'receiving_account' => 'sjb',
+                'amount' => 20000,
+                'notes' => 'Konfirmasi pembayaran tunai oleh Finance',
+            ])
+            ->assertRedirect();
+
+        $walkInInvoice->refresh();
         $this->assertEquals('paid', $walkInInvoice->status);
         $this->assertEquals(20000.0, (float) $walkInInvoice->paid_amount);
         $this->assertEquals(0.0, (float) $walkInInvoice->outstanding_amount);
-        $this->assertMatchesRegularExpression('/^C-\d{4}-\d{2}-\d{4}$/', $walkInInvoice->invoice_number);
         $this->assertDatabaseHas('invoice_payments', [
             'invoice_id' => $walkInInvoice->id,
             'method' => 'cash',

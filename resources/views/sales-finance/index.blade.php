@@ -1014,11 +1014,31 @@
 
                                             /
 
-                                            {{
-                                                ucfirst(
-                                                    $normalInvoice->status
-                                                )
-                                            }}
+                                            <span class="{{ $normalInvoice->status === 'paid' ? 'text-success fw-semibold' : ($normalInvoice->status === 'outstanding' ? 'text-warning-emphasis fw-semibold' : '') }}">
+                                                {{
+                                                    ucfirst(
+                                                        $normalInvoice->status
+                                                    )
+                                                }}
+                                            </span>
+                                            @php
+                                                $latestPayMethod = $normalInvoice->payments?->last()?->method;
+                                                $payMethodLabels = [
+                                                    'cash' => 'Cash',
+                                                    'transfer_bank' => 'Transfer Bank',
+                                                    'qris' => 'QRIS',
+                                                    'giro' => 'Giro',
+                                                ];
+                                            @endphp
+                                            @if($normalInvoice->status === 'paid' && $latestPayMethod)
+                                                <span class="badge bg-light text-success border ms-1" style="font-size: 10px;">
+                                                    {{ $payMethodLabels[$latestPayMethod] ?? strtoupper(str_replace('_', ' ', $latestPayMethod)) }}
+                                                </span>
+                                            @elseif($normalInvoice->status !== 'paid' && $normalInvoice->status !== 'cancelled' && (float) $normalInvoice->outstanding_amount > 0 && !auth()->user()?->canConfirmPayment())
+                                                <div class="text-warning-emphasis" style="font-size: 11px;">
+                                                    Menunggu konfirmasi Finance
+                                                </div>
+                                            @endif
 
                                         </div>
 
@@ -1077,38 +1097,69 @@
 
                                 <td class="align-middle text-end">
 
-                                    <a
-                                        href="{{ route('sales-finance.show', $order) }}"
-                                        class="text-primary"
-                                        title="Detail"
-                                    >
-
-                                        <i class="feather icon-eye f-16 text-primary"></i>
-
-                                    </a>
-
-
                                     @php
-                                        $isOrderInvoiced = in_array($order->order_status, ['invoiced', 'completed'], true) || !empty($order->invoice_id);
-                                        $isSuperAdminUser = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
-                                        $canEditThisOrder = $isOrderInvoiced
-                                            ? $isSuperAdminUser
-                                            : (bool) auth()->user()?->hasPermission('sales_finance.edit');
+                                        $canQuickConfirmPayment = $invoice
+                                            && auth()->user()?->canConfirmPayment()
+                                            && $invoice->status !== 'paid'
+                                            && $invoice->status !== 'cancelled'
+                                            && empty($invoice->merged_into_invoice_id)
+                                            && (float) $invoice->outstanding_amount > 0;
                                     @endphp
 
-                                    @if($canEditThisOrder)
+                                    <div class="d-inline-flex align-items-center justify-content-end gap-2">
+                                        @if($canQuickConfirmPayment)
+                                            <button
+                                                type="button"
+                                                class="btn btn-sm btn-success text-white fw-semibold btn-sf-confirm-payment"
+                                                data-id="{{ $invoice->id }}"
+                                                data-number="{{ $invoice->invoice_number }}"
+                                                data-customer="{{ $order->customer_name ?? '-' }}"
+                                                data-tax-type="{{ $invoice->tax_type }}"
+                                                data-outstanding="{{ (float) $invoice->outstanding_amount }}"
+                                                data-action="{{ route('finance.payment.store', $invoice->id) }}"
+                                                data-bs-toggle="modal"
+                                                data-bs-target="#sfConfirmPaymentModal"
+                                                data-toggle="modal"
+                                                data-target="#sfConfirmPaymentModal"
+                                                title="Konfirmasi Pembayaran Finance"
+                                            >
+                                                <i class="feather icon-check-circle me-1"></i>Konfirmasi Bayar
+                                            </button>
+                                        @endif
 
                                         <a
-                                            href="{{ route('sales-finance.edit', $order) }}"
-                                            class="text-success ms-2"
-                                            title="Edit"
+                                            href="{{ route('sales-finance.show', $order) }}"
+                                            class="text-primary"
+                                            title="Detail"
                                         >
 
-                                            <i class="feather icon-edit f-16 text-success"></i>
+                                            <i class="feather icon-eye f-16 text-primary"></i>
 
                                         </a>
 
-                                    @endif
+
+                                        @php
+                                            $isOrderInvoiced = in_array($order->order_status, ['invoiced', 'completed'], true) || !empty($order->invoice_id);
+                                            $isSuperAdminUser = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
+                                            $canEditThisOrder = $isOrderInvoiced
+                                                ? $isSuperAdminUser
+                                                : (bool) auth()->user()?->hasPermission('sales_finance.edit');
+                                        @endphp
+
+                                        @if($canEditThisOrder)
+
+                                            <a
+                                                href="{{ route('sales-finance.edit', $order) }}"
+                                                class="text-success"
+                                                title="Edit"
+                                            >
+
+                                                <i class="feather icon-edit f-16 text-success"></i>
+
+                                            </a>
+
+                                        @endif
+                                    </div>
 
                                 </td>
 
@@ -1258,6 +1309,121 @@
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
                 <button type="submit" class="btn btn-success fw-semibold">
                     <i class="feather icon-check-circle me-1"></i> Gabung Menjadi 1 Invoice Nearby
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
+
+@if(auth()->user()?->canConfirmPayment())
+<!-- Modal Konfirmasi Pembayaran Finance -->
+<div class="modal fade" id="sfConfirmPaymentModal" tabindex="-1" aria-labelledby="sfConfirmPaymentModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form id="sfConfirmPaymentForm" action="" method="POST" class="modal-content">
+            @csrf
+            <input type="hidden" name="type" value="ar">
+            <input type="hidden" name="id" id="sf-modal-invoice-id" value="">
+            <div class="modal-header bg-success text-white">
+                <h5 class="modal-title text-white fw-semibold" id="sfConfirmPaymentModalLabel">
+                    <i class="feather icon-check-circle me-1"></i> Konfirmasi Pembayaran Finance
+                </h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row g-2 mb-3 pb-2 border-bottom">
+                    <div class="col-6">
+                        <div class="small text-muted">No. Invoice</div>
+                        <div class="fw-bold text-dark" id="sf-modal-invoice-number">-</div>
+                    </div>
+                    <div class="col-6">
+                        <div class="small text-muted">Customer</div>
+                        <div class="fw-bold text-dark" id="sf-modal-customer-name">-</div>
+                    </div>
+                    <div class="col-12 mt-2">
+                        <div class="small text-muted">Sisa Tagihan (Outstanding)</div>
+                        <div class="fs-5 fw-bold text-danger" id="sf-modal-outstanding-display">Rp 0</div>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="sf-modal-payment-date" class="form-label fw-semibold">Tanggal Pembayaran <span class="text-danger">*</span></label>
+                    <input type="date" name="payment_date" id="sf-modal-payment-date" class="form-control" value="{{ date('Y-m-d') }}" required>
+                </div>
+
+                <div class="mb-3">
+                    <label for="sf-modal-payment-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
+                    <select name="method" id="sf-modal-payment-method" class="form-select" required>
+                        <option value="">-- Pilih Metode Pembayaran --</option>
+                        <option value="cash">Tunai / Cash</option>
+                        <option value="transfer_bank">Transfer Bank</option>
+                        <option value="qris">QRIS</option>
+                        <option value="giro">Giro / Cheque</option>
+                    </select>
+                </div>
+
+                <div id="sf-modal-giro-fields" class="card bg-light border p-3 mb-3" style="display: none;">
+                    <div class="fw-bold text-primary small mb-2">Detail Warkat Giro</div>
+                    <div class="row g-2">
+                        <div class="col-md-6">
+                            <label for="sf-modal-giro-bank" class="form-label small fw-semibold">Nama Bank <span class="text-danger">*</span></label>
+                            <input type="text" name="bank_name" id="sf-modal-giro-bank" class="form-control form-control-sm" placeholder="Contoh: BCA / Mandiri">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sf-modal-giro-number" class="form-label small fw-semibold">No. Bilyet Giro <span class="text-danger">*</span></label>
+                            <input type="text" name="giro_number" id="sf-modal-giro-number" class="form-control form-control-sm" placeholder="Nomor Bilyet Giro">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sf-modal-giro-due-date" class="form-label small fw-semibold">Tgl Jatuh Tempo Giro <span class="text-danger">*</span></label>
+                            <input type="date" name="giro_due_date" id="sf-modal-giro-due-date" class="form-control form-control-sm" value="{{ date('Y-m-d', strtotime('+30 days')) }}">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="sf-modal-giro-status" class="form-label small fw-semibold">Status Giro</label>
+                            <select name="giro_status" id="sf-modal-giro-status" class="form-select form-select-sm">
+                                <option value="pending">Pending (Menunggu Jatuh Tempo)</option>
+                                <option value="cleared">Cleared (Langsung Cair)</option>
+                                <option value="rejected">Rejected (Ditolak)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label for="sf-modal-receiving-account" class="form-label fw-semibold">Kas / Rekening Penerimaan <span class="text-danger">*</span></label>
+                    <select name="receiving_account" id="sf-modal-receiving-account" class="form-select" required>
+                        <option value="">-- Pilih Kas / Rekening Penerimaan --</option>
+                        <optgroup label="Kas / Tunai">
+                            <option value="js">Kas / Tunai JS</option>
+                            <option value="sjb">Kas / Tunai SJB</option>
+                        </optgroup>
+                        <optgroup label="Rekening Bank">
+                            <option value="bca_sjb">BCA SJB</option>
+                            <option value="mandiri_sjb">Mandiri SJB</option>
+                            <option value="bca_js">BCA JS</option>
+                            <option value="mandiri_js">Mandiri JS</option>
+                        </optgroup>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label for="sf-modal-payment-amount" class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                    <input type="number" name="amount" id="sf-modal-payment-amount" class="form-control" min="0.01" step="0.01" required>
+                </div>
+
+                <div class="mb-3">
+                    <label for="sf-modal-reference" class="form-label fw-semibold">Nomor Referensi (Opsional)</label>
+                    <input type="text" name="reference_number" id="sf-modal-reference" class="form-control" placeholder="Contoh: No. Transfer / Bukti Setor">
+                </div>
+
+                <div class="mb-0">
+                    <label for="sf-modal-notes" class="form-label fw-semibold">Catatan (Opsional)</label>
+                    <textarea name="notes" id="sf-modal-notes" class="form-control" rows="2" placeholder="Catatan konfirmasi Finance"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" id="btn-submit-sf-confirm-payment" class="btn btn-success fw-semibold">
+                    <i class="feather icon-check me-1"></i> Konfirmasi Pembayaran
                 </button>
             </div>
         </form>
@@ -1442,6 +1608,60 @@
         $('#formTransferMergeJsToSjb').on('submit', function () {
             const $btn = $('#btn-submit-transfer-merge-sjb');
             $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
+        });
+
+        // Modal Konfirmasi Pembayaran Finance langsung dari daftar Invoice JS / SJB / Nearby
+        let sfActiveTaxType = 'sjb_non_pajak';
+
+        function toggleSfPaymentGiro() {
+            const method = $('#sf-modal-payment-method').val();
+            if (method === 'giro') {
+                $('#sf-modal-giro-fields').slideDown(200);
+                $('#sf-modal-giro-bank, #sf-modal-giro-number, #sf-modal-giro-due-date').prop('required', true);
+            } else {
+                $('#sf-modal-giro-fields').slideUp(200);
+                $('#sf-modal-giro-bank, #sf-modal-giro-number, #sf-modal-giro-due-date').prop('required', false);
+            }
+
+            if (method === 'cash' && !$('#sf-modal-receiving-account').val()) {
+                $('#sf-modal-receiving-account').val(sfActiveTaxType === 'js' ? 'js' : 'sjb');
+            }
+        }
+
+        $('#sf-modal-payment-method').on('change', toggleSfPaymentGiro);
+
+        $('#sfConfirmPaymentForm').on('submit', function () {
+            $('#btn-submit-sf-confirm-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
+        });
+
+        $(document).on('click', '.btn-sf-confirm-payment', function (e) {
+            e.preventDefault();
+            const $btn = $(this);
+            const action = $btn.data('action');
+            const id = $btn.data('id');
+            const number = $btn.data('number') || '-';
+            const customer = $btn.data('customer') || '-';
+            const outstanding = parseFloat($btn.data('outstanding')) || 0;
+            sfActiveTaxType = String($btn.data('tax-type') || 'sjb_non_pajak');
+
+            $('#sfConfirmPaymentForm').attr('action', action);
+            $('#sf-modal-invoice-id').val(id);
+            $('#sf-modal-invoice-number').text(number);
+            $('#sf-modal-customer-name').text(customer);
+            $('#sf-modal-outstanding-display').text(formatRupiah(outstanding));
+            $('#sf-modal-payment-amount').val(outstanding).attr('max', outstanding);
+            $('#sf-modal-payment-method').val('');
+            $('#sf-modal-receiving-account').val('');
+            $('#sf-modal-reference').val('');
+            $('#sf-modal-notes').val('');
+            $('#btn-submit-sf-confirm-payment').prop('disabled', false).html('<i class="feather icon-check me-1"></i> Konfirmasi Pembayaran');
+            toggleSfPaymentGiro();
+
+            if (typeof $.fn.modal !== 'undefined') {
+                $('#sfConfirmPaymentModal').modal('show');
+            } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                new bootstrap.Modal(document.getElementById('sfConfirmPaymentModal')).show();
+            }
         });
 
     });

@@ -947,7 +947,9 @@
 
             @elseif((float) $invoice->outstanding_amount > 0)
 
+                @if(auth()->user()?->canConfirmPayment())
                 <form
+                    id="so-payment-form"
                     method="POST"
                     action="{{ route('invoices.payments.store', $invoice) }}"
                     class="card"
@@ -956,17 +958,18 @@
                     @csrf
 
                     <div class="card-header">
-                        <h5 class="mb-0">Pelunasan Invoice</h5>
+                        <h5 class="mb-0">Konfirmasi Pelunasan Invoice (Finance)</h5>
                     </div>
 
                     <div class="card-body">
 
                         <div class="mb-3">
-                            <label class="form-label">Tanggal Bayar</label>
+                            <label for="so-payment-date" class="form-label">Tanggal Bayar</label>
 
                             <input
                                 type="date"
                                 name="payment_date"
+                                id="so-payment-date"
                                 class="form-control"
                                 value="{{ now()->toDateString() }}"
                                 required
@@ -975,14 +978,16 @@
 
                         <div class="mb-3">
 
-                            <label class="form-label">Metode</label>
+                            <label for="so-payment-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
 
                             <select
                                 name="method"
                                 id="so-payment-method"
                                 class="form-select"
+                                required
                             >
-                                <option value="cash">Cash</option>
+                                <option value="">-- Pilih Metode Pembayaran --</option>
+                                <option value="cash">Tunai / Cash</option>
                                 <option value="transfer_bank">Transfer Bank</option>
                                 <option value="qris">QRIS</option>
                                 <option value="giro">Giro</option>
@@ -1073,18 +1078,27 @@
 
                         <div class="mb-3">
 
-                            <label class="form-label">
-                                Rekening Penerimaan
+                            <label for="so-receiving-account" class="form-label fw-semibold">
+                                Kas / Rekening Penerimaan <span class="text-danger">*</span>
                             </label>
 
                             <select
                                 name="receiving_account"
+                                id="so-receiving-account"
                                 class="form-select"
+                                required
                             >
-                                <option value="bca_sjb">BCA SJB</option>
-                                <option value="mandiri_sjb">Mandiri SJB</option>
-                                <option value="bca_js">BCA JS</option>
-                                <option value="mandiri_js">Mandiri JS</option>
+                                <option value="">-- Pilih Kas / Rekening Penerimaan --</option>
+                                <optgroup label="Kas / Tunai">
+                                    <option value="js">Kas / Tunai JS</option>
+                                    <option value="sjb">Kas / Tunai SJB</option>
+                                </optgroup>
+                                <optgroup label="Rekening Bank">
+                                    <option value="bca_sjb">BCA SJB</option>
+                                    <option value="mandiri_sjb">Mandiri SJB</option>
+                                    <option value="bca_js">BCA JS</option>
+                                    <option value="mandiri_js">Mandiri JS</option>
+                                </optgroup>
                             </select>
 
                         </div>
@@ -1121,14 +1135,28 @@
 
                         <button
                             type="submit"
-                            class="btn btn-success w-100"
+                            id="btn-submit-so-payment"
+                            class="btn btn-success w-100 fw-semibold"
                         >
-                            Simpan Pembayaran
+                            Konfirmasi &amp; Simpan Pembayaran
                         </button>
 
                     </div>
 
                 </form>
+                @else
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0">Konfirmasi Pembayaran</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="alert alert-warning mb-0 small">
+                            <i class="feather icon-clock me-1"></i>
+                            Invoice ini berstatus <strong>Outstanding</strong> dan menunggu konfirmasi metode pembayaran oleh tim <strong>Finance</strong>.
+                        </div>
+                    </div>
+                </div>
+                @endif
 
             @endif
             @endif
@@ -1804,13 +1832,22 @@
 <script>
 $(function() {
     $('#so-payment-method').on('change', function() {
-        if ($(this).val() === 'giro') {
+        const method = $(this).val();
+        if (method === 'giro') {
             $('#so-giro-fields').slideDown(200);
             $('#so-giro-bank, #so-giro-number, #so-giro-due-date').prop('required', true);
         } else {
             $('#so-giro-fields').slideUp(200);
             $('#so-giro-bank, #so-giro-number, #so-giro-due-date').prop('required', false);
         }
+
+        if (method === 'cash' && !$('#so-receiving-account').val()) {
+            $('#so-receiving-account').val('{{ ($invoice?->tax_type ?? '') === 'js' ? 'js' : 'sjb' }}');
+        }
+    });
+
+    $('#so-payment-form').on('submit', function() {
+        $('#btn-submit-so-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
     });
 
     // Helper terbilang JS

@@ -151,19 +151,20 @@
                                                 <i class="feather icon-eye"></i>
                                             </a>
 
-                                            @if($invoice->status != 'paid' && $invoice->outstanding_amount > 0)
+                                            @if($invoice->status != 'paid' && $invoice->outstanding_amount > 0 && auth()->user()?->canConfirmPayment())
                                                 <button type="button" class="btn btn-sm btn-success btn-pay text-white"
                                                     data-id="{{ $invoice->id }}"
                                                     data-number="{{ $invoice->invoice_number }}"
                                                     data-customer="{{ $invoice->salesOrder->customer_name ?? '-' }}"
+                                                    data-tax-type="{{ $invoice->tax_type }}"
                                                     data-outstanding="{{ $invoice->outstanding_amount }}"
                                                     data-action="{{ route('finance.payment.store', $invoice->id) }}"
                                                     data-toggle="modal"
                                                     data-target="#paymentModal"
                                                     data-bs-toggle="modal"
                                                     data-bs-target="#paymentModal"
-                                                    title="Pelunasan Piutang">
-                                                    <i class="feather icon-credit-card me-1"></i>Pelunasan
+                                                    title="Konfirmasi Pelunasan Piutang">
+                                                    <i class="feather icon-credit-card me-1"></i>Konfirmasi Pelunasan
                                                 </button>
                                             @endif
                                         </div>
@@ -206,10 +207,11 @@
                     <input type="date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label">Metode Pembayaran <span class="text-danger">*</span></label>
+                    <label for="modal-payment-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
                     <select name="method" id="modal-payment-method" class="form-select" required>
-                        <option value="transfer_bank">Transfer Bank</option>
+                        <option value="">-- Pilih Metode Pembayaran --</option>
                         <option value="cash">Tunai / Cash</option>
+                        <option value="transfer_bank">Transfer Bank</option>
                         <option value="qris">QRIS</option>
                         <option value="giro">Giro / Cheque</option>
                     </select>
@@ -246,12 +248,19 @@
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label">Rekening Penerimaan <span class="text-danger">*</span></label>
-                    <select name="receiving_account" class="form-select" required>
-                        <option value="bca_sjb">BCA SJB</option>
-                        <option value="mandiri_sjb">Mandiri SJB</option>
-                        <option value="bca_js">BCA JS</option>
-                        <option value="mandiri_js">Mandiri JS</option>
+                    <label for="modal-receiving-account" class="form-label fw-semibold">Kas / Rekening Penerimaan <span class="text-danger">*</span></label>
+                    <select name="receiving_account" id="modal-receiving-account" class="form-select" required>
+                        <option value="">-- Pilih Kas / Rekening Penerimaan --</option>
+                        <optgroup label="Kas / Tunai">
+                            <option value="js">Kas / Tunai JS</option>
+                            <option value="sjb">Kas / Tunai SJB</option>
+                        </optgroup>
+                        <optgroup label="Rekening Bank">
+                            <option value="bca_sjb">BCA SJB</option>
+                            <option value="mandiri_sjb">Mandiri SJB</option>
+                            <option value="bca_js">BCA JS</option>
+                            <option value="mandiri_js">Mandiri JS</option>
+                        </optgroup>
                     </select>
                 </div>
                 <div class="mb-3">
@@ -269,7 +278,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">Batal</button>
-                <button type="submit" class="btn btn-success">Simpan Pelunasan</button>
+                <button type="submit" id="btn-submit-receivable-payment" class="btn btn-success fw-semibold">Konfirmasi &amp; Simpan Pelunasan</button>
             </div>
         </form>
     </div>
@@ -296,17 +305,27 @@ $(function () {
         ]
     });
 
+    let activeTaxType = 'sjb_non_pajak';
+
     function toggleGiroFields() {
-        if ($('#modal-payment-method').val() === 'giro') {
+        const method = $('#modal-payment-method').val();
+        if (method === 'giro') {
             $('#modal-giro-fields').slideDown(200);
             $('#modal-giro-bank, #modal-giro-number, #modal-giro-due-date').prop('required', true);
         } else {
             $('#modal-giro-fields').slideUp(200);
             $('#modal-giro-bank, #modal-giro-number, #modal-giro-due-date').prop('required', false);
         }
+        if (method === 'cash' && !$('#modal-receiving-account').val()) {
+            $('#modal-receiving-account').val(activeTaxType === 'js' ? 'js' : 'sjb');
+        }
     }
 
     $('#modal-payment-method').on('change', toggleGiroFields);
+
+    $('#paymentModalForm').on('submit', function () {
+        $('#btn-submit-receivable-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
+    });
 
     $(document).on('click', '.btn-pay', function (e) {
         e.preventDefault();
@@ -314,6 +333,7 @@ $(function () {
         const number = $(this).data('number');
         const customer = $(this).data('customer') || '-';
         const outstanding = parseFloat($(this).data('outstanding')) || 0;
+        activeTaxType = String($(this).data('tax-type') || 'sjb_non_pajak');
 
         $('#paymentModalForm').attr('action', action);
         $('#modal-invoice-number').val(number);
@@ -321,7 +341,9 @@ $(function () {
         $('#modal-invoice-outstanding-display').val('Rp ' + new Intl.NumberFormat('id-ID').format(outstanding));
         $('#modal-payment-amount').val(outstanding).attr('max', outstanding);
 
-        $('#modal-payment-method').val('transfer_bank');
+        $('#modal-payment-method').val('');
+        $('#modal-receiving-account').val('');
+        $('#btn-submit-receivable-payment').prop('disabled', false).text('Konfirmasi & Simpan Pelunasan');
         toggleGiroFields();
 
         if (typeof $.fn.modal !== 'undefined') {

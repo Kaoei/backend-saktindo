@@ -144,7 +144,7 @@
                         <div class="form-check form-switch mt-1">
                             <input class="form-check-input" type="checkbox" id="is_walk_in_toggle" name="is_walk_in" value="1" {{ old('is_walk_in') ? 'checked' : '' }}>
                             <label class="form-check-label small text-muted" for="is_walk_in_toggle">
-                                Customer Walk-In / Cash (tanpa batas piutang)
+                                Customer Walk-In / Cash (pelunasan dikonfirmasi Finance)
                             </label>
                         </div>
                     </div>

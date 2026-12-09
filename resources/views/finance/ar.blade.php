@@ -25,6 +25,17 @@
             </div>
         @endif
 
+        @if($errors->any())
+            <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
+                <ul class="mb-0 ps-3">
+                    @foreach($errors->all() as $err)
+                        <li>{{ $err }}</li>
+                    @endforeach
+                </ul>
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        @endif
+
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
@@ -45,9 +56,11 @@
                             <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'transfer_sjb']) }}" target="_blank">Per Transfer SJB</a></li>
                         </ul>
                     </div>
-                    <button type="button" id="btn-open-batch-payment" class="btn btn-sm btn-success text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#batchPaymentModal" data-toggle="modal" data-target="#batchPaymentModal" disabled>
-                        <i class="feather icon-check-square me-1"></i> Pelunasan Sekaligus (<span id="selected-ar-count">0</span>)
-                    </button>
+                    @if(auth()->user()?->canConfirmPayment())
+                        <button type="button" id="btn-open-batch-payment" class="btn btn-sm btn-success text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#batchPaymentModal" data-toggle="modal" data-target="#batchPaymentModal" disabled>
+                            <i class="feather icon-check-square me-1"></i> Pelunasan Sekaligus (<span id="selected-ar-count">0</span>)
+                        </button>
+                    @endif
                 </div>
                 <form method="GET" action="{{ route('finance.ar') }}" class="d-flex flex-wrap align-items-center gap-2">
                     <input type="text" name="search" value="{{ request('search') }}" class="form-control form-control-sm" style="width: 190px;" placeholder="Cari invoice / faktur / customer...">
@@ -102,8 +115,11 @@
                         <tbody>
                             @forelse($invoices as $invoice)
                                 @php
-                                    $canBatchPay = $invoice->status !== 'paid' && $invoice->status !== 'cancelled' && (float) $invoice->outstanding_amount > 0;
+                                    $canConfirm = (bool) auth()->user()?->canConfirmPayment();
+                                    $canBatchPay = $canConfirm && $invoice->status !== 'paid' && $invoice->status !== 'cancelled' && (float) $invoice->outstanding_amount > 0;
                                     $isNearbyOrder = ($invoice->salesOrder?->sales_type === 'nearby_store');
+                                    $isWalkInCustomer = \App\Models\Master_customer::isWalkInCustomerName($invoice->salesOrder?->customer_name)
+                                        || \App\Models\Master_customer::isWalkInCustomerName($invoice->salesOrder?->customer?->nama_customer);
                                     $entityLabel = $isNearbyOrder
                                         ? ($invoice->tax_type === 'sjb_pajak' ? 'NEARBY PAJAK' : 'NEARBY NON PAJAK')
                                         : strtoupper(str_replace('_', ' ', (string) $invoice->tax_type));
@@ -132,6 +148,9 @@
                                             </span>
                                             @if(($invoice->invoice_type ?? '') === 'gabungan')
                                                 <span class="badge bg-secondary" style="font-size: 9px;">GABUNGAN</span>
+                                            @endif
+                                            @if($isWalkInCustomer && $invoice->status !== 'paid' && $invoice->status !== 'cancelled')
+                                                <span class="badge bg-dark text-white" style="font-size: 9px;" title="Transaksi Walk-In / Cash menunggu konfirmasi metode pembayaran dari Finance">CASH / PERLU KONFIRMASI</span>
                                             @endif
                                             @if($invoice->is_revised)
                                                 <span
@@ -197,19 +216,22 @@
                                                 </a>
                                             @endif
                                             @if($invoice->status !== 'paid' && $invoice->status !== 'cancelled' && $invoice->outstanding_amount > 0)
-                                                <button type="button" class="btn btn-sm btn-success btn-pay text-white" 
-                                                        data-id="{{ $invoice->id }}" 
-                                                        data-number="{{ $invoice->invoice_number }}" 
-                                                        data-customer="{{ $invoice->salesOrder->customer_name ?? '-' }}"
-                                                        data-due-date="{{ $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('d/m/Y') : '-' }}"
-                                                        data-outstanding="{{ $invoice->outstanding_amount }}"
-                                                        data-action="{{ route('finance.payment.store', $invoice->id) }}"
-                                                        data-toggle="modal"
-                                                        data-target="#paymentModal"
-                                                        data-bs-toggle="modal" 
-                                                        data-bs-target="#paymentModal">
-                                                    Pelunasan
-                                                </button>
+                                                @if($canConfirm)
+                                                    <button type="button" class="btn btn-sm btn-success btn-pay text-white" 
+                                                            data-id="{{ $invoice->id }}" 
+                                                            data-number="{{ $invoice->invoice_number }}" 
+                                                            data-customer="{{ $invoice->salesOrder->customer_name ?? '-' }}"
+                                                            data-tax-type="{{ $invoice->tax_type }}"
+                                                            data-due-date="{{ $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('d/m/Y') : '-' }}"
+                                                            data-outstanding="{{ $invoice->outstanding_amount }}"
+                                                            data-action="{{ route('finance.payment.store', $invoice->id) }}"
+                                                            data-toggle="modal"
+                                                            data-target="#paymentModal"
+                                                            data-bs-toggle="modal" 
+                                                            data-bs-target="#paymentModal">
+                                                        Konfirmasi Pelunasan
+                                                    </button>
+                                                @endif
                                                 <button type="button" class="btn btn-sm btn-outline-primary btn-send-ar-email"
                                                         data-id="{{ $invoice->id }}"
                                                         data-number="{{ $invoice->invoice_number }}"
@@ -246,7 +268,7 @@
             <input type="hidden" name="type" value="ar">
             <input type="hidden" name="id" id="modal-invoice-id" value="">
             <div class="modal-header">
-                <h5 class="modal-title" id="paymentModalLabel">Catat Pelunasan Piutang</h5>
+                <h5 class="modal-title" id="paymentModalLabel">Konfirmasi &amp; Catat Pelunasan Piutang</h5>
                 <button type="button" class="btn-close close" data-dismiss="modal" data-bs-dismiss="modal" aria-label="Close">&times;</button>
             </div>
             <div class="modal-body">
@@ -273,10 +295,11 @@
                     <input type="date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label">Metode Pembayaran <span class="text-danger">*</span></label>
+                    <label for="ar-modal-payment-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
                     <select name="method" id="ar-modal-payment-method" class="form-select" required>
-                        <option value="transfer_bank">Transfer Bank</option>
+                        <option value="">-- Pilih Metode Pembayaran --</option>
                         <option value="cash">Tunai / Cash</option>
+                        <option value="transfer_bank">Transfer Bank</option>
                         <option value="qris">QRIS</option>
                         <option value="giro">Giro / Cheque</option>
                     </select>
@@ -313,12 +336,19 @@
                 </div>
 
                 <div class="mb-3">
-                    <label class="form-label">Nama &amp; Nomor Bank / Rekening Penerimaan <span class="text-danger">*</span></label>
-                    <select name="receiving_account" class="form-select" required>
-                        <option value="bca_sjb">BCA SJB</option>
-                        <option value="mandiri_sjb">Mandiri SJB</option>
-                        <option value="bca_js">BCA JS</option>
-                        <option value="mandiri_js">Mandiri JS</option>
+                    <label for="ar-modal-receiving-account" class="form-label fw-semibold">Kas / Rekening Penerimaan <span class="text-danger">*</span></label>
+                    <select name="receiving_account" id="ar-modal-receiving-account" class="form-select" required>
+                        <option value="">-- Pilih Kas / Rekening Penerimaan --</option>
+                        <optgroup label="Kas / Tunai">
+                            <option value="js">Kas / Tunai JS</option>
+                            <option value="sjb">Kas / Tunai SJB</option>
+                        </optgroup>
+                        <optgroup label="Rekening Bank">
+                            <option value="bca_sjb">BCA SJB</option>
+                            <option value="mandiri_sjb">Mandiri SJB</option>
+                            <option value="bca_js">BCA JS</option>
+                            <option value="mandiri_js">Mandiri JS</option>
+                        </optgroup>
                     </select>
                 </div>
                 <div class="mb-3">
@@ -336,7 +366,7 @@
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-dismiss="modal" data-bs-dismiss="modal">Batal</button>
-                <button type="submit" class="btn btn-success">Simpan Pelunasan</button>
+                <button type="submit" id="btn-submit-ar-payment" class="btn btn-success fw-semibold">Konfirmasi &amp; Simpan Pelunasan</button>
             </div>
         </form>
     </div>
@@ -408,10 +438,11 @@
                         <input type="date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
                     </div>
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
+                        <label for="batch-payment-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
                         <select name="method" id="batch-payment-method" class="form-select" required>
-                            <option value="transfer_bank">Transfer Bank</option>
+                            <option value="">-- Pilih Metode Pembayaran --</option>
                             <option value="cash">Tunai / Cash</option>
+                            <option value="transfer_bank">Transfer Bank</option>
                             <option value="qris">QRIS</option>
                             <option value="giro">Giro / Cheque</option>
                         </select>
@@ -446,12 +477,19 @@
                     </div>
 
                     <div class="col-md-6">
-                        <label class="form-label fw-semibold">Rekening Penerimaan <span class="text-danger">*</span></label>
-                        <select name="receiving_account" class="form-select" required>
-                            <option value="bca_sjb">BCA SJB</option>
-                            <option value="mandiri_sjb">Mandiri SJB</option>
-                            <option value="bca_js">BCA JS</option>
-                            <option value="mandiri_js">Mandiri JS</option>
+                        <label for="batch-receiving-account" class="form-label fw-semibold">Kas / Rekening Penerimaan <span class="text-danger">*</span></label>
+                        <select name="receiving_account" id="batch-receiving-account" class="form-select" required>
+                            <option value="">-- Pilih Kas / Rekening Penerimaan --</option>
+                            <optgroup label="Kas / Tunai">
+                                <option value="js">Kas / Tunai JS</option>
+                                <option value="sjb">Kas / Tunai SJB</option>
+                            </optgroup>
+                            <optgroup label="Rekening Bank">
+                                <option value="bca_sjb">BCA SJB</option>
+                                <option value="mandiri_sjb">Mandiri SJB</option>
+                                <option value="bca_js">BCA JS</option>
+                                <option value="mandiri_js">Mandiri JS</option>
+                            </optgroup>
                         </select>
                     </div>
                     <div class="col-md-6">
@@ -588,17 +626,29 @@
                 $('#btn-submit-batch-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
             });
 
+            let activeModalTaxType = 'sjb_non_pajak';
+
             function toggleArGiro() {
-                if ($('#ar-modal-payment-method').val() === 'giro') {
+                const method = $('#ar-modal-payment-method').val();
+                if (method === 'giro') {
                     $('#ar-modal-giro-fields').slideDown(200);
                     $('#ar-modal-giro-bank, #ar-modal-giro-number, #ar-modal-giro-due-date').prop('required', true);
                 } else {
                     $('#ar-modal-giro-fields').slideUp(200);
                     $('#ar-modal-giro-bank, #ar-modal-giro-number, #ar-modal-giro-due-date').prop('required', false);
                 }
+
+                // Bantu otomatis arahkan ke Kas JS/SJB jika memilih Cash & belum memilih rekening
+                if (method === 'cash' && !$('#ar-modal-receiving-account').val()) {
+                    $('#ar-modal-receiving-account').val(activeModalTaxType === 'js' ? 'js' : 'sjb');
+                }
             }
 
             $('#ar-modal-payment-method').on('change', toggleArGiro);
+
+            $('#arPaymentModalForm').on('submit', function () {
+                $('#btn-submit-ar-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
+            });
 
             $(document).on('click', '.btn-pay', function (e) {
                 e.preventDefault();
@@ -608,6 +658,7 @@
                 const customer = $(this).data('customer') || '-';
                 const dueDate = $(this).data('due-date') || '-';
                 const outstanding = parseFloat($(this).data('outstanding')) || 0;
+                activeModalTaxType = String($(this).data('tax-type') || 'sjb_non_pajak');
 
                 $('#arPaymentModalForm').attr('action', action);
                 $('#modal-invoice-id').val(id);
@@ -617,7 +668,9 @@
                 $('#modal-invoice-outstanding').val('Rp ' + new Intl.NumberFormat('id-ID').format(outstanding));
                 $('#modal-payment-amount').val(outstanding).attr('max', outstanding);
 
-                $('#ar-modal-payment-method').val('transfer_bank');
+                $('#ar-modal-payment-method').val('');
+                $('#ar-modal-receiving-account').val('');
+                $('#btn-submit-ar-payment').prop('disabled', false).text('Konfirmasi & Simpan Pelunasan');
                 toggleArGiro();
 
                 if (typeof $.fn.modal !== 'undefined') {

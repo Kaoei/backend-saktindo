@@ -277,6 +277,10 @@ class FinanceController extends Controller
      */
     public function paymentForm(Invoice $invoice)
     {
+        if (!request()->user()?->canConfirmPayment()) {
+            abort(403, 'Hanya tim Finance atau Admin yang berwenang mengonfirmasi pembayaran.');
+        }
+
         return view('finance.paymentPiutang', compact('invoice'));
     }
 
@@ -348,9 +352,23 @@ class FinanceController extends Controller
      */
     public function storePayment(Request $request): RedirectResponse
     {
+        if (!$request->user()?->canConfirmPayment()) {
+            abort(403, 'Hanya tim Finance atau Admin yang berwenang mengonfirmasi pembayaran.');
+        }
+
         // Support both payment_method and method fields from frontend forms
         if (!$request->has('payment_method') && $request->has('method')) {
             $request->merge(['payment_method' => $request->input('method')]);
+        }
+
+        // Normalize legacy aliases before strict whitelist validation
+        $rawMethod = strtolower(trim((string) $request->input('payment_method', '')));
+        if ($rawMethod === 'transfer') {
+            $request->merge(['payment_method' => 'transfer_bank']);
+        } elseif ($rawMethod === 'cheque') {
+            $request->merge(['payment_method' => 'giro']);
+        } elseif ($rawMethod !== '') {
+            $request->merge(['payment_method' => $rawMethod]);
         }
 
         if (!$request->has('id') && $request->has('supplier_po_id')) {
@@ -376,7 +394,7 @@ class FinanceController extends Controller
             'id' => 'required',
             'amount' => 'required|numeric|min:0.01',
             'payment_date' => 'required|date',
-            'payment_method' => 'required|string',
+            'payment_method' => 'required|in:cash,transfer_bank,qris,giro',
             'receiving_account' => 'required_if:type,ar|nullable|in:js,sjb,bca_sjb,mandiri_sjb,bca_js,mandiri_js',
             'bank_name' => 'nullable|string|max:255',
             'bank_account_number' => 'nullable|string|max:255',
@@ -385,16 +403,26 @@ class FinanceController extends Controller
             'giro_status' => 'nullable|in:pending,cleared,rejected',
             'reference_number' => 'nullable|string|max:255',
             'notes' => 'nullable|string',
+        ], [
+            'payment_method.required' => 'Pilih metode pembayaran terlebih dahulu.',
+            'payment_method.in' => 'Metode pembayaran tidak valid. Pilih Cash, Transfer Bank, QRIS, atau Giro.',
+            'receiving_account.required_if' => 'Pilih kas / rekening penerimaan terlebih dahulu.',
         ]);
 
         $type = $request->type;
         $id = $request->id;
-        $amount = (float) $request->amount;
+        $amount = round((float) $request->amount, 2);
 
         if ($type === 'ar') {
             $invoice = Invoice::findOrFail($id);
-            if ((float) $invoice->outstanding_amount <= 0) {
+            if ($invoice->status === 'cancelled' || !empty($invoice->merged_into_invoice_id)) {
+                return back()->with('error', 'Invoice ini sudah dibatalkan atau dialihkan.');
+            }
+            if ((float) $invoice->outstanding_amount <= 0 || $invoice->status === 'paid') {
                 return back()->with('error', 'Invoice ini sudah lunas.');
+            }
+            if ($amount > (round((float) $invoice->outstanding_amount, 2) + 0.01)) {
+                return back()->with('error', 'Jumlah pembayaran melebihi sisa piutang (Rp ' . number_format((float) $invoice->outstanding_amount, 0, ',', '.') . ').');
             }
         } else {
             $po = SupplierPO::find($id);
@@ -422,8 +450,15 @@ class FinanceController extends Controller
             DB::beginTransaction();
 
             if ($type === 'ar') {
-                $paid = (float) $invoice->paid_amount + $amount;
-                $outstanding = max(0, (float) $invoice->grand_total - $paid);
+                // Row-level lock untuk mencegah race condition / double payment
+                $invoice = Invoice::query()->where('id', $id)->lockForUpdate()->firstOrFail();
+                if ((float) $invoice->outstanding_amount <= 0 || $invoice->status === 'paid') {
+                    DB::rollBack();
+                    return back()->with('error', 'Invoice ini sudah lunas.');
+                }
+
+                $paid = round((float) $invoice->paid_amount + $amount, 2);
+                $outstanding = round(max(0, (float) $invoice->grand_total - $paid), 2);
                 $status = $outstanding <= 0 ? 'paid' : 'partial';
 
                 $invoice->update([
@@ -438,8 +473,6 @@ class FinanceController extends Controller
                 }
 
                 $method = $request->payment_method;
-                if ($method === 'transfer') $method = 'transfer_bank';
-                if ($method === 'cheque') $method = 'giro';
 
                 [$resolvedAccount, $resolvedBank] = self::resolveReceivingAccountAndBank(
                     $request->receiving_account,
@@ -447,7 +480,7 @@ class FinanceController extends Controller
                     $method
                 );
 
-                InvoicePayment::create([
+                $payment = InvoicePayment::create([
                     'invoice_id' => $invoice->id,
                     'payment_number' => 'PAY-' . now()->format('YmdHis') . '-' . random_int(100, 999),
                     'payment_date' => $request->payment_date,
@@ -460,6 +493,15 @@ class FinanceController extends Controller
                     'amount' => $amount,
                     'reference_number' => $request->reference_number ?: ($method === 'giro' ? $request->giro_number : null),
                     'notes' => $request->notes,
+                ]);
+
+                ActivityLogger::log('payment', 'finance', $invoice, [
+                    'payment_number' => $payment->payment_number,
+                    'method' => $method,
+                    'receiving_account' => $request->receiving_account,
+                    'amount' => $amount,
+                    'status' => $status,
+                    'confirmed_by' => auth()->user()?->name ?? 'Finance',
                 ]);
 
             } else {
@@ -858,6 +900,10 @@ class FinanceController extends Controller
      */
     public function storeBatchPayment(Request $request): RedirectResponse
     {
+        if (!$request->user()?->canConfirmPayment()) {
+            abort(403, 'Hanya tim Finance atau Admin yang berwenang mengonfirmasi pembayaran.');
+        }
+
         $data = $request->validate([
             'invoice_ids' => ['required', 'array', 'min:1'],
             'invoice_ids.*' => ['required', 'distinct', 'exists:invoices,id'],

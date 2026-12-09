@@ -101,6 +101,18 @@ class User extends Authenticatable
     }
 
     /**
+     * Check if user is authorized to confirm/record Finance invoice payments.
+     */
+    public function canConfirmPayment(): bool
+    {
+        return $this->hasAnyRole([
+            self::ROLE_SUPER_ADMIN,
+            self::ROLE_ADMIN,
+            self::ROLE_FINANCE,
+        ]);
+    }
+
+    /**
      * Relationship to the roles table (via slug).
      */
     public function roleModel(): BelongsTo

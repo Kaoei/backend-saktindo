@@ -63,6 +63,8 @@ class SalesFinanceController extends Controller
                'invoice.deliveryNote',
                'invoice.payments',
                'invoice.warehouseTask',
+               'invoices.payments',
+               'invoices.warehouseTask',
            ])
            ->whereNull('merged_into_sales_order_id')
            ->latest();
@@ -1353,9 +1355,6 @@ class SalesFinanceController extends Controller
                         2
                     );
 
-                    $isWalkIn = Master_customer::isWalkInCustomerName($salesOrder->customer_name)
-                        || Master_customer::isWalkInCustomerName($salesOrder->customer?->nama_customer);
-
                     $isNearby = ($salesOrder->sales_type === 'nearby_store');
                     $manualFaktur = trim((string) ($data['faktur_number'] ?? $salesOrder->faktur_number ?? ''));
                     $resolvedFaktur = $data['tax_type'] === 'sjb_pajak'
@@ -1378,31 +1377,16 @@ class SalesFinanceController extends Controller
                             $data['invoice_date'],
                         'due_date' =>
                             $data['due_date'] ?? null,
-                        'status' =>
-                            $isWalkIn ? 'paid' : 'outstanding',
+                        'status' => 'outstanding',
                         'subtotal' =>
                             $salesOrder->subtotal,
                         'tax_amount' =>
                             $taxAmount,
                         'grand_total' =>
                             $grandTotal,
-                        'paid_amount' =>
-                            $isWalkIn ? $grandTotal : 0,
-                        'outstanding_amount' =>
-                            $isWalkIn ? 0 : $grandTotal,
+                        'paid_amount' => 0,
+                        'outstanding_amount' => $grandTotal,
                     ]);
-
-                    if ($isWalkIn && $grandTotal > 0) {
-                        InvoicePayment::query()->create([
-                            'invoice_id' => $invoice->id,
-                            'payment_number' => $this->nextDocumentNumber('PAY'),
-                            'payment_date' => $data['invoice_date'],
-                            'method' => 'cash',
-                            'receiving_account' => $data['tax_type'] === 'js' ? 'js' : 'sjb',
-                            'amount' => $grandTotal,
-                            'notes' => 'Pelunasan otomatis customer Walk-In / Cash',
-                        ]);
-                    }
 
                     $soUpdateData = [
                         'invoice_id' => $invoice->id,
@@ -2885,6 +2869,9 @@ class SalesFinanceController extends Controller
         Request $request,
         Invoice $invoice
     ): RedirectResponse {
+        if (!$request->user()?->canConfirmPayment()) {
+            abort(403, 'Hanya tim Finance atau Admin yang berwenang mengonfirmasi pembayaran.');
+        }
 
         $activeMerge = $this->findActiveMergedInvoice($invoice);
 
@@ -4586,9 +4573,6 @@ private function findActiveMergedInvoice(
         $manualFaktur = trim((string) ($order->faktur_number ?? ''));
 
         if (!$existingInvoice) {
-            $isWalkIn = Master_customer::isWalkInCustomerName($order->customer_name)
-                || Master_customer::isWalkInCustomerName($order->customer?->nama_customer);
-
             $resolvedFaktur = $taxType === 'sjb_pajak'
                 ? ($manualFaktur !== '' ? $manualFaktur : $this->nextFakturNumber($taxType, $orderDate))
                 : null;
@@ -4601,25 +4585,13 @@ private function findActiveMergedInvoice(
                 'faktur_number' => $resolvedFaktur,
                 'invoice_date' => $orderDateStr,
                 'due_date' => null,
-                'status' => $isWalkIn ? 'paid' : 'outstanding',
+                'status' => 'outstanding',
                 'subtotal' => $subtotal,
                 'tax_amount' => $taxAmount,
                 'grand_total' => $grandTotal,
-                'paid_amount' => $isWalkIn ? $grandTotal : 0,
-                'outstanding_amount' => $isWalkIn ? 0 : $grandTotal,
+                'paid_amount' => 0,
+                'outstanding_amount' => $grandTotal,
             ]);
-
-            if ($isWalkIn && $grandTotal > 0) {
-                InvoicePayment::query()->create([
-                    'invoice_id' => $existingInvoice->id,
-                    'payment_number' => $this->nextDocumentNumber('PAY'),
-                    'payment_date' => $orderDateStr,
-                    'method' => 'cash',
-                    'receiving_account' => $taxType === 'js' ? 'js' : 'sjb',
-                    'amount' => $grandTotal,
-                    'notes' => 'Pelunasan otomatis customer Walk-In / Cash',
-                ]);
-            }
         } elseif (($existingInvoice->invoice_type ?? 'normal') === 'normal' && $existingInvoice->status !== 'cancelled') {
             $paid = (float) ($existingInvoice->paid_amount ?? 0);
             $outstanding = round(max(0, $grandTotal - $paid), 2);
