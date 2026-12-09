@@ -7,6 +7,7 @@ use App\Models\InBound;
 use App\Models\OutBound;
 use App\Models\Product;
 use App\Models\Rak;
+use App\Models\SalesOrder;
 use App\Models\StockMutation;
 use App\Models\Supplier;
 use App\Models\SupplierProduct;
@@ -157,10 +158,18 @@ class StockFullIntegrationTest extends TestCase
         $this->assertThreeWayStockSynced($sp, 80, 'after gudang-product.store-manual delta on existing rack');
 
         // 7. OutBound (-12) from rack A and then delete OutBound (+12 reversal)
+        $so = SalesOrder::create([
+            'id' => 'SO-INT-001',
+            'customer_name' => 'Customer Integrasi',
+            'order_date' => now()->toDateString(),
+            'order_status' => 'confirmed',
+            'subtotal' => 300000,
+            'total_amount' => 300000,
+        ]);
         $task = WarehouseTask::create([
             'id' => 'WT-INT-001',
+            'sales_order_id' => $so->id,
             'status' => 'process',
-            'task_date' => now()->toDateString(),
         ]);
         $gpA->refresh();
         $this->post(route('outbound.store'), [
