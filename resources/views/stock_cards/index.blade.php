@@ -479,7 +479,7 @@
                                 <td class="text-end text-muted">-</td>
                                 <td class="text-end text-muted">-</td>
                                 <td class="text-end fw-bold text-dark fs-6">{{ number_format($saldoAwalQty) }}</td>
-                                <td class="text-end text-muted">Rp {{ number_format($unitCost, 0, ',', '.') }}</td>
+                                <td class="text-end text-muted">{{ $currentProduct ? ('Rp ' . number_format($unitCost, 0, ',', '.')) : '-' }}</td>
                                 <td class="text-end text-muted">-</td>
                                 <td class="text-end fw-semibold text-dark">Rp {{ number_format($saldoAwalValue, 0, ',', '.') }}</td>
                                 <td class="text-muted small">Saldo Awal sebelum {{ $startDate->format('d/m/Y') }}</td>

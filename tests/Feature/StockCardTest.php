@@ -496,4 +496,73 @@ class StockCardTest extends TestCase
         // Product B's single Auto Reconcile row remains untouched
         $this->assertEquals(1, StockMutation::where('supplier_product_id', $productB->id)->count());
     }
+
+    public function test_stock_card_all_products_view_computes_nonzero_per_product_valuation(): void
+    {
+        $this->authenticateSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier Valuasi Global', 'status' => 'active']);
+        $prodA = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-VAL-A',
+            'item_name' => 'Barang Valuasi A',
+            'last_purchase_price' => 10000,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+        $prodB = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-VAL-B',
+            'item_name' => 'Barang Valuasi B',
+            'last_purchase_price' => 25000,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+
+        // Opening stock before period: Prod A = 5 @ 10.000 = 50.000
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $prodA->id,
+            'transaction_date' => now()->subDays(90),
+            'mutation_type' => 'initial_stock',
+            'reference_number' => 'SALDO-AWAL',
+            'qty_in' => 5,
+            'qty_out' => 0,
+            'unit_cost' => 10000,
+        ]);
+
+        // In period: Prod A +10, Prod B +4 @ 25.000 = 100.000
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $prodA->id,
+            'transaction_date' => now()->subDays(2),
+            'mutation_type' => 'inbound',
+            'reference_number' => 'PO-VAL-A',
+            'qty_in' => 10,
+            'qty_out' => 0,
+            'unit_cost' => 10000,
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $prodB->id,
+            'transaction_date' => now()->subDay(),
+            'mutation_type' => 'inbound',
+            'reference_number' => 'PO-VAL-B',
+            'qty_in' => 4,
+            'qty_out' => 0,
+            'unit_cost' => 25000,
+        ]);
+
+        // Expected: Saldo Awal = 5 pcs (Rp 50.000), Saldo Akhir = 19 pcs (15*10.000 + 4*25.000 = Rp 250.000)
+        $res = $this->get(route('stock-cards.index'));
+        $res->assertOk();
+        $this->assertEquals(5, $res->viewData('saldoAwalQty'));
+        $this->assertEquals(50000.0, (float) $res->viewData('saldoAwalValue'));
+        $this->assertEquals(19, $res->viewData('saldoAkhirPeriode'));
+        $this->assertEquals(250000.0, (float) $res->viewData('totalValuasiSaldo'));
+        $res->assertSee('Rp 50.000');
+        $res->assertSee('Rp 250.000');
+
+        $printRes = $this->get(route('stock-cards.print'));
+        $printRes->assertOk();
+        $this->assertEquals(250000.0, (float) $printRes->viewData('totalValuasiSaldo'));
+        $printRes->assertSee('Rp 250.000');
+    }
 }

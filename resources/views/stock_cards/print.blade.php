@@ -212,7 +212,7 @@
             <td class="text-end">-</td>
             <td class="text-end">-</td>
             <td class="text-end fw-bold">{{ number_format($saldoAwalQty) }}</td>
-            <td class="text-end">Rp {{ number_format($unitCost, 0, ',', '.') }}</td>
+            <td class="text-end">{{ $currentProduct ? ('Rp ' . number_format($unitCost, 0, ',', '.')) : '-' }}</td>
             <td class="text-end">-</td>
             <td class="text-end fw-bold">Rp {{ number_format($saldoAwalValue, 0, ',', '.') }}</td>
             <td>Saldo Awal sebelum periode</td>

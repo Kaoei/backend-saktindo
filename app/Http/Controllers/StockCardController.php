@@ -65,39 +65,7 @@ class StockCardController extends Controller
             ? Carbon::parse($request->end_date)->endOfDay() 
             : Carbon::now()->endOfDay();
 
-        // 3. Compute Saldo Awal Periode (Before start_date)
-        $saldoAwalQuery = StockMutation::where('transaction_date', '<', $startDate);
-
-        if (!empty($gudangType)) {
-            $gTypes = [strtoupper($gudangType), strtolower($gudangType)];
-            $saldoAwalQuery->where(function ($q) use ($gTypes) {
-                $q->whereIn('gudang_type', $gTypes)
-                  ->orWhereHas('rack', function ($rq) use ($gTypes) {
-                      $rq->whereIn('gudang', $gTypes);
-                  });
-            });
-        }
-
-        if (!empty($rackId)) {
-            $saldoAwalQuery->where('rack_id', $rackId);
-        }
-
-        if (!empty($productId)) {
-            $saldoAwalQuery->where('supplier_product_id', $productId);
-        }
-
-        $saldoAwalQty = (int) $saldoAwalQuery->select(DB::raw('COALESCE(SUM(qty_in - qty_out), 0) as balance'))->value('balance');
-        if ($saldoAwalQty < 0) {
-            $saldoAwalQty = 0;
-        }
-
-        $unitCost = (float)($currentProduct?->last_purchase_price ?? 0);
-        if ($unitCost <= 0 && $currentProduct) {
-            $unitCost = (float)($currentProduct->gudangProducts->max('price') ?? 0);
-        }
-        $saldoAwalValue = $saldoAwalQty * $unitCost;
-
-        // 4. Query mutations in current period
+        // 3. Query mutations in current period
         $mutationsQuery = StockMutation::with(['rack', 'supplierProduct', 'user'])
             ->whereBetween('transaction_date', [$startDate, $endDate]);
 
@@ -123,6 +91,32 @@ class StockCardController extends Controller
             $mutationsQuery->where('mutation_type', $mutationType);
         }
 
+        // Compute per-product opening/ending balances & monetary valuations (accurate for both single-product and all-products)
+        $unitCost = (float)($currentProduct?->last_purchase_price ?? 0);
+        if ($unitCost <= 0 && $currentProduct) {
+            $unitCost = (float)($currentProduct->gudangProducts->max('price') ?? 0);
+        }
+
+        $valuation = $this->computePeriodBalancesAndValuations(
+            $startDate,
+            $endDate,
+            $gudangType,
+            $rackId,
+            $productId,
+            $mutationType
+        );
+
+        $saldoAwalQty = $valuation['saldoAwalQty'];
+        $saldoAwalValue = $valuation['saldoAwalValue'];
+        $saldoAkhirPeriode = $valuation['saldoAkhirPeriode'];
+        $totalValuasiSaldo = $valuation['totalValuasiSaldo'];
+        $balanceById = $valuation['balanceById'];
+        $costBySp = $valuation['costBySp'];
+
+        if ($unitCost <= 0 && $productId && isset($costBySp[$productId])) {
+            $unitCost = $costBySp[$productId];
+        }
+
         // Clone query for period summary stats
         $totalMasukPeriode = (int) (clone $mutationsQuery)->sum('qty_in');
         $totalKeluarPeriode = (int) (clone $mutationsQuery)->sum('qty_out');
@@ -135,28 +129,11 @@ class StockCardController extends Controller
             ->paginate(50)
             ->withQueryString();
 
-        // Compute true chronological running balance across the entire period (consistent across pages & clamping)
-        $periodFlows = (clone $mutationsQuery)->orderBy('transaction_date', 'asc')
-            ->orderBy('id', 'asc')
-            ->get(['id', 'qty_in', 'qty_out']);
-
-        $runningBal = $saldoAwalQty;
-        $balanceById = [];
-        foreach ($periodFlows as $flow) {
-            $runningBal += ((int) $flow->qty_in - (int) $flow->qty_out);
-            if ($runningBal < 0) {
-                $runningBal = 0;
-            }
-            $balanceById[$flow->id] = $runningBal;
-        }
-
-        $saldoAkhirPeriode = $runningBal;
-        $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
-
         foreach ($mutations as $mut) {
             $calcBal = $balanceById[$mut->id] ?? max(0, (int) $mut->balance);
+            $rowCost = (float) ($mut->unit_cost ?: ($costBySp[$mut->supplier_product_id] ?? $unitCost));
             $mut->calculated_balance = $calcBal;
-            $mut->calculated_balance_value = $calcBal * (float)($mut->unit_cost ?: $unitCost);
+            $mut->calculated_balance_value = $calcBal * $rowCost;
         }
 
         $this->applyResolvedReferences($mutations);
@@ -291,33 +268,30 @@ class StockCardController extends Controller
 
         $mutationType = $request->get('mutation_type');
 
-        // Saldo Awal
-        $saldoAwalQuery = StockMutation::where('transaction_date', '<', $startDate);
-
-        if (!empty($gudangType)) {
-            $gTypes = [strtoupper($gudangType), strtolower($gudangType)];
-            $saldoAwalQuery->where(function ($q) use ($gTypes) {
-                $q->whereIn('gudang_type', $gTypes)
-                  ->orWhereHas('rack', function ($rq) use ($gTypes) {
-                      $rq->whereIn('gudang', $gTypes);
-                  });
-            });
-        }
-        if ($rackId) {
-            $saldoAwalQuery->where('rack_id', $rackId);
-        }
-        if ($productId) {
-            $saldoAwalQuery->where('supplier_product_id', $productId);
-        }
-
-        $saldoAwalQty = (int)$saldoAwalQuery->select(DB::raw('COALESCE(SUM(qty_in - qty_out), 0) as balance'))->value('balance');
-        if ($saldoAwalQty < 0) $saldoAwalQty = 0;
-
         $unitCost = (float)($currentProduct->last_purchase_price ?? 0);
         if ($unitCost <= 0 && $currentProduct) {
             $unitCost = (float)($currentProduct->gudangProducts->max('price') ?? 0);
         }
-        $saldoAwalValue = $saldoAwalQty * $unitCost;
+
+        $valuation = $this->computePeriodBalancesAndValuations(
+            $startDate,
+            $endDate,
+            $gudangType,
+            $rackId,
+            $productId,
+            $mutationType
+        );
+
+        $saldoAwalQty = $valuation['saldoAwalQty'];
+        $saldoAwalValue = $valuation['saldoAwalValue'];
+        $saldoAkhirPeriode = $valuation['saldoAkhirPeriode'];
+        $totalValuasiSaldo = $valuation['totalValuasiSaldo'];
+        $balanceById = $valuation['balanceById'];
+        $costBySp = $valuation['costBySp'];
+
+        if ($unitCost <= 0 && $productId && isset($costBySp[$productId])) {
+            $unitCost = $costBySp[$productId];
+        }
 
         $mutationsQuery = StockMutation::with(['rack', 'supplierProduct', 'user'])
             ->whereBetween('transaction_date', [$startDate, $endDate]);
@@ -350,16 +324,12 @@ class StockCardController extends Controller
         $totalNilaiMasuk = (float)$mutations->sum(fn ($m) => $m->qty_in * (float)($m->unit_cost ?: 0));
         $totalNilaiKeluar = (float)$mutations->sum(fn ($m) => $m->qty_out * (float)($m->unit_cost ?: 0));
 
-        $currentRunningBal = $saldoAwalQty;
         foreach ($mutations as $mut) {
-            $currentRunningBal += ($mut->qty_in - $mut->qty_out);
-            if ($currentRunningBal < 0) $currentRunningBal = 0;
-            $mut->calculated_balance = $currentRunningBal;
-            $mut->calculated_balance_value = $currentRunningBal * (float)($mut->unit_cost ?: $unitCost);
+            $calcBal = $balanceById[$mut->id] ?? max(0, (int) $mut->balance);
+            $rowCost = (float) ($mut->unit_cost ?: ($costBySp[$mut->supplier_product_id] ?? $unitCost));
+            $mut->calculated_balance = $calcBal;
+            $mut->calculated_balance_value = $calcBal * $rowCost;
         }
-
-        $saldoAkhirPeriode = $currentRunningBal;
-        $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
 
         $this->applyResolvedReferences($mutations);
 
@@ -561,6 +531,122 @@ class StockCardController extends Controller
         // Reconcile all
         $stats = StockMutationService::backfillHistoricalMovements();
         return redirect()->back()->with('status', 'Sinkronisasi seluruh kartu stok berhasil diperbarui. Inbound: ' . $stats['inbound'] . ', Saldo Awal: ' . $stats['initial_stock'] . ', Duplikat dibersihkan: ' . ($stats['deduplicated'] ?? 0));
+    }
+
+    /**
+     * Compute per-product chronological opening balance, ending balance, and monetary valuation
+     * so KPI totals and table balances are accurate in both single-product and all-products views.
+     */
+    private function computePeriodBalancesAndValuations(
+        Carbon $startDate,
+        Carbon $endDate,
+        ?string $gudangType,
+        ?string $rackId,
+        ?string $productId,
+        ?string $mutationType = null
+    ): array {
+        $applyLocationFilters = static function ($query) use ($gudangType, $rackId, $productId) {
+            if (!empty($gudangType)) {
+                $gTypes = [strtoupper($gudangType), strtolower($gudangType)];
+                $query->where(function ($q) use ($gTypes) {
+                    $q->whereIn('gudang_type', $gTypes)
+                      ->orWhereHas('rack', function ($rq) use ($gTypes) {
+                          $rq->whereIn('gudang', $gTypes);
+                      });
+                });
+            }
+            if (!empty($rackId)) {
+                $query->where('rack_id', $rackId);
+            }
+            if (!empty($productId)) {
+                $query->where('supplier_product_id', $productId);
+            }
+            return $query;
+        };
+
+        $beforeFlows = $applyLocationFilters(StockMutation::where('transaction_date', '<', $startDate))
+            ->orderBy('transaction_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get(['id', 'supplier_product_id', 'qty_in', 'qty_out', 'unit_cost']);
+
+        $periodQuery = $applyLocationFilters(StockMutation::whereBetween('transaction_date', [$startDate, $endDate]));
+        if (!empty($mutationType)) {
+            $periodQuery->where('mutation_type', $mutationType);
+        }
+        $periodFlows = $periodQuery
+            ->orderBy('transaction_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get(['id', 'supplier_product_id', 'qty_in', 'qty_out', 'unit_cost']);
+
+        $balBySp = [];
+        $lastCostBySp = [];
+
+        foreach ($beforeFlows as $flow) {
+            $spId = (string) $flow->supplier_product_id;
+            $balBySp[$spId] = max(0, ($balBySp[$spId] ?? 0) + (int) $flow->qty_in - (int) $flow->qty_out);
+            if ((float) $flow->unit_cost > 0) {
+                $lastCostBySp[$spId] = (float) $flow->unit_cost;
+            }
+        }
+
+        $openingBySp = $balBySp;
+        $balanceById = [];
+
+        foreach ($periodFlows as $flow) {
+            $spId = (string) $flow->supplier_product_id;
+            $balBySp[$spId] = max(0, ($balBySp[$spId] ?? 0) + (int) $flow->qty_in - (int) $flow->qty_out);
+            $balanceById[$flow->id] = $balBySp[$spId];
+            if ((float) $flow->unit_cost > 0) {
+                $lastCostBySp[$spId] = (float) $flow->unit_cost;
+            }
+        }
+
+        $allSpIds = array_values(array_unique(array_merge(array_keys($openingBySp), array_keys($balBySp))));
+        $costBySp = [];
+
+        if (!empty($allSpIds)) {
+            $spPrices = SupplierProduct::whereIn('id', $allSpIds)
+                ->pluck('last_purchase_price', 'id');
+
+            $gpMaxPrices = \App\Models\GudangProduct::whereIn('supplier_product_id', $allSpIds)
+                ->select('supplier_product_id', DB::raw('MAX(price) as max_price'))
+                ->groupBy('supplier_product_id')
+                ->pluck('max_price', 'supplier_product_id');
+
+            foreach ($allSpIds as $spId) {
+                $cost = (float) ($spPrices[$spId] ?? 0);
+                if ($cost <= 0) {
+                    $cost = (float) ($gpMaxPrices[$spId] ?? 0);
+                }
+                if ($cost <= 0) {
+                    $cost = (float) ($lastCostBySp[$spId] ?? 0);
+                }
+                $costBySp[$spId] = $cost;
+            }
+        }
+
+        $saldoAwalQty = 0;
+        $saldoAwalValue = 0.0;
+        foreach ($openingBySp as $spId => $qty) {
+            $saldoAwalQty += $qty;
+            $saldoAwalValue += $qty * ($costBySp[$spId] ?? 0.0);
+        }
+
+        $saldoAkhirPeriode = 0;
+        $totalValuasiSaldo = 0.0;
+        foreach ($balBySp as $spId => $qty) {
+            $saldoAkhirPeriode += $qty;
+            $totalValuasiSaldo += $qty * ($costBySp[$spId] ?? 0.0);
+        }
+
+        return [
+            'saldoAwalQty' => $saldoAwalQty,
+            'saldoAwalValue' => $saldoAwalValue,
+            'saldoAkhirPeriode' => $saldoAkhirPeriode,
+            'totalValuasiSaldo' => $totalValuasiSaldo,
+            'balanceById' => $balanceById,
+            'costBySp' => $costBySp,
+        ];
     }
 
     /**
