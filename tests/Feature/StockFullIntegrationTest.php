@@ -145,7 +145,7 @@ class StockFullIntegrationTest extends TestCase
         $this->assertThreeWayStockSynced($sp, 65, 'after inbound.update qty reduction');
 
         // 6. Manual stock add to EXISTING rack A (+15) -> must record +15 delta, NOT total rack qty!
-        $this->post(route('gudang-product.store-manual'), [
+        $this->post(route('gudang-product.storeManual'), [
             'item_name' => $sp->item_name,
             'sku' => $sp->sku,
             'rack_id' => $rackA->rak_kode,
