@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\GudangProduct;
 use App\Models\InBound;
+use App\Models\OutBound;
 use App\Models\Rak;
 use App\Models\Supplier;
 use Illuminate\Http\Request;
