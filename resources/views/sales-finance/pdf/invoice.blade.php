@@ -221,24 +221,23 @@
 
         * {
             box-sizing: border-box;
-            -webkit-text-stroke: 0 !important;
             text-shadow: none !important;
         }
 
         body {
             @if($fontMode === 'dotmatrix')
-                font-family: 'Courier New', 'Lucida Console', Consolas, monospace !important;
-                font-size: 13.5px;
-                font-weight: 700 !important;
-                letter-spacing: 0.25px;
+                font-family: 'Consolas', 'Lucida Console', 'Tahoma', 'Courier New', monospace !important;
+                font-size: 15px;
+                font-weight: 900 !important;
+                letter-spacing: 0.3px;
                 color: #000000 !important;
                 -webkit-font-smoothing: none !important;
                 text-rendering: geometricPrecision !important;
             @else
-                font-family: Arial, Helvetica, sans-serif !important;
-                font-size: 13.5px;
-                font-weight: 700 !important;
-                letter-spacing: 0.2px;
+                font-family: 'Tahoma', Arial, Helvetica, sans-serif !important;
+                font-size: 15px;
+                font-weight: 800 !important;
+                letter-spacing: 0.25px;
                 color: #000000 !important;
                 -webkit-font-smoothing: antialiased !important;
             @endif
@@ -249,6 +248,19 @@
             font-variant-numeric: tabular-nums;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
+        }
+
+        .page-container,
+        .page-container td,
+        .page-container th,
+        .page-container div,
+        .page-container span {
+            color: #000000 !important;
+            @if($fontMode === 'dotmatrix')
+                -webkit-text-stroke: 0.45px #000000;
+            @else
+                -webkit-text-stroke: 0.25px #000000;
+            @endif
         }
 
         .header-table {
@@ -263,27 +275,27 @@
         }
 
         .company-name {
-            font-size: 15.5px;
-            font-weight: 700;
+            font-size: 17.5px;
+            font-weight: 900;
             margin-bottom: 2px;
-            letter-spacing: 0.25px;
+            letter-spacing: 0.3px;
             color: #000000;
         }
 
         .company-address {
-            font-size: 12px;
-            font-weight: 700;
+            font-size: 13px;
+            font-weight: 800;
             line-height: 1.32;
             color: #000000;
         }
 
         .faktur-title {
             text-align: center;
-            font-size: 20px;
-            font-weight: 700;
+            font-size: 22px;
+            font-weight: 900;
             text-decoration: underline;
             padding-top: 2px;
-            letter-spacing: 2px;
+            letter-spacing: 2.5px;
             color: #000000;
         }
 
@@ -291,32 +303,32 @@
             width: 100%;
             border-collapse: collapse;
             margin-bottom: 2px;
-            font-weight: 700;
+            font-weight: 800;
         }
 
         .info-table td {
             padding: 1px 2px;
-            font-size: 12.5px;
-            font-weight: 700;
+            font-size: 13.5px;
+            font-weight: 800;
             vertical-align: top;
         }
 
         .customer-box {
-            border: 1px solid #000000;
+            border: 1.5px solid #000000;
             width: 100%;
-            min-height: 48px;
+            min-height: 50px;
             text-align: left;
             padding: 4px 7px;
-            font-size: 12.5px;
-            font-weight: 700;
+            font-size: 13.5px;
+            font-weight: 800;
             line-height: 1.32;
             background: #ffffff;
         }
 
         .customer-name {
-            font-weight: 700;
-            font-size: 14px;
-            letter-spacing: 0.2px;
+            font-weight: 900;
+            font-size: 15.5px;
+            letter-spacing: 0.25px;
             margin-bottom: 2px;
             color: #000000;
         }
@@ -325,8 +337,8 @@
             width: 100%;
             margin-top: 4px;
             border-collapse: collapse;
-            font-size: 13px;
-            font-weight: 700;
+            font-size: 14px;
+            font-weight: 800;
         }
 
         .ref-table td {
@@ -334,24 +346,24 @@
         }
 
         .label-bold {
-            font-weight: 700;
+            font-weight: 900;
         }
 
-        /* TABEL BARANG: GARIS TIPIS TAJAM (1px) SESUAI FAKTUR LAMA */
+        /* TABEL BARANG: GARIS HITAM TEGAS (1.5px) UNTUK DOT-MATRIX & LASER */
         .items-table {
             width: 100%;
             border-collapse: collapse;
             margin-top: 4px;
             table-layout: fixed;
-            font-size: 13.5px;
-            font-weight: 700;
-            border: 1px solid #000000;
+            font-size: 15px;
+            font-weight: 900;
+            border: 1.5px solid #000000;
         }
 
         .items-table th,
         .items-table td {
-            font-size: 13.5px;
-            font-weight: 700;
+            font-size: 15px;
+            font-weight: 900;
             line-height: 1.38;
             word-wrap: break-word;
             word-break: break-word;
@@ -360,20 +372,20 @@
         }
 
         .items-table th {
-            border: 1px solid #000000;
+            border: 1.5px solid #000000;
             padding: 5px 6px;
-            font-weight: 700;
+            font-weight: 900;
             text-align: center;
             background: #ffffff;
         }
 
         .items-table td {
-            border-left: 1px solid #000000;
-            border-right: 1px solid #000000;
+            border-left: 1.5px solid #000000;
+            border-right: 1.5px solid #000000;
             border-top: none;
             border-bottom: none;
             padding: 4px 6px;
-            font-weight: 700;
+            font-weight: 900;
             vertical-align: top;
         }
 
@@ -386,12 +398,12 @@
         }
 
         .items-table tr.last-row td {
-            border-bottom: 1px solid #000000;
+            border-bottom: 1.5px solid #000000;
         }
 
         .items-table .spacer-row td {
-            border-left: 1px solid #000000;
-            border-right: 1px solid #000000;
+            border-left: 1.5px solid #000000;
+            border-right: 1.5px solid #000000;
             border-top: none;
             border-bottom: none;
         }
@@ -400,8 +412,8 @@
             width: 100%;
             margin-top: 4px;
             border-collapse: collapse;
-            font-size: 13.5px;
-            font-weight: 700;
+            font-size: 15px;
+            font-weight: 900;
             font-variant-numeric: tabular-nums;
         }
 
@@ -426,8 +438,8 @@
         }
 
         .signature-name {
-            font-weight: 700;
-            font-size: 13.5px;
+            font-weight: 900;
+            font-size: 15px;
             text-decoration: underline;
         }
 
@@ -439,9 +451,9 @@
         .total-line {
             display: flex;
             justify-content: space-between;
-            font-weight: 700;
-            font-size: 14.5px;
-            border-bottom: 1px solid #000000;
+            font-weight: 900;
+            font-size: 16px;
+            border-bottom: 1.5px solid #000000;
             padding-bottom: 2px;
             margin-top: 22px;
             font-variant-numeric: tabular-nums;
@@ -454,7 +466,7 @@
         }
 
         .page-container {
-            padding: 16mm 10mm 6mm 10mm;
+            padding: 14mm 8mm 6mm 8mm;
             page-break-inside: avoid;
         }
 
@@ -462,7 +474,7 @@
         .page-container {
             width: 100%;
             min-height: {{ $paperSize === 'b5_landscape' ? '170mm' : '526px' }};
-            padding: 16mm 10mm 6mm 10mm;
+            padding: 14mm 8mm 6mm 8mm;
             display: flex;
             flex-direction: column;
         }
@@ -491,7 +503,6 @@
                 display: none !important;
             }
             * {
-                -webkit-text-stroke: 0 !important;
                 text-shadow: none !important;
                 filter: none !important;
             }
@@ -500,9 +511,21 @@
                 padding: 0 !important;
                 background: #ffffff !important;
                 color: #000000 !important;
-                -webkit-font-smoothing: antialiased !important;
+                -webkit-font-smoothing: none !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
+            }
+            .page-container,
+            .page-container td,
+            .page-container th,
+            .page-container div,
+            .page-container span {
+                color: #000000 !important;
+                @if($fontMode === 'dotmatrix')
+                    -webkit-text-stroke: 0.5px #000000 !important;
+                @else
+                    -webkit-text-stroke: 0.3px #000000 !important;
+                @endif
             }
         }
     </style>
@@ -725,7 +748,7 @@
                         {{ $terbilangText }}
                     </div>
                 </td>
-                <td style="width: 28%; text-align: right; vertical-align: top; font-weight: 700; font-size: 13.5px;">
+                <td style="width: 28%; text-align: right; vertical-align: top; font-weight: 900; font-size: 15px;">
                     {{ number_format($subtotal > 0 ? $subtotal : $grandTotal, 2, ',', '.') }}
                 </td>
             </tr>
@@ -736,15 +759,15 @@
             <tr>
                 {{-- KIRI: Jatuh Tempo & Perhatian --}}
                 <td style="width: 48%; vertical-align: top;">
-                    <div style="font-size: 12.5px; margin-bottom: 5px; font-weight: 700;">
+                    <div style="font-size: 13.5px; margin-bottom: 5px; font-weight: 800;">
                         <span class="label-bold">Jatuh Tempo pada Tanggal :</span>
                         {{ $dueDateObj ? $dueDateObj->translatedFormat('l, j F, Y') : ($invoiceDateObj ? $invoiceDateObj->translatedFormat('l, j F, Y') : '-') }}
                     </div>
 
-                    <table style="width: 100%; font-size: 11.5px; line-height: 1.32; border-collapse: collapse; font-weight: 700;">
+                    <table style="width: 100%; font-size: 12.5px; line-height: 1.32; border-collapse: collapse; font-weight: 800;">
                         <tr>
-                            <td style="width: 22%; vertical-align: top; font-weight: 700; padding: 0;">Perhatian</td>
-                            <td style="width: 78%; vertical-align: top; padding: 0;">
+                            <td style="width: 23%; vertical-align: top; font-weight: 900; padding: 0;">Perhatian</td>
+                            <td style="width: 77%; vertical-align: top; padding: 0;">
                                 1. Barang-barang yang telah dibeli tidak dapat dikembalikan.<br>
                                 2. Pembayaran dengan cek/giro belum berarti lunas sebelum diuangkan.<br>
                                 3. CEK/GIRO atas nama : <strong>{{ $bankAccountName }}</strong>.<br>
@@ -755,20 +778,20 @@
                 </td>
 
                 {{-- TENGAH: Tanda Tangan (Sesuai Arahan User) --}}
-                <td style="width: 25%; text-align: center; vertical-align: top;">
+                <td style="width: 24%; text-align: center; vertical-align: top;">
                     <div class="signature-block">
-                        <div style="font-weight: 700; font-size: 13px;">Hormat Kami</div>
+                        <div style="font-weight: 800; font-size: 14px;">Hormat Kami</div>
                         <div class="signature-space"></div>
                         <div class="signature-name">{{ $signerName }}</div>
-                        <div style="font-weight: 700; font-size: 12.5px;">{{ $signerTitle }}</div>
+                        <div style="font-weight: 800; font-size: 13.5px;">{{ $signerTitle }}</div>
                     </div>
                 </td>
 
                 {{-- KANAN: PPN (jika ada) & Total Rp --}}
-                <td style="width: 27%; vertical-align: top;">
+                <td style="width: 28%; vertical-align: top;">
                     <div class="total-box">
                         @if($taxAmount > 0 || $isSjbPajak)
-                            <table style="width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 4px; font-weight: 700; font-size: 13.5px; font-variant-numeric: tabular-nums;">
+                            <table style="width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 4px; font-weight: 900; font-size: 14.5px; font-variant-numeric: tabular-nums;">
                                 <tr>
                                     <td style="text-align: left; padding: 0;">PPN Rp.</td>
                                     <td style="text-align: right; padding: 0;">{{ number_format($taxAmount, 2, ',', '.') }}</td>
@@ -785,7 +808,7 @@
         </table>
 
         {{-- FOOTER BAWAH --}}
-        <table style="width: 100%; margin-top: 8px; font-size: 12px; font-weight: 700; border-collapse: collapse; color: #000000;">
+        <table style="width: 100%; margin-top: 8px; font-size: 13px; font-weight: 800; border-collapse: collapse; color: #000000;">
             <tr>
                 <td style="width: 75%; text-align: left;">
                     User : {{ $userName }}, Tgl Cetak : {{ now()->format('d/m/Y H:i:s') }} ,Komp : {{ $computerName }}

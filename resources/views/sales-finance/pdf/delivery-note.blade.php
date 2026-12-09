@@ -3,36 +3,36 @@
 <head>
     <meta charset="utf-8">
     <style>
-        @page { margin: 4px; }
+        @page { margin: 6px; }
         * { box-sizing: border-box; }
-        body { font-family: DejaVu Sans, sans-serif; font-size: 6.8px; line-height: 1.12; color: #1f2937; }
+        body { font-family: DejaVu Sans, Tahoma, Arial, sans-serif; font-size: 10px; font-weight: 700; line-height: 1.25; color: #000000; }
         table { width: 100%; border-collapse: collapse; }
-        .doc { border: 1px solid #111827; padding: 4px; }
-        .header { border-bottom: 1.5px solid #111827; padding-bottom: 3px; margin-bottom: 3px; }
-        .brand { font-size: 6.8px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: #374151; }
-        h1 { font-size: 12px; margin: 0; letter-spacing: .4px; color: #111827; }
-        .doc-number { text-align: right; font-size: 6.8px; }
-        .doc-number strong { display: block; font-size: 8.4px; color: #111827; }
-        .pill { display: inline-block; border: 1px solid #111827; padding: 1px 3px; font-size: 6px; text-transform: uppercase; }
-        .section-title { margin: 4px 0 2px; font-size: 6.5px; font-weight: 700; color: #4b5563; text-transform: uppercase; }
-        .meta td { border: 0; padding: .8px 0; vertical-align: top; }
-        .meta .label { width: 31px; color: #6b7280; }
-        .customer { border: 1px solid #000000; background: #ffffff; padding: 3px; margin-top: 3px; }
-        .customer-name { font-size: 7.8px; font-weight: 700; color: #000000; }
-        .items { margin-top: 4px; border: 1px solid #000000; }
-        .items th { background: #ffffff; color: #000000; border-bottom: 1.5px solid #000000; padding: 2.5px 2px; font-size: 6.5px; font-weight: 700; text-transform: uppercase; }
-        .items td { border-top: 1px solid #9ca3af; padding: 2.5px 2px; vertical-align: top; }
+        .doc { border: 1.5px solid #000000; padding: 6px; }
+        .header { border-bottom: 1.5px solid #000000; padding-bottom: 4px; margin-bottom: 4px; }
+        .brand { font-size: 9.5px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: #000000; }
+        h1 { font-size: 15px; font-weight: 700; margin: 0; letter-spacing: .5px; color: #000000; }
+        .doc-number { text-align: right; font-size: 10px; font-weight: 700; color: #000000; }
+        .doc-number strong { display: block; font-size: 11.5px; color: #000000; }
+        .pill { display: inline-block; border: 1.5px solid #000000; padding: 1px 4px; font-size: 8.5px; font-weight: 700; text-transform: uppercase; color: #000000; }
+        .section-title { margin: 5px 0 3px; font-size: 9.5px; font-weight: 700; color: #000000; text-transform: uppercase; }
+        .meta td { border: 0; padding: 1.5px 0; vertical-align: top; font-weight: 700; color: #000000; }
+        .meta .label { width: 48px; color: #000000; font-weight: 700; }
+        .customer { border: 1.5px solid #000000; background: #ffffff; padding: 4px 5px; margin-top: 4px; }
+        .customer-name { font-size: 11.5px; font-weight: 700; color: #000000; }
+        .items { margin-top: 5px; border: 1.5px solid #000000; }
+        .items th { background: #ffffff; color: #000000; border-bottom: 1.5px solid #000000; padding: 3.5px 3px; font-size: 9.5px; font-weight: 700; text-transform: uppercase; }
+        .items td { border-top: 1px solid #000000; padding: 3.5px 3px; vertical-align: top; font-size: 10px; font-weight: 700; color: #000000; }
         .items tbody tr:nth-child(even) td { background: #ffffff; }
         .product-name { font-weight: 700; color: #000000; }
         .right { text-align: right; }
         .center { text-align: center; }
-        .muted { color: #374151; }
-        .note { border-left: 2px solid #000000; background: #ffffff; padding: 2px 3px; margin-top: 4px; }
-        .summary { margin-top: 3px; }
-        .summary td { border: 0; padding: .5px 0; }
-        .signatures { margin-top: 5px; table-layout: fixed; }
-        .signatures td { border: 0; text-align: center; padding: 0 1px; }
-        .sign-box { height: 19px; border: 1px solid #d1d5db; border-bottom: 1px solid #111827; margin: 2px 0 1px; }
+        .muted { color: #000000; font-weight: 700; }
+        .note { border-left: 2px solid #000000; background: #ffffff; padding: 3px 4px; margin-top: 5px; font-weight: 700; color: #000000; }
+        .summary { margin-top: 4px; }
+        .summary td { border: 0; padding: 1px 0; font-weight: 700; color: #000000; }
+        .signatures { margin-top: 6px; table-layout: fixed; }
+        .signatures td { border: 0; text-align: center; padding: 0 2px; font-weight: 700; color: #000000; }
+        .sign-box { height: 24px; border: 1px solid #000000; border-bottom: 1.5px solid #000000; margin: 3px 0 2px; }
     </style>
 </head>
 <body>
