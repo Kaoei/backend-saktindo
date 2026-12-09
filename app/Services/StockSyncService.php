@@ -35,13 +35,12 @@ class StockSyncService
                 $price = (float) ($supplierProduct->gudangProducts()->max('price') ?? 0);
             }
 
-            // Find matching TikTok Product by current or previous seller_sku / product_name
+            // Find matching TikTok Product without clobbering sibling products that share a duplicate SKU
             $product = null;
-            foreach (array_filter([$supplierProduct->sku, $previousSku]) as $skuLookup) {
-                $product = Product::where('seller_sku', $skuLookup)->first();
-                if ($product) {
-                    break;
-                }
+            if (!empty($supplierProduct->sku) && !empty($supplierProduct->item_name)) {
+                $product = Product::where('seller_sku', $supplierProduct->sku)
+                    ->where('product_name', $supplierProduct->item_name)
+                    ->first();
             }
 
             if (!$product) {
@@ -49,6 +48,17 @@ class StockSyncService
                     $product = Product::where('product_name', $nameLookup)->first();
                     if ($product) {
                         break;
+                    }
+                }
+            }
+
+            if (!$product) {
+                foreach (array_filter([$supplierProduct->sku, $previousSku]) as $skuLookup) {
+                    if (SupplierProduct::where('sku', $skuLookup)->count() <= 1) {
+                        $product = Product::where('seller_sku', $skuLookup)->first();
+                        if ($product) {
+                            break;
+                        }
                     }
                 }
             }
