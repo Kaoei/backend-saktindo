@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\GudangProduct;
 use App\Models\InBound;
+use App\Models\Invoice;
 use App\Models\OutBound;
 use App\Models\Product;
 use App\Models\Rak;
@@ -159,16 +160,31 @@ class StockFullIntegrationTest extends TestCase
 
         // 7. OutBound (-12) from rack A and then delete OutBound (+12 reversal)
         $so = SalesOrder::create([
-            'id' => 'SO-INT-001',
             'customer_name' => 'Customer Integrasi',
+            'customer_po_number' => 'PO-INT-001',
             'order_date' => now()->toDateString(),
-            'order_status' => 'confirmed',
+            'sales_type' => 'normal',
+            'toko' => 'JS',
+            'order_status' => 'invoiced',
             'subtotal' => 300000,
-            'total_amount' => 300000,
+            'grand_total' => 300000,
+        ]);
+        $invoice = Invoice::create([
+            'sales_order_id' => $so->id,
+            'invoice_number' => 'INV-INT-001',
+            'customer_name' => 'Customer Integrasi',
+            'invoice_date' => now()->toDateString(),
+            'due_date' => now()->addDays(7)->toDateString(),
+            'subtotal' => 300000,
+            'grand_total' => 300000,
+            'status' => 'unpaid',
         ]);
         $task = WarehouseTask::create([
-            'id' => 'WT-INT-001',
+            'id' => WarehouseTask::generateId(),
             'sales_order_id' => $so->id,
+            'invoice_id' => $invoice->id,
+            'toko' => 'js',
+            'task_type' => 'warehouse',
             'status' => 'process',
         ]);
         $gpA->refresh();
