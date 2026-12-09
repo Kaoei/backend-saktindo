@@ -65,6 +65,20 @@
             margin-top: 3px;
             color: #0f172a;
         }
+        .kpi-sub {
+            font-size: 8px;
+            color: #475569;
+            margin-top: 2px;
+        }
+        .filter-note {
+            border: 1px solid #cbd5e1;
+            border-left: 3px solid #1e293b;
+            background-color: #f8fafc;
+            padding: 5px 8px;
+            margin: 6px 0 10px;
+            font-size: 8.8px;
+            color: #334155;
+        }
         .text-success { color: #15803d; }
         .text-danger { color: #b91c1c; }
         .section-title {
@@ -125,6 +139,20 @@
     $periodText = ($startDate || $endDate)
         ? 'Periode: ' . ($startDate ? \Carbon\Carbon::parse($startDate)->format('d/m/Y') : 'Awal') . ' s/d ' . ($endDate ? \Carbon\Carbon::parse($endDate)->format('d/m/Y') : 'Sekarang')
         : 'Periode: Semua Tanggal';
+    $activeMethodLabel = $paymentGroupLabel ?? null;
+    if (!$activeMethodLabel && !empty($paymentGroup)) {
+        $activeMethodLabel = match ($paymentGroup) {
+            'cash' => 'Cash / Tunai',
+            'qris' => 'QRIS',
+            'transfer_js' => 'Transfer JS (BCA JS / Mandiri JS)',
+            'transfer_sjb' => 'Transfer SJB (BCA SJB / Mandiri SJB)',
+            'giro' => 'Cek / Giro',
+            default => strtoupper((string) $paymentGroup),
+        };
+    }
+    $filterMethodText = $activeMethodLabel
+        ? 'Filter Metode: ' . $activeMethodLabel
+        : 'Filter Metode: Semua Metode Pembayaran';
 @endphp
 
 <table class="header-table">
@@ -136,6 +164,7 @@
         <td style="width: 45%;">
             <div class="doc-title">{{ $titleText }}</div>
             <div class="doc-period">{{ $periodText }}</div>
+            <div class="doc-period" style="font-weight: bold; color: #0f172a;">{{ $filterMethodText }}</div>
         </td>
     </tr>
 </table>
@@ -150,6 +179,9 @@
             <td class="kpi-card">
                 <div class="kpi-label">Pelunasan Piutang Masuk</div>
                 <div class="kpi-value text-success">Rp {{ number_format($summary['ar_collected'] ?? 0, 0, ',', '.') }}</div>
+                @if($activeMethodLabel)
+                    <div class="kpi-sub">Semua Metode Pembayaran</div>
+                @endif
             </td>
             <td class="kpi-card">
                 <div class="kpi-label">Sisa Piutang (Outstanding)</div>
@@ -164,6 +196,9 @@
             <td class="kpi-card">
                 <div class="kpi-label">Pelunasan Hutang Keluar</div>
                 <div class="kpi-value text-success">Rp {{ number_format($summary['ap_paid'] ?? 0, 0, ',', '.') }}</div>
+                @if($activeMethodLabel)
+                    <div class="kpi-sub">Semua Metode Pembayaran</div>
+                @endif
             </td>
             <td class="kpi-card">
                 <div class="kpi-label">Sisa Hutang Supplier</div>
@@ -174,7 +209,9 @@
 </table>
 
 @if(($type ?? 'all') !== 'ap')
-    <div class="section-title">1. Rekap Piutang Bulanan (Accounts Receivable)</div>
+    <div class="section-title">
+        1. Rekap Piutang Bulanan (Accounts Receivable){{ $activeMethodLabel ? ' — Semua Metode Pembayaran' : '' }}
+    </div>
     <table class="data-table">
         <thead>
             <tr>
@@ -210,7 +247,14 @@
         @endif
     </table>
 
-    <div class="section-title">Rekap &amp; Rincian Pelunasan Piutang (AR) per Metode Pembayaran</div>
+    <div class="section-title">
+        Rekap &amp; Rincian Pelunasan Piutang (AR) per Metode Pembayaran{{ $activeMethodLabel ? ' — Filter: ' . $activeMethodLabel : '' }}
+    </div>
+    @if($activeMethodLabel)
+        <div class="filter-note">
+            <strong>Catatan Filter:</strong> Rekap Piutang Bulanan di atas mencakup <strong>Semua Metode Pembayaran</strong> pada periode terpilih, sedangkan rincian di bawah difilter khusus untuk metode <strong>{{ $activeMethodLabel }}</strong>.
+        </div>
+    @endif
     <table class="data-table">
         <thead>
             <tr>
@@ -230,7 +274,7 @@
         </tbody>
         <tfoot>
             <tr>
-                <td>TOTAL PELUNASAN PIUTANG</td>
+                <td>TOTAL PELUNASAN PIUTANG{{ $activeMethodLabel ? ' (' . strtoupper($activeMethodLabel) . ')' : '' }}</td>
                 <td class="text-right">{{ $arPayments->count() }} transaksi</td>
                 <td class="text-right text-success">Rp {{ number_format($summary['ar_payments_total'] ?? 0, 0, ',', '.') }}</td>
             </tr>
@@ -287,7 +331,9 @@
 @endif
 
 @if(($type ?? 'all') !== 'ar')
-    <div class="section-title">{{ ($type ?? 'all') === 'ap' ? '1.' : '2.' }} Rekap Hutang Bulanan (Accounts Payable)</div>
+    <div class="section-title">
+        {{ ($type ?? 'all') === 'ap' ? '1.' : '2.' }} Rekap Hutang Bulanan (Accounts Payable){{ $activeMethodLabel ? ' — Semua Metode Pembayaran' : '' }}
+    </div>
     <table class="data-table">
         <thead>
             <tr>
@@ -327,7 +373,14 @@
         @endif
     </table>
 
-    <div class="section-title">Rekap &amp; Rincian Pelunasan Hutang (AP) per Metode Pembayaran</div>
+    <div class="section-title">
+        Rekap &amp; Rincian Pelunasan Hutang (AP) per Metode Pembayaran{{ $activeMethodLabel ? ' — Filter: ' . $activeMethodLabel : '' }}
+    </div>
+    @if($activeMethodLabel)
+        <div class="filter-note">
+            <strong>Catatan Filter:</strong> Rekap Hutang Bulanan di atas mencakup <strong>Semua Metode Pembayaran</strong> pada periode terpilih, sedangkan rincian di bawah difilter khusus untuk metode <strong>{{ $activeMethodLabel }}</strong>.
+        </div>
+    @endif
     <table class="data-table">
         <thead>
             <tr>
@@ -347,7 +400,7 @@
         </tbody>
         <tfoot>
             <tr>
-                <td>TOTAL PELUNASAN HUTANG</td>
+                <td>TOTAL PELUNASAN HUTANG{{ $activeMethodLabel ? ' (' . strtoupper($activeMethodLabel) . ')' : '' }}</td>
                 <td class="text-right">{{ $apPayments->count() }} transaksi</td>
                 <td class="text-right text-success">Rp {{ number_format($summary['ap_payments_total'] ?? 0, 0, ',', '.') }}</td>
             </tr>

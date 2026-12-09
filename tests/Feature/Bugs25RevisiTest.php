@@ -169,6 +169,10 @@ class Bugs25RevisiTest extends TestCase
         $this->assertEquals('BCA SJB', $payment->bank_name);
 
         // Bug #1: Cetak laporan pelunasan dikelompokkan & filter per metode pembayaran
+        $this->actingAs($this->admin)->get(route('finance.report', ['payment_group' => 'transfer_sjb']))
+            ->assertOk()
+            ->assertSee('Mencakup semua metode pembayaran');
+
         $this->actingAs($this->admin)->get(route('finance.report.print', ['type' => 'ar', 'payment_group' => 'transfer_sjb']))
             ->assertOk()
             ->assertHeader('content-type', 'application/pdf');

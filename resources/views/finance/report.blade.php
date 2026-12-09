@@ -60,7 +60,12 @@
     <div class="col-md-6 mb-4">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <h5 class="card-title mb-0 fw-semibold">Laporan Piutang Bulanan (AR)</h5>
+                <div>
+                    <h5 class="card-title mb-0 fw-semibold">Laporan Piutang Bulanan (AR)</h5>
+                    @if(!empty($paymentGroupLabel))
+                        <small class="text-muted">Mencakup semua metode pembayaran</small>
+                    @endif
+                </div>
                 <a href="{{ route('finance.report.print', array_merge(['type' => 'ar'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-outline-dark">
                     <i class="feather icon-printer me-1"></i> Print
                 </a>
@@ -100,7 +105,12 @@
     <div class="col-md-6 mb-4">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
-                <h5 class="card-title mb-0 fw-semibold">Laporan Hutang Bulanan (AP)</h5>
+                <div>
+                    <h5 class="card-title mb-0 fw-semibold">Laporan Hutang Bulanan (AP)</h5>
+                    @if(!empty($paymentGroupLabel))
+                        <small class="text-muted">Mencakup semua metode pembayaran</small>
+                    @endif
+                </div>
                 <a href="{{ route('finance.report.print', array_merge(['type' => 'ap'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-outline-dark">
                     <i class="feather icon-printer me-1"></i> Print
                 </a>

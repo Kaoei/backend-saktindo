@@ -795,6 +795,8 @@ class FinanceController extends Controller
             'ap_payments_total' => (float) $apPayments->sum('amount'),
         ];
 
+        $paymentGroupLabel = $paymentGroup ? ($groupDefs[$paymentGroup] ?? null) : null;
+
         return compact(
             'arMonthly',
             'apMonthly',
@@ -803,6 +805,7 @@ class FinanceController extends Controller
             'arGroupedPayments',
             'apGroupedPayments',
             'paymentGroup',
+            'paymentGroupLabel',
             'summary',
             'startDate',
             'endDate'
