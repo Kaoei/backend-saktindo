@@ -2,9 +2,12 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\InBound;
 use App\Models\Supplier;
 use App\Models\SupplierContact;
 use App\Models\SupplierPaymentTerm;
+use App\Models\SupplierPO;
+use App\Models\SupplierPOItem;
 use App\Models\SupplierProduct;
 use App\Models\SupplierPurchaseHistory;
 use App\Models\Brand;
@@ -14,8 +17,11 @@ use App\Models\Product;
 use App\Models\SubCategory;
 use App\Services\StockSyncService;
 use App\Support\ActivityLogger;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
@@ -27,7 +33,13 @@ class SupplierController extends Controller
         $sortBy = $request->query('sort', 'latest');
 
         $query = Supplier::query()
-            ->withCount(['contacts', 'products', 'purchaseHistories', 'paymentTerms']);
+            ->withCount([
+                'contacts',
+                'products',
+                'purchaseHistories',
+                'purchaseOrders' => fn ($q) => $q->where('status', '!=', 'cancelled'),
+                'paymentTerms',
+            ]);
 
         match ($sortBy) {
             'oldest' => $query->oldest(),
@@ -45,6 +57,13 @@ class SupplierController extends Controller
         };
 
         $suppliers = $query->get();
+        foreach ($suppliers as $sup) {
+            $sup->purchase_histories_count = (int) $sup->purchase_histories_count + (int) ($sup->purchase_orders_count ?? 0);
+        }
+
+        if ($sortBy === 'purchases_desc') {
+            $suppliers = $suppliers->sortByDesc('purchase_histories_count')->values();
+        }
 
         return view('suppliers.index', compact('suppliers', 'sortBy'));
     }
@@ -71,7 +90,9 @@ class SupplierController extends Controller
             'paymentTerms' => fn ($query) => $query->orderByDesc('is_default')->orderBy('due_days'),
         ]);
 
-        return view('suppliers.show', compact('supplier'));
+        $unifiedPurchases = $this->buildUnifiedPurchaseRecords(null, null, null, $supplier->id);
+
+        return view('suppliers.show', compact('supplier', 'unifiedPurchases'));
     }
 
     public function edit(Supplier $supplier)
@@ -282,15 +303,250 @@ class SupplierController extends Controller
         }
     }
 
-    public function purchases()
+    public function purchases(Request $request)
     {
-        $purchaseHistories = SupplierPurchaseHistory::query()
-            ->with('supplier')
-            ->latest('purchase_date')
-            ->latest()
-            ->get();
+        $startDate = trim((string) $request->query('start_date', ''));
+        $endDate = trim((string) $request->query('end_date', ''));
+        $itemName = trim((string) $request->query('item_name', ''));
+        $supplierId = trim((string) $request->query('supplier_id', ''));
+        $perPage = (int) $request->query('per_page', 20);
+        if (!in_array($perPage, [10, 20, 50, 100], true)) {
+            $perPage = 20;
+        }
 
-        return view('suppliers.purchases', compact('purchaseHistories'));
+        $allRecords = $this->buildUnifiedPurchaseRecords(
+            $startDate !== '' ? $startDate : null,
+            $endDate !== '' ? $endDate : null,
+            $itemName !== '' ? $itemName : null,
+            $supplierId !== '' ? $supplierId : null
+        );
+
+        $summary = [
+            'total_transactions' => $allRecords->count(),
+            'total_qty' => (float) $allRecords->sum('quantity'),
+            'total_amount' => (float) $allRecords->sum('total_amount'),
+        ];
+
+        $page = max(1, (int) $request->query('page', 1));
+        $sliced = $allRecords->slice(($page - 1) * $perPage, $perPage)->values();
+        $purchaseHistories = new LengthAwarePaginator(
+            $sliced,
+            $allRecords->count(),
+            $perPage,
+            $page,
+            [
+                'path' => $request->url(),
+                'query' => $request->query(),
+            ]
+        );
+
+        $suppliers = $this->supplierOptions();
+        $productOptions = SupplierProduct::query()
+            ->select('item_name', 'sku')
+            ->whereNotNull('item_name')
+            ->orderBy('item_name')
+            ->get()
+            ->unique('item_name')
+            ->values();
+
+        return view('suppliers.purchases', compact(
+            'purchaseHistories',
+            'suppliers',
+            'productOptions',
+            'summary',
+            'startDate',
+            'endDate',
+            'itemName',
+            'supplierId',
+            'perPage'
+        ));
+    }
+
+    /**
+     * Build unified, real-time purchase history combining:
+     * 1. Supplier PO items (supplier_pos + supplier_po_items, non-cancelled)
+     * 2. Standalone real InBound receipts (without supplier_po_id, excluding Saldo Awal / Auto Reconcile)
+     * 3. Manual SupplierPurchaseHistory entries
+     */
+    private function buildUnifiedPurchaseRecords(
+        ?string $startDate = null,
+        ?string $endDate = null,
+        ?string $itemName = null,
+        ?string $supplierId = null
+    ): Collection {
+        $records = collect();
+
+        // 1. Purchase Orders (SupplierPOItem + SupplierPO)
+        $poItemsQuery = SupplierPOItem::query()
+            ->with(['supplierPo.supplier', 'supplierProduct'])
+            ->whereHas('supplierPo', function ($q) use ($startDate, $endDate, $supplierId) {
+                $q->where('status', '!=', 'cancelled');
+                if ($startDate) {
+                    $q->whereDate('order_date', '>=', $startDate);
+                }
+                if ($endDate) {
+                    $q->whereDate('order_date', '<=', $endDate);
+                }
+                if ($supplierId) {
+                    $q->where('supplier_id', $supplierId);
+                }
+            });
+
+        if ($itemName) {
+            $poItemsQuery->whereHas('supplierProduct', function ($q) use ($itemName) {
+                $q->where('item_name', 'like', "%{$itemName}%")
+                    ->orWhere('sku', 'like', "%{$itemName}%");
+            });
+        }
+
+        foreach ($poItemsQuery->get() as $poItem) {
+            $po = $poItem->supplierPo;
+            if (!$po) {
+                continue;
+            }
+            $d1 = (float) ($poItem->discount_1 ?? $poItem->discount ?? 0);
+            $d2 = (float) ($poItem->discount_2 ?? 0);
+            $d3 = (float) ($poItem->discount_3 ?? 0);
+            $d4 = (float) ($poItem->discount_4 ?? 0);
+            $basePrice = (float) ($poItem->price ?? 0);
+            $netUnitPrice = $basePrice * (1 - $d1 / 100) * (1 - $d2 / 100) * (1 - $d3 / 100) * (1 - $d4 / 100);
+            $qty = (float) ($poItem->qty ?? 0);
+            $lineTotal = $netUnitPrice * $qty;
+
+            $orderDate = $po->order_date ? Carbon::parse($po->order_date) : $po->created_at;
+
+            $records->push((object) [
+                'source' => 'po',
+                'sort_date' => $orderDate ? $orderDate->format('Y-m-d') : '1970-01-01',
+                'sort_ts' => $po->created_at?->timestamp ?? 0,
+                'purchase_date' => $orderDate,
+                'supplier_id' => $po->supplier_id,
+                'supplier' => $po->supplier,
+                'invoice_number' => $po->po_number ?: $po->id,
+                'reference_number' => $po->reference_number,
+                'item_name' => $poItem->supplierProduct?->item_name ?: ('Produk #' . $poItem->supplier_product_id),
+                'item_sku' => $poItem->supplierProduct?->sku,
+                'quantity' => $qty,
+                'unit_price' => $netUnitPrice,
+                'total_amount' => $lineTotal,
+                'status' => $po->status ?: 'pending',
+                'payment_status' => $po->payment_status ?: 'unpaid',
+                'po_id' => $po->id,
+                'inbound_id' => null,
+                'manual_model' => null,
+            ]);
+        }
+
+        // 2. Standalone real InBounds (without supplier_po_id, excluding Saldo Awal / Auto Reconcile / Import / Manual Gudang)
+        $inboundQuery = InBound::query()
+            ->with(['supplier', 'supplierProduct'])
+            ->whereNull('supplier_po_id')
+            ->where('status', '!=', 'cancelled')
+            ->where(function ($q) {
+                $q->whereNull('notes')
+                    ->orWhere(function ($sub) {
+                        $sub->where('notes', 'not like', '%Saldo Awal%')
+                            ->where('notes', 'not like', '%Auto Reconcile%')
+                            ->where('notes', 'not like', '%Import Excel%')
+                            ->where('notes', 'not like', '%Migrasi%')
+                            ->where('notes', 'not like', '%Input Manual Stok Gudang%');
+                    });
+            })
+            ->whereDoesntHave('supplier', function ($q) {
+                $q->whereRaw('LOWER(name) = ?', ['saldo awal']);
+            });
+
+        if ($startDate) {
+            $inboundQuery->whereDate('received_date', '>=', $startDate);
+        }
+        if ($endDate) {
+            $inboundQuery->whereDate('received_date', '<=', $endDate);
+        }
+        if ($supplierId) {
+            $inboundQuery->where('supplier_id', $supplierId);
+        }
+        if ($itemName) {
+            $inboundQuery->whereHas('supplierProduct', function ($q) use ($itemName) {
+                $q->where('item_name', 'like', "%{$itemName}%")
+                    ->orWhere('sku', 'like', "%{$itemName}%");
+            });
+        }
+
+        foreach ($inboundQuery->get() as $inb) {
+            $recDate = $inb->received_date ? Carbon::parse($inb->received_date) : $inb->created_at;
+            $qty = (float) ($inb->qty_received ?? 0);
+            $unitPrice = (float) ($inb->hpp ?? 0);
+
+            $records->push((object) [
+                'source' => 'inbound',
+                'sort_date' => $recDate ? $recDate->format('Y-m-d') : '1970-01-01',
+                'sort_ts' => $inb->created_at?->timestamp ?? 0,
+                'purchase_date' => $recDate,
+                'supplier_id' => $inb->supplier_id,
+                'supplier' => $inb->supplier,
+                'invoice_number' => $inb->invoice_number ?: $inb->id,
+                'reference_number' => $inb->id,
+                'item_name' => $inb->supplierProduct?->item_name ?: ('Produk #' . $inb->supplier_product_id),
+                'item_sku' => $inb->supplierProduct?->sku,
+                'quantity' => $qty,
+                'unit_price' => $unitPrice,
+                'total_amount' => $qty * $unitPrice,
+                'status' => $inb->status ?: 'received',
+                'payment_status' => null,
+                'po_id' => null,
+                'inbound_id' => $inb->id,
+                'manual_model' => null,
+            ]);
+        }
+
+        // 3. Manual SupplierPurchaseHistory entries
+        $manualQuery = SupplierPurchaseHistory::query()->with('supplier');
+        if ($startDate) {
+            $manualQuery->whereDate('purchase_date', '>=', $startDate);
+        }
+        if ($endDate) {
+            $manualQuery->whereDate('purchase_date', '<=', $endDate);
+        }
+        if ($supplierId) {
+            $manualQuery->where('supplier_id', $supplierId);
+        }
+        if ($itemName) {
+            $manualQuery->where(function ($q) use ($itemName) {
+                $q->where('item_name', 'like', "%{$itemName}%")
+                    ->orWhere('invoice_number', 'like', "%{$itemName}%");
+            });
+        }
+
+        foreach ($manualQuery->get() as $history) {
+            $records->push((object) [
+                'source' => 'manual',
+                'sort_date' => $history->purchase_date ? $history->purchase_date->format('Y-m-d') : '1970-01-01',
+                'sort_ts' => $history->created_at?->timestamp ?? 0,
+                'purchase_date' => $history->purchase_date,
+                'supplier_id' => $history->supplier_id,
+                'supplier' => $history->supplier,
+                'invoice_number' => $history->invoice_number ?: '-',
+                'reference_number' => null,
+                'item_name' => $history->item_name,
+                'item_sku' => null,
+                'quantity' => (float) $history->quantity,
+                'unit_price' => (float) $history->unit_price,
+                'total_amount' => (float) $history->total_amount,
+                'status' => $history->status ?: 'received',
+                'payment_status' => null,
+                'po_id' => null,
+                'inbound_id' => null,
+                'manual_model' => $history,
+            ]);
+        }
+
+        return $records->sort(function ($a, $b) {
+            $dateCmp = strcmp($b->sort_date, $a->sort_date);
+            if ($dateCmp !== 0) {
+                return $dateCmp;
+            }
+            return ($b->sort_ts ?? 0) <=> ($a->sort_ts ?? 0);
+        })->values();
     }
 
     public function createPurchase()

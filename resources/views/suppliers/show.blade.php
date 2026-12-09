@@ -170,12 +170,21 @@
                 <table id="supplier-detail-purchases-table" class="table table-hover m-b-0 w-100">
                     <thead><tr><th>Tanggal</th><th>Invoice</th><th>Item</th><th>Qty</th><th>Total</th><th>Status</th><th class="text-end" style="width: 70px;">Action</th></tr></thead>
                     <tbody>
-                        @foreach($supplier->purchaseHistories as $history)
+                        @foreach(($unifiedPurchases ?? $supplier->purchaseHistories) as $history)
                             <tr>
-                                <td data-order="{{ $history->purchase_date?->format('Y-m-d') }}">{{ $history->purchase_date?->format('Y-m-d') }}</td><td>{{ $history->invoice_number ?: '-' }}</td><td>{{ $history->item_name }}</td><td data-order="{{ (float) $history->quantity }}">{{ number_format((float) $history->quantity, 2) }}</td><td data-order="{{ (float) $history->total_amount }}">Rp {{ number_format((float) $history->total_amount, 0, ',', '.') }}</td><td>{{ ucfirst($history->status) }}</td>
+                                <td data-order="{{ $history->purchase_date?->format('Y-m-d') }}">{{ $history->purchase_date?->format('Y-m-d') }}</td>
+                                <td>{{ $history->invoice_number ?: '-' }}</td>
+                                <td>{{ $history->item_name }}</td>
+                                <td data-order="{{ (float) $history->quantity }}">{{ number_format((float) $history->quantity, 0, ',', '.') }}</td>
+                                <td data-order="{{ (float) $history->total_amount }}">Rp {{ number_format((float) $history->total_amount, 0, ',', '.') }}</td>
+                                <td>{{ ucfirst($history->status) }}</td>
                                 <td class="text-end">
-                                    @if(auth()->user()?->hasPermission('suppliers.edit'))
-                                        <a href="{{ route('suppliers.purchases.edit', $history) }}" class="text-success" title="Edit"><i class="feather icon-edit f-16 text-success"></i></a>
+                                    @if(($history->source ?? 'manual') === 'po' && !empty($history->po_id))
+                                        <a href="{{ route('supplier-po.show', $history->po_id) }}" class="text-primary" title="Lihat PO"><i class="feather icon-eye f-16"></i></a>
+                                    @elseif(($history->source ?? 'manual') === 'inbound' && !empty($history->inbound_id))
+                                        <a href="{{ route('inbound.print', $history->inbound_id) }}" target="_blank" class="text-secondary" title="Cetak Inbound"><i class="feather icon-printer f-16"></i></a>
+                                    @elseif(auth()->user()?->hasPermission('suppliers.edit'))
+                                        <a href="{{ route('suppliers.purchases.edit', $history->manual_model ?? $history) }}" class="text-success" title="Edit"><i class="feather icon-edit f-16 text-success"></i></a>
                                     @endif
                                 </td>
                             </tr>
