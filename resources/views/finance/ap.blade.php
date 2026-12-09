@@ -5,7 +5,6 @@
 ])
 
 @push('styles')
-    <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/dataTables.bootstrap5.min.css">
 @endpush
 
 @section('content')
@@ -37,9 +36,96 @@
             </div>
         @endif
 
+        @php
+            $hasApFilter = request()->filled('search') || request()->filled('supplier_id') || request()->filled('status') || request()->filled('start_date') || request()->filled('end_date');
+        @endphp
+
+        <div class="row g-3 mb-3">
+            <div class="col-md-4">
+                <div class="card border shadow-sm mb-0 h-100">
+                    <div class="card-body py-3">
+                        <div class="text-muted small fw-semibold text-uppercase">Total Tagihan Hutang</div>
+                        <div class="fs-4 fw-bold text-dark mt-1">Rp {{ number_format($apSummary['total_amount'] ?? 0, 0, ',', '.') }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border shadow-sm mb-0 h-100">
+                    <div class="card-body py-3">
+                        <div class="text-muted small fw-semibold text-uppercase">Sudah Dibayar</div>
+                        <div class="fs-4 fw-bold text-success mt-1">Rp {{ number_format($apSummary['paid_amount'] ?? 0, 0, ',', '.') }}</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-4">
+                <div class="card border shadow-sm mb-0 h-100">
+                    <div class="card-body py-3">
+                        <div class="text-muted small fw-semibold text-uppercase">Sisa Hutang Belum Lunas</div>
+                        <div class="fs-4 fw-bold text-danger mt-1">Rp {{ number_format($apSummary['outstanding_amount'] ?? 0, 0, ',', '.') }}</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card border shadow-sm mb-3">
+            <div class="card-body py-3">
+                <form method="GET" action="{{ route('finance.ap') }}" class="row g-2 align-items-end">
+                    <div class="col-sm-6 col-lg-3">
+                        <label for="ap-search" class="form-label small fw-semibold mb-1">Cari Invoice / PO / Supplier / Barang</label>
+                        <input type="text" id="ap-search" name="search" value="{{ request('search') }}" class="form-control form-control-sm" placeholder="No. PO, No. Ref, nama supplier...">
+                    </div>
+                    <div class="col-sm-6 col-lg-2">
+                        <label for="ap-supplier" class="form-label small fw-semibold mb-1">Supplier</label>
+                        <select id="ap-supplier" name="supplier_id" class="form-select form-select-sm">
+                            <option value="">-- Semua Supplier --</option>
+                            @foreach(($suppliers ?? []) as $sup)
+                                <option value="{{ $sup->id }}" @selected(request('supplier_id') == $sup->id)>{{ $sup->name }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-sm-4 col-lg-2">
+                        <label for="ap-status" class="form-label small fw-semibold mb-1">Status Bayar</label>
+                        <select id="ap-status" name="status" class="form-select form-select-sm">
+                            <option value="">Semua Status</option>
+                            <option value="unpaid" @selected(request('status') === 'unpaid')>Belum Bayar</option>
+                            <option value="partial" @selected(request('status') === 'partial')>Sebagian</option>
+                            <option value="paid" @selected(request('status') === 'paid')>Lunas</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-4 col-lg-1">
+                        <label for="ap-start-date" class="form-label small fw-semibold mb-1">Dari Tgl</label>
+                        <input type="date" id="ap-start-date" name="start_date" value="{{ request('start_date') }}" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-sm-4 col-lg-1">
+                        <label for="ap-end-date" class="form-label small fw-semibold mb-1">Sampai</label>
+                        <input type="date" id="ap-end-date" name="end_date" value="{{ request('end_date') }}" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-sm-4 col-lg-1">
+                        <label for="ap-per-page" class="form-label small fw-semibold mb-1">Tampil</label>
+                        <select id="ap-per-page" name="per_page" class="form-select form-select-sm">
+                            @foreach([15, 25, 50, 100] as $opt)
+                                <option value="{{ $opt }}" @selected(($perPage ?? 15) == $opt)>{{ $opt }}</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-sm-8 col-lg-2 d-flex gap-2">
+                        <button type="submit" class="btn btn-sm btn-primary flex-grow-1 fw-semibold">
+                            <i class="feather icon-search me-1"></i> Filter
+                        </button>
+                        @if($hasApFilter)
+                            <a href="{{ route('finance.ap') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+                        @endif
+                    </div>
+                </form>
+            </div>
+        </div>
+
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Hutang ke Supplier</h5>
+                <div>
+                    <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Hutang ke Supplier</h5>
+                    <small class="text-muted">Total {{ number_format($purchases->total()) }} tagihan hutang ditemukan</small>
+                </div>
                 <div class="d-flex flex-wrap gap-2">
                     <a href="{{ route('finance.report.print', ['type' => 'ap']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
                         <i class="feather icon-printer me-1"></i> Print Laporan Hutang
@@ -168,11 +254,29 @@
                                     </td>
                                 </tr>
                             @empty
+                                <tr>
+                                    <td colspan="8" class="text-center py-5 text-muted">
+                                        <div class="fw-semibold mb-1">Tidak ada data hutang ditemukan.</div>
+                                        @if($hasApFilter)
+                                            <a href="{{ route('finance.ap') }}" class="btn btn-sm btn-outline-primary mt-2">Reset Filter</a>
+                                        @endif
+                                    </td>
+                                </tr>
                             @endforelse
                         </tbody>
                     </table>
                 </div>
             </div>
+            @if($purchases->total() > 0)
+                <div class="card-footer bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <small class="text-muted">
+                        Menampilkan {{ $purchases->firstItem() }}–{{ $purchases->lastItem() }} dari {{ number_format($purchases->total()) }} tagihan hutang
+                    </small>
+                    <div>
+                        {{ $purchases->links() }}
+                    </div>
+                </div>
+            @endif
         </div>
 
         <!-- Payment Modal -->
@@ -258,19 +362,8 @@
 @endsection
 
 @push('scripts')
-    <script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
-    <script src="https://cdn.datatables.net/1.13.8/js/dataTables.bootstrap5.min.js"></script>
     <script>
         $(function () {
-            $('#ap-table').DataTable({
-                pageLength: 10,
-                order: [[4, 'desc']],
-                language: { emptyTable: 'Tidak ada data hutang ditemukan.' },
-                columnDefs: [
-                    { orderable: false, searchable: false, targets: [7] }
-                ]
-            });
-
             $(document).on('click', '.btn-pay', function(e) {
                 e.preventDefault();
                 const id = $(this).data('id') || $(this).attr('data-id');

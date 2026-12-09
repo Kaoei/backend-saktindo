@@ -312,19 +312,43 @@ class FinanceController extends Controller
             $query->where('supplier_id', $request->supplier_id);
         }
 
+        if ($request->filled('start_date')) {
+            $query->whereDate('order_date', '>=', $request->start_date);
+        }
+
+        if ($request->filled('end_date')) {
+            $query->whereDate('order_date', '<=', $request->end_date);
+        }
+
         if ($request->filled('search')) {
-            $search = $request->search;
+            $search = trim((string) $request->search);
             $query->where(function ($q) use ($search) {
                 $q->where('po_number', 'like', "%{$search}%")
                   ->orWhere('reference_number', 'like', "%{$search}%")
                   ->orWhereHas('supplier', function ($sq) use ($search) {
                       $sq->where('name', 'like', "%{$search}%")
                          ->orWhere('company_name', 'like', "%{$search}%");
+                  })
+                  ->orWhereHas('items.supplierProduct', function ($pq) use ($search) {
+                      $pq->where('item_name', 'like', "%{$search}%")
+                         ->orWhere('sku', 'like', "%{$search}%");
                   });
             });
         }
 
-        $purchases = $query->latest('order_date')->latest('id')->paginate(15);
+        $perPage = (int) $request->query('per_page', 15);
+        if (!in_array($perPage, [15, 25, 50, 100], true)) {
+            $perPage = 15;
+        }
+
+        $summaryQuery = clone $query;
+        $apSummary = [
+            'total_amount' => (float) (clone $summaryQuery)->sum('total_amount'),
+            'paid_amount' => (float) (clone $summaryQuery)->sum(DB::raw('COALESCE(paid_amount, 0)')),
+            'outstanding_amount' => (float) (clone $summaryQuery)->sum(DB::raw('COALESCE(outstanding_amount, total_amount)')),
+        ];
+
+        $purchases = $query->latest('order_date')->latest('id')->paginate($perPage)->withQueryString();
 
         // Fallback: If no SupplierPO exists in system at all, but SupplierPurchaseHistory does, use that
         if ($purchases->total() === 0 && SupplierPO::count() === 0 && SupplierPurchaseHistory::count() > 0) {
@@ -332,10 +356,12 @@ class FinanceController extends Controller
             if ($request->filled('status')) {
                 $sphQuery->where('status', $request->status);
             }
-            $purchases = $sphQuery->latest()->paginate(15);
+            $purchases = $sphQuery->latest()->paginate($perPage)->withQueryString();
         }
 
-        return view('finance.ap', compact('purchases'));
+        $suppliers = \App\Models\Supplier::orderBy('name')->get(['id', 'name']);
+
+        return view('finance.ap', compact('purchases', 'suppliers', 'apSummary', 'perPage'));
     }
 
     /**
