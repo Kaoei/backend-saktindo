@@ -110,7 +110,7 @@
                 </div>
                 @php
                     $isInvoicedOrCompleted = in_array($order->order_status, ['invoiced', 'completed'], true) || !empty($order->invoice_id);
-                    $isSuperAdmin = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
+                    $isSuperAdmin = (bool) auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN);
                     $canEditSo = $isInvoicedOrCompleted
                         ? $isSuperAdmin
                         : (bool) auth()->user()?->hasPermission('sales_finance.edit');

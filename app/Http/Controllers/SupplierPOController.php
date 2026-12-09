@@ -7,28 +7,64 @@ use App\Models\SupplierPO;
 use App\Models\SupplierPOItem;
 use App\Models\SupplierProduct;
 use App\Models\Product;
+use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
 
 class SupplierPOController extends Controller
 {
+    public const EDIT_ALLOWED_ROLES = [
+        User::ROLE_SALES,
+        User::ROLE_FINANCE,
+        User::ROLE_SUPER_ADMIN,
+    ];
+
+    public static function userCanEdit(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        foreach (self::EDIT_ALLOWED_ROLES as $role) {
+            if ($user->hasRole($role)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function authorizeEdit(): void
+    {
+        if (! self::userCanEdit(auth()->user())) {
+            abort(403, 'Anda tidak memiliki akses untuk mengedit Purchase Order Supplier. Fitur ini hanya untuk Sales, Finance, dan Super Admin.');
+        }
+    }
+
     public function index()
     {
         $supplierPos = SupplierPO::with('supplier')->latest()->paginate(15);
-        return view('supplier_po.index', compact('supplierPos'));
+        $canEditPo = self::userCanEdit(auth()->user());
+        return view('supplier_po.index', compact('supplierPos', 'canEditPo'));
     }
 
     private function getProductsWithVariations()
     {
-        return SupplierProduct::orderBy('item_name')->get()->map(function ($p) {
-            $cat = Product::where('seller_sku', $p->sku)->first();
-            if ($cat && !empty($cat->variation_value)) {
-                $vVal = trim($cat->variation_value);
-                if ($vVal !== '' && !str_contains(strtolower($p->item_name), strtolower($vVal))) {
-                    $p->item_name .= " [Variasi: {$vVal}]";
-                }
+        $supplierProducts = SupplierProduct::orderBy('item_name')->get();
+        $skus = $supplierProducts->pluck('sku')->filter()->unique()->values();
+        $variationsBySku = $skus->isNotEmpty()
+            ? Product::whereIn('seller_sku', $skus)
+                ->whereNotNull('variation_value')
+                ->pluck('variation_value', 'seller_sku')
+            : collect();
+
+        return $supplierProducts->map(function ($p) use ($variationsBySku) {
+            $vVal = trim((string) ($variationsBySku[$p->sku] ?? ''));
+            if ($vVal !== '' && !str_contains(strtolower($p->item_name), strtolower($vVal))) {
+                $p->item_name .= " [Variasi: {$vVal}]";
             }
             return $p;
         });
@@ -150,11 +186,19 @@ class SupplierPOController extends Controller
     public function show(SupplierPO $supplierPo)
     {
         $supplierPo->load(['supplier', 'items.supplierProduct']);
-        return view('supplier_po.show', compact('supplierPo'));
+        $canEditPo = self::userCanEdit(auth()->user());
+        return view('supplier_po.show', compact('supplierPo', 'canEditPo'));
     }
 
     public function edit(SupplierPO $supplierPo)
     {
+        $this->authorizeEdit();
+
+        if ($supplierPo->status === 'cancelled') {
+            return redirect()->route('supplier-po.index')
+                ->with('error', 'Purchase Order yang sudah dibatalkan tidak dapat diubah.');
+        }
+
         $supplierPo->load(['supplier', 'items.supplierProduct']);
         $suppliers = Supplier::orderBy('name')->get();
         $products = $this->getProductsWithVariations();
@@ -164,6 +208,8 @@ class SupplierPOController extends Controller
 
     public function update(Request $request, SupplierPO $supplierPo): RedirectResponse
     {
+        $this->authorizeEdit();
+
         if ($supplierPo->status === 'received' && $request->filled('status') && $request->status === 'pending') {
             return back()->with('error', 'Purchase Order yang sudah Received (Approved) tidak dapat dikirim kembali ke status Pending.');
         }
@@ -171,7 +217,7 @@ class SupplierPOController extends Controller
             return back()->with('error', 'Purchase Order yang sudah dibatalkan tidak dapat diubah.');
         }
 
-        $request->validate([
+        $validated = $request->validate([
             'supplier_id' => 'required|exists:suppliers,id',
             'order_date' => 'required|date',
             'reference_number' => 'nullable|string|max:255',
@@ -194,10 +240,12 @@ class SupplierPOController extends Controller
         try {
             DB::beginTransaction();
 
+            $lockedPo = SupplierPO::where('id', $supplierPo->id)->lockForUpdate()->firstOrFail();
+
             $subtotal = 0;
             $itemsToInsert = [];
 
-            foreach ($request->items as $item) {
+            foreach ($validated['items'] as $item) {
                 $d1 = (float) ($item['discount_1'] ?? $item['discount'] ?? 0);
                 $d2 = (float) ($item['discount_2'] ?? 0);
                 $d3 = (float) ($item['discount_3'] ?? 0);
@@ -210,7 +258,7 @@ class SupplierPOController extends Controller
                 $subtotal += $lineTotal;
 
                 $itemsToInsert[] = [
-                    'supplier_po_id' => $supplierPo->id,
+                    'supplier_po_id' => $lockedPo->id,
                     'supplier_product_id' => $item['product_id'],
                     'qty' => $qty,
                     'price' => $price,
@@ -224,20 +272,27 @@ class SupplierPOController extends Controller
                 ];
             }
 
-            $additionalDiscount = (float) ($request->additional_discount ?? 0);
-            $taxType = $request->tax_type ?? 'non_pajak';
-            $taxAmount = ($taxType === 'pajak') ? (float) ($request->tax_amount ?? 0) : 0;
+            $additionalDiscount = (float) ($validated['additional_discount'] ?? 0);
+            $taxType = $validated['tax_type'] ?? 'non_pajak';
+            $taxAmount = ($taxType === 'pajak') ? (float) ($validated['tax_amount'] ?? 0) : 0;
             $dpp = max(0, $subtotal - $additionalDiscount);
             $totalAmount = $dpp + $taxAmount;
 
-            $paidAmount = (float) ($supplierPo->paid_amount ?? 0);
+            $paidAmount = (float) ($lockedPo->paid_amount ?? 0);
             $outstandingAmount = max(0, $totalAmount - $paidAmount);
             $paymentStatus = $outstandingAmount <= 0.01 ? 'paid' : ($paidAmount > 0 ? 'partial' : 'unpaid');
 
+            $supplier = Supplier::find($validated['supplier_id']);
+            $dueDays = (int) ($supplier?->payment_due_days ?? 0);
+            $dueDate = $dueDays > 0
+                ? Carbon::parse($validated['order_date'])->addDays($dueDays)->toDateString()
+                : $lockedPo->due_date;
+
             $updateData = [
-                'supplier_id' => $request->supplier_id,
-                'reference_number' => $request->reference_number,
-                'order_date' => $request->order_date,
+                'supplier_id' => $validated['supplier_id'],
+                'reference_number' => $validated['reference_number'] ?? null,
+                'order_date' => $validated['order_date'],
+                'due_date' => $dueDate,
                 'subtotal' => $subtotal,
                 'additional_discount' => $additionalDiscount,
                 'tax_type' => $taxType,
@@ -245,22 +300,22 @@ class SupplierPOController extends Controller
                 'total_amount' => $totalAmount,
                 'outstanding_amount' => $outstandingAmount,
                 'payment_status' => $paymentStatus,
-                'notes' => $request->notes,
+                'notes' => $validated['notes'] ?? null,
             ];
 
-            if ($request->filled('status')) {
-                $updateData['status'] = $request->status;
+            if (!empty($validated['status'])) {
+                $updateData['status'] = $validated['status'];
             }
 
-            $supplierPo->update($updateData);
+            $lockedPo->update($updateData);
 
             // Sinkronkan ulang items
-            $supplierPo->items()->delete();
+            $lockedPo->items()->delete();
             SupplierPOItem::insert($itemsToInsert);
 
             DB::commit();
             return redirect()->route('supplier-po.index')
-                ->with('status', 'Supplier PO ' . $supplierPo->po_number . ' berhasil diperbarui.');
+                ->with('status', 'Supplier PO ' . $lockedPo->po_number . ' berhasil diperbarui.');
 
         } catch (\Exception $e) {
             DB::rollBack();

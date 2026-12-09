@@ -223,7 +223,7 @@
                                         @endif
                                     </td>
                                     <td class="text-center">
-                                        <div class="d-flex justify-content-center gap-1">
+                                        <div class="d-flex justify-content-center flex-wrap gap-1">
                                             @if($payStatus !== 'paid' && $outstanding > 0)
                                                 <button type="button" class="btn btn-sm btn-danger btn-pay text-white" 
                                                         data-id="{{ $purchase->id }}" 
@@ -244,6 +244,23 @@
                                                 <a href="{{ route('finance.ap.show', $purchase->id) }}" class="btn btn-sm btn-outline-info" title="Detail Hutang & Riwayat Pembayaran">
                                                     Detail
                                                 </a>
+                                                @if($canEditAp ?? false)
+                                                    <button type="button"
+                                                            class="btn btn-sm btn-outline-warning btn-edit-ap"
+                                                            title="Edit Tagihan Hutang (Khusus Super Admin)"
+                                                            data-action="{{ route('finance.ap.update', $purchase->id) }}"
+                                                            data-po-number="{{ $purchase->po_number }}"
+                                                            data-reference="{{ $purchase->reference_number ?? '' }}"
+                                                            data-supplier="{{ $supplierName }}"
+                                                            data-order-date="{{ $purchase->order_date ? \Carbon\Carbon::parse($purchase->order_date)->format('Y-m-d') : '' }}"
+                                                            data-due-date="{{ $purchase->due_date ? \Carbon\Carbon::parse($purchase->due_date)->format('Y-m-d') : '' }}"
+                                                            data-total="{{ $totalTagihan }}"
+                                                            data-paid="{{ $paid }}"
+                                                            data-notes="{{ $purchase->notes ?? '' }}"
+                                                            data-edit-items-url="{{ route('supplier-po.edit', $purchase->id) }}">
+                                                        <i class="feather icon-edit me-1"></i> Edit
+                                                    </button>
+                                                @endif
                                                 @if($paid > 0 || $payStatus === 'paid')
                                                     <a href="{{ route('finance.ap.receipt', $purchase->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan Hutang (PDF)">
                                                         <i class="feather icon-printer"></i> Bukti
@@ -357,6 +374,74 @@
             </div>
         </div>
 
+        @if($canEditAp ?? false)
+        <!-- Edit AP Modal (Khusus Super Admin) -->
+        <div class="modal fade" id="editApModal" tabindex="-1" aria-labelledby="editApModalLabel" aria-hidden="true">
+            <div class="modal-dialog">
+                <form action="" method="POST" class="modal-content" id="formEditApModal">
+                    @csrf
+                    @method('PUT')
+
+                    <div class="modal-header bg-dark text-white">
+                        <h5 class="modal-title text-white fw-bold" id="editApModalLabel">Edit Tagihan Hutang (AP)</h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="row mb-3 bg-light p-2 rounded">
+                            <div class="col-6">
+                                <label class="form-label text-muted mb-0 small">No. PO</label>
+                                <div class="fw-bold text-dark" id="edit-ap-po-number">-</div>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label text-muted mb-0 small">Supplier</label>
+                                <div class="fw-bold text-dark" id="edit-ap-supplier">-</div>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="edit-ap-reference" class="form-label fw-semibold">No. Invoice / Ref. Supplier</label>
+                            <input type="text" name="reference_number" id="edit-ap-reference" class="form-control" maxlength="255" placeholder="Contoh: INDO/26-12-37010">
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-ap-order-date" class="form-label fw-semibold">Tanggal Pembelian <span class="text-danger">*</span></label>
+                                <input type="date" name="order_date" id="edit-ap-order-date" class="form-control" required>
+                            </div>
+                            <div class="col-md-6 mb-3">
+                                <label for="edit-ap-due-date" class="form-label fw-semibold">Tanggal Jatuh Tempo</label>
+                                <input type="date" name="due_date" id="edit-ap-due-date" class="form-control">
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="edit-ap-total" class="form-label fw-semibold">Total Tagihan (Rp) <span class="text-danger">*</span></label>
+                            <input type="number" name="total_amount" id="edit-ap-total" class="form-control" min="0" step="0.01" required>
+                            <small class="text-muted">Sudah dibayar: <strong class="text-success" id="edit-ap-paid-label">Rp 0</strong>. Sisa hutang &amp; status pembayaran akan dihitung ulang otomatis.</small>
+                        </div>
+
+                        <div class="mb-3">
+                            <label for="edit-ap-notes" class="form-label fw-semibold">Catatan</label>
+                            <textarea name="notes" id="edit-ap-notes" class="form-control" rows="2" placeholder="Catatan tagihan hutang..."></textarea>
+                        </div>
+
+                        <div class="border-top pt-2">
+                            <a href="#" id="edit-ap-items-link" class="small text-decoration-none fw-semibold">
+                                <i class="feather icon-external-link me-1"></i> Edit rincian item / harga / pajak pada form PO Supplier
+                            </a>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                        <button type="submit" class="btn btn-warning fw-semibold" id="btnSubmitEditAp">
+                            <i class="feather icon-save me-1"></i> Simpan Perubahan
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        @endif
+
     </div>
 </div>
 @endsection
@@ -394,6 +479,39 @@
                 const btn = $('#btnSubmitPayment');
                 btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memproses...');
             });
+
+            @if($canEditAp ?? false)
+            $(document).on('click', '.btn-edit-ap', function(e) {
+                e.preventDefault();
+                const $btn = $(this);
+                const paid = parseFloat($btn.data('paid')) || 0;
+
+                $('#formEditApModal').attr('action', $btn.data('action'));
+                $('#edit-ap-po-number').text($btn.data('po-number') || '-');
+                $('#edit-ap-supplier').text($btn.data('supplier') || '-');
+                $('#edit-ap-reference').val($btn.data('reference') || '');
+                $('#edit-ap-order-date').val($btn.data('order-date') || '');
+                $('#edit-ap-due-date').val($btn.data('due-date') || '');
+                $('#edit-ap-total').val($btn.data('total') || 0).attr('min', paid);
+                $('#edit-ap-paid-label').text('Rp ' + new Intl.NumberFormat('id-ID').format(paid));
+                $('#edit-ap-notes').val($btn.data('notes') || '');
+                $('#edit-ap-items-link').attr('href', $btn.data('edit-items-url') || '#');
+
+                if (typeof $.fn.modal !== 'undefined') {
+                    $('#editApModal').modal('show');
+                } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                    new bootstrap.Modal(document.getElementById('editApModal')).show();
+                }
+            });
+
+            $('#formEditApModal').on('submit', function() {
+                const $btn = $('#btnSubmitEditAp');
+                if ($btn.prop('disabled')) {
+                    return false;
+                }
+                $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+            });
+            @endif
         });
     </script>
 @endpush

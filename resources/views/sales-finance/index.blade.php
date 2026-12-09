@@ -1140,7 +1140,7 @@
 
                                         @php
                                             $isOrderInvoiced = in_array($order->order_status, ['invoiced', 'completed'], true) || !empty($order->invoice_id);
-                                            $isSuperAdminUser = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
+                                            $isSuperAdminUser = (bool) auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN);
                                             $canEditThisOrder = $isOrderInvoiced
                                                 ? $isSuperAdminUser
                                                 : (bool) auth()->user()?->hasPermission('sales_finance.edit');

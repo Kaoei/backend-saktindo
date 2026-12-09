@@ -390,7 +390,7 @@ class SalesFinanceController extends Controller
     public function edit(SalesOrder $salesOrder)
     {
         $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
-        if ($isInvoiced && auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+        if ($isInvoiced && !auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
             abort(403, 'Hanya Super Admin yang dapat mengubah Sales Order yang sudah berstatus Invoiced.');
         }
 
@@ -413,8 +413,9 @@ class SalesFinanceController extends Controller
         Request $request,
         SalesOrder $salesOrder
     ): RedirectResponse {
+        $isSuperAdmin = auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN) ?? false;
         $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
-        if ($isInvoiced && auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+        if ($isInvoiced && !$isSuperAdmin) {
             abort(403, 'Hanya Super Admin yang dapat mengubah Sales Order yang sudah berstatus Invoiced.');
         }
 
@@ -423,7 +424,17 @@ class SalesFinanceController extends Controller
             $salesOrder
         );
 
-        if (in_array($salesOrder->order_status, ['invoiced', 'completed'], true) && in_array($data['order_status'] ?? '', ['draft', 'stock_check', 'pending_stock', 'ready_to_invoice'], true)) {
+        $isRevertingToDraft = $isInvoiced && (($data['order_status'] ?? '') === 'draft');
+
+        if ($isRevertingToDraft && !$isSuperAdmin) {
+            abort(403, 'Hanya Super Admin yang dapat mengembalikan status Invoice ke Draft.');
+        }
+
+        if (
+            in_array($salesOrder->order_status, ['invoiced', 'completed'], true)
+            && in_array($data['order_status'] ?? '', ['draft', 'stock_check', 'pending_stock', 'ready_to_invoice'], true)
+            && !$isRevertingToDraft
+        ) {
             return back()->with('error', 'Sales Order yang sudah disetujui/di-invoice tidak dapat dikembalikan ke status antrean persetujuan atau pengecekan stok.');
         }
 
@@ -443,11 +454,25 @@ class SalesFinanceController extends Controller
         $existingInvBefore = $salesOrder->invoice_id ? Invoice::find($salesOrder->invoice_id) : null;
         $prevRevCount = (int) ($existingInvBefore?->revision_count ?? 0);
 
+        if ($isRevertingToDraft && $existingInvBefore) {
+            $paidAmount = round((float) ($existingInvBefore->paid_amount ?? 0), 2);
+            $hasPayments = $existingInvBefore->payments()->exists();
+            if ($paidAmount > 0.01 || $hasPayments) {
+                return back()->withInput()->with(
+                    'error',
+                    'Invoice ' . ($existingInvBefore->invoice_number ?: $existingInvBefore->id)
+                    . ' sudah memiliki pembayaran tercatat (Rp ' . number_format($paidAmount, 0, ',', '.')
+                    . '). Tidak dapat dikembalikan ke status Draft.'
+                );
+            }
+        }
+
         DB::transaction(function () use (
             $data,
             $salesOrder,
             $existingInvBefore,
-            $prevRevCount
+            $prevRevCount,
+            $isRevertingToDraft
         ) {
             $items = $data['items'];
 
@@ -467,13 +492,66 @@ class SalesFinanceController extends Controller
                 $items
             );
 
-            if (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
+            if ($isRevertingToDraft) {
+                // Kembalikan stok yang sudah terpotong & catat mutasi pembalik di Kartu Stok
+                StockSyncService::reverseSalesOrderStock($salesOrder, 'Pengembalian status ke Draft Sales Order ' . $salesOrder->id);
+
+                // Lepaskan tautan invoice & warehouse task dari SO ini
+                $salesOrder->update([
+                    'invoice_id' => null,
+                    'order_status' => 'draft',
+                    'warehouse_task_reference' => null,
+                ]);
+
+                if ($existingInvBefore) {
+                    $lockedInvoice = Invoice::where('id', $existingInvBefore->id)->lockForUpdate()->first();
+                    if ($lockedInvoice) {
+                        $remainingOrders = SalesOrder::where('invoice_id', $lockedInvoice->id)
+                            ->where('id', '!=', $salesOrder->id)
+                            ->get();
+
+                        if ($remainingOrders->isNotEmpty()) {
+                            $newSubtotal = round((float) $remainingOrders->sum('subtotal'), 2);
+                            $newTax = round((float) $remainingOrders->sum('tax_amount'), 2);
+                            $newGrandTotal = round((float) $remainingOrders->sum('grand_total'), 2);
+                            $paid = round((float) ($lockedInvoice->paid_amount ?? 0), 2);
+                            $newOutstanding = max(0, round($newGrandTotal - $paid, 2));
+
+                            $lockedInvoice->update([
+                                'sales_order_id' => $lockedInvoice->sales_order_id === $salesOrder->id
+                                    ? $remainingOrders->first()->id
+                                    : $lockedInvoice->sales_order_id,
+                                'subtotal' => $newSubtotal,
+                                'tax_amount' => $newTax,
+                                'grand_total' => $newGrandTotal,
+                                'outstanding_amount' => $newOutstanding,
+                                'status' => $newOutstanding <= 0.01 ? 'paid' : 'outstanding',
+                            ]);
+                        } else {
+                            // Hapus warehouse task yang belum punya outbound; jika sudah ada outbound cukup tandai cancelled
+                            $tasks = WarehouseTask::where('invoice_id', $lockedInvoice->id)
+                                ->orWhere('sales_order_id', $salesOrder->id)
+                                ->get();
+                            foreach ($tasks as $task) {
+                                $hasOutbound = \App\Models\OutBound::where('warehouse_task_id', $task->id)->exists();
+                                if ($hasOutbound) {
+                                    $task->update(['status' => 'cancelled', 'invoice_id' => null, 'sales_order_id' => null]);
+                                } else {
+                                    $task->delete();
+                                }
+                            }
+
+                            $lockedInvoice->delete();
+                        }
+                    }
+                }
+            } elseif (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
                 $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder);
             } elseif ($salesOrder->order_status === 'cancelled') {
                 StockSyncService::reverseSalesOrderStock($salesOrder, 'Pembatalan Sales Order ' . $salesOrder->id);
             }
 
-            if ($existingInvBefore && $existingInvBefore->status !== 'cancelled') {
+            if (!$isRevertingToDraft && $existingInvBefore && $existingInvBefore->status !== 'cancelled') {
                 $existingInvBefore->refresh();
                 if ((int) ($existingInvBefore->revision_count ?? 0) === $prevRevCount) {
                     $existingInvBefore->markAsRevised('Data Sales Order / detail item invoice diperbarui');
@@ -487,6 +565,10 @@ class SalesFinanceController extends Controller
             $salesOrder
         );
 
+        $statusMessage = $isRevertingToDraft
+            ? 'Sales Order berhasil dikembalikan ke status Draft. Invoice dan alokasi stok terkait telah disesuaikan.'
+            : 'Sales Order berhasil diupdate.';
+
         return redirect()
             ->route(
                 'sales-finance.show',
@@ -494,7 +576,7 @@ class SalesFinanceController extends Controller
             )
             ->with(
                 'status',
-                'Sales Order berhasil diupdate.'
+                $statusMessage
             );
     }
 
@@ -502,7 +584,7 @@ class SalesFinanceController extends Controller
         SalesOrder $salesOrder
     ): RedirectResponse {
         $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
-        if ($isInvoiced && auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+        if ($isInvoiced && !auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
             abort(403, 'Hanya Super Admin yang dapat membatalkan/menghapus Sales Order yang sudah berstatus Invoiced.');
         }
 

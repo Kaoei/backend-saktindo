@@ -166,6 +166,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/receivables/{invoice}/payment', [FinanceController::class, 'paymentForm'])->name('payment.form');
         Route::get('/ap', [FinanceController::class, 'ap'])->name('ap');
         Route::get('/ap/{supplierPo}', [FinanceController::class, 'showHutang'])->name('ap.show');
+        Route::put('/ap/{supplierPo}', [FinanceController::class, 'updateHutang'])->name('ap.update');
+        Route::put('/ap/{supplierPo}/payments/{payment}', [FinanceController::class, 'updateHutangPayment'])->name('ap.payments.update');
         Route::get('/ap/{supplierPo}/receipt', [FinanceController::class, 'printApReceipt'])->name('ap.receipt');
         Route::post('/payment-batch', [FinanceController::class, 'storeBatchPayment'])->name('payment.batch');
         Route::post('/payment/{invoice?}', [FinanceController::class, 'storePayment'])->name('payment.store');

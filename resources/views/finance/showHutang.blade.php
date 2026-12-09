@@ -37,9 +37,22 @@
     <div class="col-md-8">
         {{-- Card Informasi PO & Tagihan --}}
         <div class="card border-0 shadow-sm mb-3">
-            <div class="card-header bg-white py-3">
-                <h5 class="mb-1 fw-semibold">Informasi Purchase Order & Tagihan</h5>
-                <small class="text-muted">Detail pemesanan barang dan kewajiban hutang supplier</small>
+            <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                <div>
+                    <h5 class="mb-1 fw-semibold">Informasi Purchase Order & Tagihan</h5>
+                    <small class="text-muted">Detail pemesanan barang dan kewajiban hutang supplier</small>
+                </div>
+                @if($canEditAp ?? false)
+                    <button type="button"
+                            class="btn btn-sm btn-outline-warning fw-semibold"
+                            id="btn-open-edit-ap-modal"
+                            data-toggle="modal"
+                            data-target="#editApModal"
+                            data-bs-toggle="modal"
+                            data-bs-target="#editApModal">
+                        <i class="feather icon-edit me-1"></i> Edit Hutang
+                    </button>
+                @endif
             </div>
             <div class="card-body">
                 <table class="table table-bordered mb-0">
@@ -208,6 +221,9 @@
                                 <th>Bank / Referensi</th>
                                 <th class="text-end">Jumlah</th>
                                 <th>Dicatat Oleh</th>
+                                @if($canEditAp ?? false)
+                                    <th class="text-center">Aksi</th>
+                                @endif
                             </tr>
                         </thead>
                         <tbody>
@@ -237,10 +253,27 @@
                                     <td>
                                         <small class="text-muted">{{ $payment->user->name ?? 'System' }}</small>
                                     </td>
+                                    @if($canEditAp ?? false)
+                                        <td class="text-center">
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-warning btn-edit-ap-payment"
+                                                    title="Edit Pembayaran (Khusus Super Admin)"
+                                                    data-action="{{ route('finance.ap.payments.update', [$supplierPo->id, $payment->id]) }}"
+                                                    data-number="{{ $payment->payment_number }}"
+                                                    data-amount="{{ (float) $payment->amount }}"
+                                                    data-date="{{ $payment->payment_date ? $payment->payment_date->format('Y-m-d') : date('Y-m-d') }}"
+                                                    data-method="{{ $payment->payment_method }}"
+                                                    data-bank="{{ $payment->bank_name ?? '' }}"
+                                                    data-reference="{{ $payment->reference_number ?? '' }}"
+                                                    data-notes="{{ $payment->notes ?? '' }}">
+                                                <i class="feather icon-edit"></i> Edit
+                                            </button>
+                                        </td>
+                                    @endif
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="6" class="text-center text-muted py-4">Belum ada riwayat pembayaran hutang untuk transaksi ini.</td>
+                                    <td colspan="{{ ($canEditAp ?? false) ? 7 : 6 }}" class="text-center text-muted py-4">Belum ada riwayat pembayaran hutang untuk transaksi ini.</td>
                                 </tr>
                             @endforelse
                         </tbody>
@@ -395,6 +428,116 @@
         </form>
     </div>
 </div>
+
+@if($canEditAp ?? false)
+<!-- Edit AP Modal (Khusus Super Admin) -->
+<div class="modal fade" id="editApModal" tabindex="-1" aria-labelledby="editApModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <form action="{{ route('finance.ap.update', $supplierPo->id) }}" method="POST" class="modal-content" id="formEditApModal">
+            @csrf
+            @method('PUT')
+
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white fw-bold" id="editApModalLabel">Edit Tagihan Hutang (AP)</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label for="detail-edit-ap-reference" class="form-label fw-semibold">No. Invoice / Ref. Supplier</label>
+                    <input type="text" name="reference_number" id="detail-edit-ap-reference" class="form-control" maxlength="255" value="{{ old('reference_number', $supplierPo->reference_number) }}">
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="detail-edit-ap-order-date" class="form-label fw-semibold">Tanggal Pembelian <span class="text-danger">*</span></label>
+                        <input type="date" name="order_date" id="detail-edit-ap-order-date" class="form-control" value="{{ old('order_date', $supplierPo->order_date ? $supplierPo->order_date->format('Y-m-d') : '') }}" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label for="detail-edit-ap-due-date" class="form-label fw-semibold">Tanggal Jatuh Tempo</label>
+                        <input type="date" name="due_date" id="detail-edit-ap-due-date" class="form-control" value="{{ old('due_date', $supplierPo->due_date ? $supplierPo->due_date->format('Y-m-d') : '') }}">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label for="detail-edit-ap-total" class="form-label fw-semibold">Total Tagihan (Rp) <span class="text-danger">*</span></label>
+                    <input type="number" name="total_amount" id="detail-edit-ap-total" class="form-control" min="{{ (float) ($supplierPo->paid_amount ?? 0) }}" step="0.01" value="{{ old('total_amount', (float) $supplierPo->total_amount) }}" required>
+                    <small class="text-muted">Sudah dibayar: <strong class="text-success">Rp {{ number_format($supplierPo->paid_amount ?? 0, 0, ',', '.') }}</strong>.</small>
+                </div>
+                <div class="mb-3">
+                    <label for="detail-edit-ap-notes" class="form-label fw-semibold">Catatan</label>
+                    <textarea name="notes" id="detail-edit-ap-notes" class="form-control" rows="2">{{ old('notes', $supplierPo->notes) }}</textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-warning fw-semibold" id="btnSubmitEditAp">
+                    <i class="feather icon-save me-1"></i> Simpan Perubahan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Edit AP Payment Modal (Khusus Super Admin) -->
+<div class="modal fade" id="editApPaymentModal" tabindex="-1" aria-labelledby="editApPaymentModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <form action="" method="POST" class="modal-content" id="formEditApPaymentModal">
+            @csrf
+            @method('PUT')
+
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white fw-bold" id="editApPaymentModalLabel">Edit Pembayaran Hutang</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3 bg-light p-2 rounded">
+                    <label class="form-label text-muted mb-0 small">No. Pembayaran</label>
+                    <div class="fw-bold text-dark" id="edit-pay-number">-</div>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-pay-amount" class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                    <input type="number" name="amount" id="edit-pay-amount" class="form-control" min="0.01" step="0.01" required>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-pay-date" class="form-label fw-semibold">Tanggal Pembayaran <span class="text-danger">*</span></label>
+                    <input type="date" name="payment_date" id="edit-pay-date" class="form-control" required>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-pay-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
+                    <select name="payment_method" id="edit-pay-method" class="form-select" required>
+                        <option value="transfer">Transfer Bank</option>
+                        <option value="cash">Tunai / Kas</option>
+                        <option value="qris">QRIS</option>
+                        <option value="cheque">Bilyet Giro / Cheque</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-pay-bank" class="form-label fw-semibold">Bank / Rekening Pengirim</label>
+                    <select name="bank_name" id="edit-pay-bank" class="form-select">
+                        <option value="">-- Pilih Rekening Bank --</option>
+                        <option value="BCA SJB">BCA SJB</option>
+                        <option value="Mandiri SJB">Mandiri SJB</option>
+                        <option value="BCA JS">BCA JS</option>
+                        <option value="Mandiri JS">Mandiri JS</option>
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-pay-reference" class="form-label fw-semibold">No. Bukti Transfer / Referensi</label>
+                    <input type="text" name="reference_number" id="edit-pay-reference" class="form-control" maxlength="255">
+                </div>
+                <div class="mb-3">
+                    <label for="edit-pay-notes" class="form-label fw-semibold">Catatan</label>
+                    <textarea name="notes" id="edit-pay-notes" class="form-control" rows="2"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-warning fw-semibold" id="btnSubmitEditApPayment">
+                    <i class="feather icon-save me-1"></i> Simpan Perubahan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
 @endsection
 
 @push('scripts')
@@ -413,6 +556,52 @@
             const btn = $('#btnSubmitPayment');
             btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memproses...');
         });
+
+        @if($canEditAp ?? false)
+        $('#btn-open-edit-ap-modal').on('click', function(e) {
+            e.preventDefault();
+            if (typeof $.fn.modal !== 'undefined') {
+                $('#editApModal').modal('show');
+            } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                new bootstrap.Modal(document.getElementById('editApModal')).show();
+            }
+        });
+
+        $('#formEditApModal').on('submit', function() {
+            const $btn = $('#btnSubmitEditAp');
+            if ($btn.prop('disabled')) {
+                return false;
+            }
+            $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+        });
+
+        $(document).on('click', '.btn-edit-ap-payment', function(e) {
+            e.preventDefault();
+            const $btn = $(this);
+            $('#formEditApPaymentModal').attr('action', $btn.data('action'));
+            $('#edit-pay-number').text($btn.data('number') || '-');
+            $('#edit-pay-amount').val($btn.data('amount') || 0);
+            $('#edit-pay-date').val($btn.data('date') || '');
+            $('#edit-pay-method').val($btn.data('method') || 'transfer');
+            $('#edit-pay-bank').val($btn.data('bank') || '');
+            $('#edit-pay-reference').val($btn.data('reference') || '');
+            $('#edit-pay-notes').val($btn.data('notes') || '');
+
+            if (typeof $.fn.modal !== 'undefined') {
+                $('#editApPaymentModal').modal('show');
+            } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                new bootstrap.Modal(document.getElementById('editApPaymentModal')).show();
+            }
+        });
+
+        $('#formEditApPaymentModal').on('submit', function() {
+            const $btn = $('#btnSubmitEditApPayment');
+            if ($btn.prop('disabled')) {
+                return false;
+            }
+            $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+        });
+        @endif
     });
 </script>
 @endpush

@@ -188,6 +188,11 @@
                                 <option value="{{ $val }}" @selected($currStatus === $val)>{{ $lbl }}</option>
                             @endforeach
                         </select>
+                        @if($order->exists && in_array($order->order_status, ['invoiced', 'completed'], true) && auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                            <div class="form-text text-muted" style="font-size: 11px;">
+                                Super Admin dapat mengembalikan status <strong>Invoice</strong> ke <strong>Draft</strong> (invoice &amp; stok terkait otomatis disesuaikan jika belum ada pembayaran).
+                            </div>
+                        @endif
                     </div>
                     <div class="col-md-3 mb-3">
                         @php

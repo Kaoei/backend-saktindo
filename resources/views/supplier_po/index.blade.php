@@ -8,11 +8,18 @@
 <div class="row">
     <div class="col-12">
         @if(session('status'))
-    <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
-        {{ session('status') }}
-        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-    </div>
-@endif
+            <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
+                {{ session('status') }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        @endif
+
+        @if(session('error'))
+            <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
+                {{ session('error') }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+            </div>
+        @endif
 
 <div class="card border-0 shadow-sm">
     <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -75,7 +82,7 @@
                                 @endif
                             </td>
                             <td class="text-center">
-                               <div class="d-flex justify-content-center gap-1">
+                               <div class="d-flex justify-content-center flex-wrap gap-1">
 
                                     {{-- Detail --}}
                                     <a href="{{ route('supplier-po.show', $po->id) }}"
@@ -83,8 +90,8 @@
                                         Detail
                                     </a>
 
-                                    {{-- Edit --}}
-                                    @if($po->status === 'pending')
+                                    {{-- Edit (Khusus Sales, Finance, Super Admin) --}}
+                                    @if(($canEditPo ?? false) && $po->status !== 'cancelled')
                                         <a href="{{ route('supplier-po.edit', $po->id) }}"
                                         class="btn btn-sm btn-outline-warning"
                                         title="Edit Purchase Order">

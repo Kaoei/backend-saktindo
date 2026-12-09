@@ -58,6 +58,15 @@
 @section('content')
 <x-dashboard.form-alerts />
 
+@if($supplierPo->status === 'received')
+    <div class="alert alert-info border-0 shadow-sm mt-3 mb-0 d-flex align-items-start gap-2" role="alert">
+        <i class="feather icon-info mt-1 flex-shrink-0"></i>
+        <div>
+            <strong>PO Berstatus Received:</strong> Perubahan item, harga, diskon, atau pajak akan otomatis menghitung ulang <em>Grand Total</em> dan <em>Sisa Hutang (AP)</em> terhadap pembayaran yang sudah tercatat.
+        </div>
+    </div>
+@endif
+
 <form action="{{ route('supplier-po.update', $supplierPo->id) }}" method="POST" id="po-form" class="mt-4">
     @csrf
     @method('PUT')
@@ -298,7 +307,7 @@
                     </div>
 
                     <div class="d-grid gap-2">
-                        <button type="submit" class="btn btn-primary py-2 fw-semibold">
+                        <button type="submit" id="btn-submit-po" class="btn btn-primary py-2 fw-semibold">
                             <i class="feather icon-save me-1"></i> Perbarui Supplier PO
                         </button>
                         <a href="{{ route('supplier-po.index') }}" class="btn btn-light py-2">
@@ -702,6 +711,16 @@
             } else {
                 $('#bundleModal').modal('hide');
             }
+        });
+
+        // Proteksi double-submit pada form edit PO
+        $('#po-form').on('submit', function() {
+            const $btn = $('#btn-submit-po');
+            if ($btn.prop('disabled')) {
+                return false;
+            }
+            $btn.prop('disabled', true)
+                .html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
         });
     });
 </script>

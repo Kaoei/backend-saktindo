@@ -360,8 +360,9 @@ class FinanceController extends Controller
         }
 
         $suppliers = \App\Models\Supplier::orderBy('name')->get(['id', 'name']);
+        $canEditAp = self::isSuperAdmin(auth()->user());
 
-        return view('finance.ap', compact('purchases', 'suppliers', 'apSummary', 'perPage'));
+        return view('finance.ap', compact('purchases', 'suppliers', 'apSummary', 'perPage', 'canEditAp'));
     }
 
     /**
@@ -370,7 +371,150 @@ class FinanceController extends Controller
     public function showHutang(SupplierPO $supplierPo)
     {
         $supplierPo->load(['supplier', 'items.supplierProduct', 'payments.user']);
-        return view('finance.showHutang', compact('supplierPo'));
+        $canEditAp = self::isSuperAdmin(auth()->user());
+        return view('finance.showHutang', compact('supplierPo', 'canEditAp'));
+    }
+
+    public static function isSuperAdmin(?\App\Models\User $user): bool
+    {
+        return (bool) ($user && $user->hasRole(\App\Models\User::ROLE_SUPER_ADMIN));
+    }
+
+    private function authorizeSuperAdmin(): void
+    {
+        if (! self::isSuperAdmin(auth()->user())) {
+            abort(403, 'Anda tidak memiliki akses. Fitur edit Accounts Payable (Hutang) hanya dapat dilakukan oleh Super Admin.');
+        }
+    }
+
+    /**
+     * Update Accounts Payable (Hutang) — strictly Super Admin only.
+     */
+    public function updateHutang(Request $request, SupplierPO $supplierPo): RedirectResponse
+    {
+        $this->authorizeSuperAdmin();
+
+        $validated = $request->validate([
+            'reference_number' => 'nullable|string|max:255',
+            'order_date' => 'required|date',
+            'due_date' => 'nullable|date',
+            'total_amount' => 'required|numeric|min:0',
+            'notes' => 'nullable|string',
+        ]);
+
+        try {
+            $errorMsg = null;
+
+            DB::transaction(function () use ($supplierPo, $validated, &$errorMsg) {
+                $lockedPo = SupplierPO::where('id', $supplierPo->id)->lockForUpdate()->firstOrFail();
+
+                $paidAmount = round((float) ($lockedPo->paid_amount ?? 0), 2);
+                $newTotal = round((float) $validated['total_amount'], 2);
+
+                if ($newTotal < ($paidAmount - 0.01)) {
+                    $errorMsg = 'Total tagihan (Rp ' . number_format($newTotal, 0, ',', '.') . ') tidak boleh lebih kecil dari jumlah yang sudah dibayar (Rp ' . number_format($paidAmount, 0, ',', '.') . ').';
+                    return;
+                }
+
+                $outstandingAmount = max(0, round($newTotal - $paidAmount, 2));
+                $paymentStatus = $outstandingAmount <= 0.01
+                    ? 'paid'
+                    : ($paidAmount > 0 ? 'partial' : 'unpaid');
+
+                $lockedPo->update([
+                    'reference_number' => $validated['reference_number'] ?? null,
+                    'order_date' => $validated['order_date'],
+                    'due_date' => $validated['due_date'] ?? null,
+                    'total_amount' => $newTotal,
+                    'outstanding_amount' => $outstandingAmount,
+                    'payment_status' => $paymentStatus,
+                    'notes' => $validated['notes'] ?? null,
+                ]);
+            });
+
+            if ($errorMsg !== null) {
+                return back()->withInput()->with('error', $errorMsg);
+            }
+
+            return back()->with('status', 'Data hutang ' . ($supplierPo->po_number ?: $supplierPo->id) . ' berhasil diperbarui.');
+        } catch (\Exception $e) {
+            return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui data hutang'));
+        }
+    }
+
+    /**
+     * Update a specific AP payment record — strictly Super Admin only.
+     */
+    public function updateHutangPayment(Request $request, SupplierPO $supplierPo, SupplierPoPayment $payment): RedirectResponse
+    {
+        $this->authorizeSuperAdmin();
+
+        if ($payment->supplier_po_id !== $supplierPo->id) {
+            abort(404, 'Data pembayaran tidak ditemukan pada hutang ini.');
+        }
+
+        $validated = $request->validate([
+            'amount' => 'required|numeric|min:0.01',
+            'payment_date' => 'required|date',
+            'payment_method' => 'required|in:cash,transfer,qris,cheque',
+            'bank_name' => 'nullable|string|max:100',
+            'reference_number' => 'nullable|string|max:255',
+            'notes' => 'nullable|string',
+        ]);
+
+        try {
+            $errorMsg = null;
+
+            DB::transaction(function () use ($supplierPo, $payment, $validated, &$errorMsg) {
+                $lockedPo = SupplierPO::where('id', $supplierPo->id)->lockForUpdate()->firstOrFail();
+                $lockedPayment = SupplierPoPayment::where('id', $payment->id)
+                    ->where('supplier_po_id', $lockedPo->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $otherPaymentsTotal = round((float) SupplierPoPayment::where('supplier_po_id', $lockedPo->id)
+                    ->where('id', '!=', $lockedPayment->id)
+                    ->sum('amount'), 2);
+
+                $newAmount = round((float) $validated['amount'], 2);
+                $newPaidTotal = round($otherPaymentsTotal + $newAmount, 2);
+                $poTotal = round((float) $lockedPo->total_amount, 2);
+
+                if ($newPaidTotal > ($poTotal + 0.01)) {
+                    $maxAllowed = max(0, round($poTotal - $otherPaymentsTotal, 2));
+                    $errorMsg = 'Jumlah pembayaran melebihi total tagihan. Maksimal yang dapat diinput: Rp ' . number_format($maxAllowed, 0, ',', '.') . '.';
+                    return;
+                }
+
+                $lockedPayment->update([
+                    'amount' => $newAmount,
+                    'payment_date' => $validated['payment_date'],
+                    'payment_method' => $validated['payment_method'],
+                    'bank_name' => $validated['bank_name'] ?? null,
+                    'reference_number' => $validated['reference_number'] ?? null,
+                    'notes' => $validated['notes'] ?? null,
+                ]);
+
+                $outstandingAmount = max(0, round($poTotal - $newPaidTotal, 2));
+                $paymentStatus = $outstandingAmount <= 0.01
+                    ? 'paid'
+                    : ($newPaidTotal > 0 ? 'partial' : 'unpaid');
+
+                $lockedPo->update([
+                    'paid_amount' => $newPaidTotal,
+                    'outstanding_amount' => $outstandingAmount,
+                    'payment_status' => $paymentStatus,
+                ]);
+            });
+
+            if ($errorMsg !== null) {
+                return back()->withInput()->with('error', $errorMsg);
+            }
+
+            return back()->with('status', 'Riwayat pembayaran ' . $payment->payment_number . ' berhasil diperbarui.');
+        } catch (\Exception $e) {
+            return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui pembayaran hutang'));
+        }
     }
 
     /**
