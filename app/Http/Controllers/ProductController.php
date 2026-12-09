@@ -488,11 +488,38 @@ class ProductController extends Controller
                         ->get();
 
                     foreach ($removedGps as $rem) {
+                        $removedQty = (int) $rem->qty;
+                        $remRackId = $rem->rack_id;
+                        $remGudangType = $rem->gudang_type;
+                        $remPrice = (float) ($request->price ?? $rem->price ?? $product->last_purchase_price ?? 0);
+                        $remId = $rem->id;
+
                         $hasOutbounds = OutBound::where('gudang_product_id', $rem->id)->exists();
                         if (!$hasOutbounds) {
                             $rem->delete();
                         } else {
                             $rem->update(['qty' => 0]);
+                        }
+
+                        if ($removedQty > 0) {
+                            try {
+                                \App\Services\StockMutationService::recordMutation([
+                                    'supplier_product_id' => $product->id,
+                                    'gudang_product_id'   => $remId,
+                                    'rack_id'             => $remRackId,
+                                    'gudang_type'         => $remGudangType,
+                                    'transaction_date'    => now(),
+                                    'mutation_type'       => 'adjustment',
+                                    'reference_type'      => 'adjustment',
+                                    'reference_number'    => 'ADJ-PRODUCT-EDIT',
+                                    'qty_in'              => 0,
+                                    'qty_out'             => $removedQty,
+                                    'unit_cost'           => $remPrice,
+                                    'notes'               => 'Hapus Alokasi Rak ' . $remRackId . " via Edit Produk (-{$removedQty})",
+                                ]);
+                            } catch (\Throwable $ex) {
+                                \Illuminate\Support\Facades\Log::warning('ProductController::update removed rack StockMutation failed: ' . $ex->getMessage());
+                            }
                         }
                     }
                 }

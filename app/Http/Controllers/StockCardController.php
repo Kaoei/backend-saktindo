@@ -129,36 +129,34 @@ class StockCardController extends Controller
         $totalNilaiMasuk = (float) (clone $mutationsQuery)->sum(DB::raw('qty_in * unit_cost'));
         $totalNilaiKeluar = (float) (clone $mutationsQuery)->sum(DB::raw('qty_out * unit_cost'));
 
-        $saldoAkhirPeriode = max(0, $saldoAwalQty + $totalMasukPeriode - $totalKeluarPeriode);
-        $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
-
         // Get chronological mutation records for table
-        $mutations = $mutationsQuery->orderBy('transaction_date', 'asc')
+        $mutations = (clone $mutationsQuery)->orderBy('transaction_date', 'asc')
             ->orderBy('id', 'asc')
             ->paginate(50)
             ->withQueryString();
 
-        // Compute running balance dynamically for paginated rows
-        $page = $mutations->currentPage();
-        $perPage = $mutations->perPage();
-        $offset = ($page - 1) * $perPage;
+        // Compute true chronological running balance across the entire period (consistent across pages & clamping)
+        $periodFlows = (clone $mutationsQuery)->orderBy('transaction_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get(['id', 'qty_in', 'qty_out']);
 
-        $previousRowsQuery = clone $mutationsQuery;
-        $prevOffsetDiff = 0;
-        if ($offset > 0) {
-            $prevRows = $previousRowsQuery->orderBy('transaction_date', 'asc')
-                ->orderBy('id', 'asc')
-                ->take($offset)
-                ->get();
-            $prevOffsetDiff = (int) $prevRows->sum(fn ($r) => $r->qty_in - $r->qty_out);
+        $runningBal = $saldoAwalQty;
+        $balanceById = [];
+        foreach ($periodFlows as $flow) {
+            $runningBal += ((int) $flow->qty_in - (int) $flow->qty_out);
+            if ($runningBal < 0) {
+                $runningBal = 0;
+            }
+            $balanceById[$flow->id] = $runningBal;
         }
 
-        $currentRunningBal = $saldoAwalQty + $prevOffsetDiff;
+        $saldoAkhirPeriode = $runningBal;
+        $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
+
         foreach ($mutations as $mut) {
-            $currentRunningBal += ($mut->qty_in - $mut->qty_out);
-            if ($currentRunningBal < 0) $currentRunningBal = 0;
-            $mut->calculated_balance = $currentRunningBal;
-            $mut->calculated_balance_value = $currentRunningBal * (float)($mut->unit_cost ?: $unitCost);
+            $calcBal = $balanceById[$mut->id] ?? max(0, (int) $mut->balance);
+            $mut->calculated_balance = $calcBal;
+            $mut->calculated_balance_value = $calcBal * (float)($mut->unit_cost ?: $unitCost);
         }
 
         $this->applyResolvedReferences($mutations);
@@ -351,8 +349,6 @@ class StockCardController extends Controller
         $totalKeluarPeriode = (int)$mutations->sum('qty_out');
         $totalNilaiMasuk = (float)$mutations->sum(fn ($m) => $m->qty_in * (float)($m->unit_cost ?: 0));
         $totalNilaiKeluar = (float)$mutations->sum(fn ($m) => $m->qty_out * (float)($m->unit_cost ?: 0));
-        $saldoAkhirPeriode = max(0, $saldoAwalQty + $totalMasukPeriode - $totalKeluarPeriode);
-        $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
 
         $currentRunningBal = $saldoAwalQty;
         foreach ($mutations as $mut) {
@@ -361,6 +357,9 @@ class StockCardController extends Controller
             $mut->calculated_balance = $currentRunningBal;
             $mut->calculated_balance_value = $currentRunningBal * (float)($mut->unit_cost ?: $unitCost);
         }
+
+        $saldoAkhirPeriode = $currentRunningBal;
+        $totalValuasiSaldo = $saldoAkhirPeriode * $unitCost;
 
         $this->applyResolvedReferences($mutations);
 
@@ -550,13 +549,18 @@ class StockCardController extends Controller
     {
         $productId = $request->get('product_id');
         if ($productId) {
+            StockMutationService::deduplicateAutoReconcileInitialStock();
             StockMutationService::recalculateBalances($productId);
-            return redirect()->back()->with('status', 'Saldo berjalan kartu stok berhasil dihitung ulang dan disinkronkan.');
+            $prod = SupplierProduct::find($productId);
+            if ($prod) {
+                \App\Services\StockSyncService::syncProductCatalog($prod);
+            }
+            return redirect()->back()->with('status', 'Saldo berjalan kartu stok dan master barang berhasil dihitung ulang dan disinkronkan.');
         }
 
         // Reconcile all
         $stats = StockMutationService::backfillHistoricalMovements();
-        return redirect()->back()->with('status', 'Sinkronisasi seluruh kartu stok berhasil diperbarui. Inbound: ' . $stats['inbound'] . ', Saldo Awal: ' . $stats['initial_stock']);
+        return redirect()->back()->with('status', 'Sinkronisasi seluruh kartu stok berhasil diperbarui. Inbound: ' . $stats['inbound'] . ', Saldo Awal: ' . $stats['initial_stock'] . ', Duplikat dibersihkan: ' . ($stats['deduplicated'] ?? 0));
     }
 
     /**

@@ -87,7 +87,8 @@ class StockSyncService
         GudangProduct $gudangProduct,
         bool $createInboundRecord = false,
         ?string $supplierId = null,
-        ?string $notes = 'Pencatatan Stok Gudang'
+        ?string $notes = 'Pencatatan Stok Gudang',
+        ?int $qtyDelta = null
     ): void {
         $supplierProduct = $gudangProduct->supplierProduct;
         if (!$supplierProduct && $gudangProduct->supplier_product_id) {
@@ -100,8 +101,9 @@ class StockSyncService
                 $supplierProduct->update(['last_purchase_price' => $gudangProduct->price]);
             }
 
-            // Create inbound receipt log if requested
-            if ($createInboundRecord && $gudangProduct->qty > 0) {
+            // Create inbound receipt log if requested (always use delta qty if provided)
+            $recordQty = $qtyDelta !== null ? $qtyDelta : (int) $gudangProduct->qty;
+            if ($createInboundRecord && $recordQty > 0) {
                 $supplier = null;
                 if ($supplierId) {
                     $supplier = Supplier::find($supplierId);
@@ -121,7 +123,7 @@ class StockSyncService
                     'id' => InBound::generateId(),
                     'supplier_id' => $supplier->id,
                     'supplier_product_id' => $supplierProduct->id,
-                    'qty_received' => (int) $gudangProduct->qty,
+                    'qty_received' => $recordQty,
                     'qty_damaged' => 0,
                     'qty_missing' => 0,
                     'hpp' => $gudangProduct->price ?: 0,
@@ -140,8 +142,8 @@ class StockSyncService
                         'mutation_type'       => str_contains(strtolower($notes ?? ''), 'saldo awal') ? 'initial_stock' : 'inbound',
                         'reference_type'      => 'inbound',
                         'reference_id'        => $createdInbound->id,
-                        'reference_number'    => $createdInbound->id,
-                        'qty_in'              => (int) $gudangProduct->qty,
+                        'reference_number'    => StockMutationService::resolveInboundReference($createdInbound),
+                        'qty_in'              => $recordQty,
                         'qty_out'             => 0,
                         'unit_cost'           => (float) $gudangProduct->price,
                         'notes'               => $notes ?: 'Pencatatan Stok Gudang (Auto Sync)',
@@ -240,7 +242,7 @@ class StockSyncService
     }
 
     /**
-     * Adjust GudangProduct stock when an InBound record's quantity is changed.
+     * Adjust GudangProduct stock and Kartu Stok when an InBound record's quantity is changed.
      */
     public static function handleInboundQtyUpdate(InBound $inbound, int $oldQty, int $newQty): void
     {
@@ -253,11 +255,58 @@ class StockSyncService
             return;
         }
 
-        // Find primary or latest GudangProduct for this supplier_product
-        $gudangProduct = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)->first();
+        $inbound->loadMissing(['supplierProduct', 'supplierPo']);
+
+        // Prefer the rack where this inbound was originally stored
+        $origMut = StockMutation::where('reference_type', 'inbound')
+            ->where('reference_id', $inbound->id)
+            ->orderByDesc('id')
+            ->first();
+
+        $gudangProduct = null;
+        if ($origMut?->gudang_product_id) {
+            $gudangProduct = GudangProduct::where('id', $origMut->gudang_product_id)->lockForUpdate()->first();
+        }
+        if (!$gudangProduct) {
+            $gudangProduct = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)
+                ->orderByDesc('qty')
+                ->lockForUpdate()
+                ->first();
+        }
+
+        $actualDelta = $diff;
         if ($gudangProduct) {
-            $updatedQty = max(0, $gudangProduct->qty + $diff);
+            $beforeQty = (int) $gudangProduct->qty;
+            $updatedQty = max(0, $beforeQty + $diff);
+            $actualDelta = $updatedQty - $beforeQty;
             $gudangProduct->update(['qty' => $updatedQty]);
+        }
+
+        if ($actualDelta !== 0) {
+            try {
+                $unitCost = (float) $inbound->hpp > 0
+                    ? (float) $inbound->hpp
+                    : (float) ($inbound->supplierProduct?->last_purchase_price ?? $gudangProduct?->price ?? 0);
+                $resolvedRef = StockMutationService::resolveInboundReference($inbound);
+
+                StockMutationService::recordMutation([
+                    'supplier_product_id' => $inbound->supplier_product_id,
+                    'gudang_product_id'   => $gudangProduct?->id,
+                    'rack_id'             => $gudangProduct?->rack_id ?? $origMut?->rack_id,
+                    'gudang_type'         => $gudangProduct?->gudang_type ?? $origMut?->gudang_type,
+                    'transaction_date'    => now(),
+                    'mutation_type'       => 'adjustment',
+                    'reference_type'      => 'inbound_adjustment',
+                    'reference_id'        => $inbound->id,
+                    'reference_number'    => $resolvedRef,
+                    'qty_in'              => $actualDelta > 0 ? $actualDelta : 0,
+                    'qty_out'             => $actualDelta < 0 ? abs($actualDelta) : 0,
+                    'unit_cost'           => $unitCost,
+                    'notes'               => 'Koreksi Qty Barang Masuk ' . $resolvedRef . " ({$oldQty} → {$newQty})",
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('StockSyncService: Failed to record stock mutation in handleInboundQtyUpdate: ' . $e->getMessage());
+            }
         }
 
         if ($inbound->supplierProduct) {
@@ -266,22 +315,32 @@ class StockSyncService
     }
 
     /**
-     * Adjust GudangProduct stock when an InBound is cancelled or deleted.
+     * Adjust GudangProduct stock and Kartu Stok when an InBound is cancelled or deleted.
      */
     public static function handleInboundCancelOrDelete(InBound $inbound): void
     {
-        if ($inbound->status !== 'stored') {
+        if (!in_array($inbound->status, ['stored', 'partial'], true)) {
             return;
         }
 
-        $qtyToRemove = (int) $inbound->qty_received;
+        $qtyToRemove = $inbound->status === 'partial'
+            ? (int) $inbound->qty_allocated
+            : (int) ($inbound->qty_allocated > 0 ? $inbound->qty_allocated : $inbound->qty_received);
+
         if ($qtyToRemove <= 0) {
             return;
         }
 
-        // Deduct from GudangProduct(s)
+        $inbound->loadMissing(['supplierProduct', 'supplierPo']);
+        $resolvedRef = StockMutationService::resolveInboundReference($inbound);
+        $unitCost = (float) $inbound->hpp > 0
+            ? (float) $inbound->hpp
+            : (float) ($inbound->supplierProduct?->last_purchase_price ?? 0);
+
+        // Deduct from GudangProduct(s) and record reversal per deducted rack
         $gudangProducts = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)
             ->orderBy('qty', 'desc')
+            ->lockForUpdate()
             ->get();
 
         $remainingToRemove = $qtyToRemove;
@@ -289,12 +348,32 @@ class StockSyncService
             if ($remainingToRemove <= 0) {
                 break;
             }
-            if ($gp->qty >= $remainingToRemove) {
-                $gp->update(['qty' => $gp->qty - $remainingToRemove]);
-                $remainingToRemove = 0;
-            } else {
-                $remainingToRemove -= $gp->qty;
-                $gp->update(['qty' => 0]);
+            $available = max(0, (int) $gp->qty);
+            if ($available <= 0) {
+                continue;
+            }
+            $deduct = min($available, $remainingToRemove);
+            $gp->update(['qty' => $available - $deduct]);
+            $remainingToRemove -= $deduct;
+
+            try {
+                StockMutationService::recordMutation([
+                    'supplier_product_id' => $inbound->supplier_product_id,
+                    'gudang_product_id'   => $gp->id,
+                    'rack_id'             => $gp->rack_id,
+                    'gudang_type'         => $gp->gudang_type,
+                    'transaction_date'    => now(),
+                    'mutation_type'       => 'adjustment',
+                    'reference_type'      => 'inbound_reversal',
+                    'reference_id'        => $inbound->id,
+                    'reference_number'    => 'REV-' . $resolvedRef,
+                    'qty_in'              => 0,
+                    'qty_out'             => $deduct,
+                    'unit_cost'           => $unitCost > 0 ? $unitCost : (float) $gp->price,
+                    'notes'               => 'Pembatalan/Penghapusan Barang Masuk ' . $resolvedRef,
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('StockSyncService: Failed to record stock mutation in handleInboundCancelOrDelete: ' . $e->getMessage());
             }
         }
 
@@ -399,11 +478,12 @@ class StockSyncService
                     $report['gudang_products_created']++;
                 }
 
-                // Check if InBound history exists for products with physical stock
+                // Check if InBound or StockMutation history already exists for products with physical stock
                 $currentStock = (int) $sp->gudangProducts->sum('qty');
                 $hasInbound = InBound::where('supplier_product_id', $sp->id)->exists();
+                $hasMutation = StockMutation::where('supplier_product_id', $sp->id)->exists();
 
-                if ($currentStock > 0 && !$hasInbound) {
+                if ($currentStock > 0 && !$hasInbound && !$hasMutation) {
                     InBound::create([
                         'id' => InBound::generateId(),
                         'supplier_id' => $sp->supplier_id ?: $defaultSupplier->id,
@@ -424,6 +504,9 @@ class StockSyncService
                 $report['catalog_products_synced']++;
                 $report['synced_count']++;
             }
+
+            // Ensure Kartu Stok is synchronized with any new records & deduplicated
+            StockMutationService::backfillHistoricalMovements();
         });
 
         return $report;

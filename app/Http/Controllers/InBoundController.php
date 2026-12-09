@@ -215,7 +215,7 @@ class InBoundController extends Controller
 
             StockSyncService::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
 
-            if (!empty($request->direct_rack_id)) {
+            if (!empty($request->direct_rack_id) && $inbound->status !== 'stored') {
                 StockSyncService::storeInboundToRack($inbound, $request->direct_rack_id);
             }
         });

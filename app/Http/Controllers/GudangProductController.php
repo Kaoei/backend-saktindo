@@ -289,7 +289,7 @@ class GudangProductController extends Controller
                     ]);
                 }
 
-                StockSyncService::syncGudangStock($targetGP, true, $supplierProduct->supplier_id, 'Input Manual Stok Gudang');
+                StockSyncService::syncGudangStock($targetGP, true, $supplierProduct->supplier_id, 'Input Manual Stok Gudang', $allocQty);
             }
         });
 
@@ -326,11 +326,12 @@ class GudangProductController extends Controller
             $newStatus = 'stored';
             $remaining = 0;
             DB::transaction(function () use ($request, &$newStatus, &$remaining) {
-                $inBound = InBound::with('supplierProduct')
+                $inBound = InBound::with(['supplierProduct', 'supplierPo'])
                     ->where('id', $request->in_bound_id)
                     ->whereIn('status', ['pending', 'partial'])
                     ->firstOrFail();
 
+                $resolvedRef = \App\Services\StockMutationService::resolveInboundReference($inBound);
                 $totalAllocated = 0;
                 foreach ($request->allocations as $alloc) {
                     $qty = (int) $alloc['qty'];
@@ -345,23 +346,47 @@ class GudangProductController extends Controller
 
                     $existingProduct = GudangProduct::where('supplier_product_id', $inBound->supplier_product_id)
                         ->where('rack_id', $rackId)
+                        ->lockForUpdate()
                         ->first();
 
                     if ($existingProduct) {
                         $existingProduct->update([
                             'qty' => $existingProduct->qty + $qty,
                             'gudang_type' => $gudangType,
+                            'price' => (float) $inBound->hpp > 0 ? (float) $inBound->hpp : $existingProduct->price,
                             'status' => 'stored',
                         ]);
+                        $storedGp = $existingProduct;
                     } else {
-                        GudangProduct::create([
+                        $storedGp = GudangProduct::create([
                             'id' => GudangProduct::generateId($inBound->supplierProduct->sku ?? null),
                             'supplier_product_id' => $inBound->supplier_product_id,
                             'rack_id' => $rackId,
                             'gudang_type' => $gudangType,
                             'qty' => $qty,
+                            'price' => $inBound->hpp ?: ($inBound->supplierProduct?->last_purchase_price ?: 0),
                             'status' => 'stored',
                         ]);
+                    }
+
+                    try {
+                        \App\Services\StockMutationService::recordMutation([
+                            'supplier_product_id' => $inBound->supplier_product_id,
+                            'gudang_product_id'   => $storedGp->id,
+                            'rack_id'             => $rackId,
+                            'gudang_type'         => $gudangType,
+                            'transaction_date'    => $inBound->received_date ? date('Y-m-d H:i:s', strtotime($inBound->received_date)) : now(),
+                            'mutation_type'       => 'inbound',
+                            'reference_type'      => 'inbound',
+                            'reference_id'        => $inBound->id,
+                            'reference_number'    => $resolvedRef,
+                            'qty_in'              => $qty,
+                            'qty_out'             => 0,
+                            'unit_cost'           => (float) $inBound->hpp > 0 ? (float) $inBound->hpp : (float) $storedGp->price,
+                            'notes'               => 'Alokasi Barang Masuk ke Rak ' . $rackId,
+                        ]);
+                    } catch (\Throwable $e) {
+                        Log::error('GudangProductController::store (multi-rack) StockMutation failed: ' . $e->getMessage());
                     }
 
                     $totalAllocated += $qty;
@@ -401,7 +426,7 @@ class GudangProductController extends Controller
         $newStatus = 'stored';
         $remaining = 0;
         DB::transaction(function () use ($request, &$newStatus, &$remaining) {
-            $inBound = InBound::with('supplierProduct')->where('id', $request->in_bound_id)
+            $inBound = InBound::with(['supplierProduct', 'supplierPo'])->where('id', $request->in_bound_id)
                 ->whereIn('status', ['pending', 'partial'])
                 ->firstOrFail();
 
@@ -409,6 +434,7 @@ class GudangProductController extends Controller
 
             $existingProduct = GudangProduct::where('supplier_product_id', $inBound->supplier_product_id)
                 ->where('rack_id', $request->rack_id)
+                ->lockForUpdate()
                 ->first();
 
             $gudangType = $request->gudang_type;
@@ -421,17 +447,42 @@ class GudangProductController extends Controller
                 $existingProduct->update([
                     'qty' => $existingProduct->qty + $qtyToStore,
                     'gudang_type' => $gudangType,
+                    'price' => (float) $inBound->hpp > 0 ? (float) $inBound->hpp : $existingProduct->price,
                     'status' => 'stored',
                 ]);
+                $storedGp = $existingProduct;
             } else {    
-                GudangProduct::create([
+                $storedGp = GudangProduct::create([
                     'id' => GudangProduct::generateId($inBound->supplierProduct->sku ?? null),
                     'supplier_product_id' => $inBound->supplier_product_id,
                     'rack_id' => $request->rack_id,
                     'gudang_type' => $gudangType,
                     'qty' => $qtyToStore,
+                    'price' => $inBound->hpp ?: ($inBound->supplierProduct?->last_purchase_price ?: 0),
                     'status' => 'stored',
                 ]);
+            }
+
+            if ($qtyToStore > 0) {
+                try {
+                    \App\Services\StockMutationService::recordMutation([
+                        'supplier_product_id' => $inBound->supplier_product_id,
+                        'gudang_product_id'   => $storedGp->id,
+                        'rack_id'             => $request->rack_id,
+                        'gudang_type'         => $gudangType,
+                        'transaction_date'    => $inBound->received_date ? date('Y-m-d H:i:s', strtotime($inBound->received_date)) : now(),
+                        'mutation_type'       => 'inbound',
+                        'reference_type'      => 'inbound',
+                        'reference_id'        => $inBound->id,
+                        'reference_number'    => \App\Services\StockMutationService::resolveInboundReference($inBound),
+                        'qty_in'              => $qtyToStore,
+                        'qty_out'             => 0,
+                        'unit_cost'           => (float) $inBound->hpp > 0 ? (float) $inBound->hpp : (float) $storedGp->price,
+                        'notes'               => 'Alokasi Barang Masuk ke Rak ' . $request->rack_id,
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error('GudangProductController::store (single-rack) StockMutation failed: ' . $e->getMessage());
+                }
             }
 
             $newAllocated = (int)$inBound->qty_allocated + $qtyToStore;
@@ -650,12 +701,43 @@ class GudangProductController extends Controller
         }
 
         try {
-            $supplierProduct = $gudangProduct->supplierProduct;
-            $gudangProduct->delete();
+            DB::transaction(function () use ($gudangProduct) {
+                $supplierProduct = $gudangProduct->supplierProduct;
+                $oldQty = (int) $gudangProduct->qty;
+                $rackId = $gudangProduct->rack_id;
+                $gudangType = $gudangProduct->gudang_type;
+                $unitCost = (float) ($gudangProduct->price ?: ($supplierProduct?->last_purchase_price ?? 0));
+                $gpId = $gudangProduct->id;
+                $spId = $gudangProduct->supplier_product_id;
 
-            if ($supplierProduct) {
-                StockSyncService::syncProductCatalog($supplierProduct);
-            }
+                $gudangProduct->delete();
+
+                if ($oldQty > 0 && $spId) {
+                    try {
+                        \App\Services\StockMutationService::recordMutation([
+                            'supplier_product_id' => $spId,
+                            'gudang_product_id'   => $gpId,
+                            'rack_id'             => $rackId,
+                            'gudang_type'         => $gudangType,
+                            'transaction_date'    => now(),
+                            'mutation_type'       => 'adjustment',
+                            'reference_type'      => 'gudang_delete',
+                            'reference_id'        => $gpId,
+                            'reference_number'    => 'DEL-RACK-' . ($rackId ?: 'GUDANG'),
+                            'qty_in'              => 0,
+                            'qty_out'             => $oldQty,
+                            'unit_cost'           => $unitCost,
+                            'notes'               => 'Penghapusan Stok Gudang di Rak ' . ($rackId ?: '-') . " (-{$oldQty})",
+                        ]);
+                    } catch (\Throwable $ex) {
+                        Log::error('GudangProductController::destroy StockMutation failed: ' . $ex->getMessage());
+                    }
+                }
+
+                if ($supplierProduct) {
+                    StockSyncService::syncProductCatalog($supplierProduct);
+                }
+            });
 
             return redirect()
                 ->route('gudang-product.index')
@@ -1077,12 +1159,17 @@ class GudangProductController extends Controller
                         ->first();
                 }
 
+                $oldQty = 0;
+                $newQty = (int) $data['qty'];
+
                 if ($existingProduct) {
+                    $oldQty = (int) $existingProduct->qty;
                     $incomingStock = [
-                        'qty' => $data['qty'],
+                        'qty' => $newQty,
                         'price' => $data['price'],
                         'discount' => $data['discount'],
                         'rack_id' => $rakKode,
+                        'gudang_type' => strtoupper($rack->gudang ?? $existingProduct->gudang_type ?? 'JS'),
                         'status' => $data['status'],
                     ];
 
@@ -1109,12 +1196,38 @@ class GudangProductController extends Controller
                         'id' => $data['id'] ?: GudangProduct::generateId($sku),
                         'supplier_product_id' => $supplierProduct->id,
                         'rack_id' => $rakKode,
-                        'qty' => $data['qty'],
+                        'gudang_type' => strtoupper($rack->gudang ?? 'JS'),
+                        'qty' => $newQty,
                         'price' => $data['price'],
                         'discount' => $data['discount'],
                         'status' => $data['status']
                     ]);
                     $importedCount++;
+                }
+
+                // Record stock mutation delta on Kartu Stok so Excel import stays 100% synced
+                $qtyDiff = $newQty - $oldQty;
+                if ($qtyDiff !== 0) {
+                    try {
+                        $hasAnyMutation = \App\Models\StockMutation::where('supplier_product_id', $supplierProduct->id)->exists();
+                        \App\Services\StockMutationService::recordMutation([
+                            'supplier_product_id' => $supplierProduct->id,
+                            'gudang_product_id'   => $targetGP->id,
+                            'rack_id'             => $rakKode,
+                            'gudang_type'         => $targetGP->gudang_type,
+                            'transaction_date'    => now(),
+                            'mutation_type'       => (!$hasAnyMutation && $qtyDiff > 0) ? 'initial_stock' : 'adjustment',
+                            'reference_type'      => 'import_excel',
+                            'reference_id'        => $targetGP->id,
+                            'reference_number'    => (!$hasAnyMutation && $qtyDiff > 0) ? 'SALDO-AWAL' : 'IMP-EXCEL',
+                            'qty_in'              => $qtyDiff > 0 ? $qtyDiff : 0,
+                            'qty_out'             => $qtyDiff < 0 ? abs($qtyDiff) : 0,
+                            'unit_cost'           => (float) ($data['price'] ?: $supplierProduct->last_purchase_price ?: 0),
+                            'notes'               => 'Import Excel Stok Rak ' . $rakKode . ' (' . ($qtyDiff > 0 ? "+{$qtyDiff}" : "{$qtyDiff}") . ')',
+                        ]);
+                    } catch (\Throwable $ex) {
+                        Log::warning('GudangProductController::import StockMutation failed: ' . $ex->getMessage());
+                    }
                 }
 
                 // Import stok dari Excel tidak membuat log barang masuk dummy; barang masuk hanya dari tanda terima supplier

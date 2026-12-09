@@ -221,7 +221,8 @@ class StockMutationService
 
     /**
      * Remove duplicate synthetic "Auto Reconcile" inbound mutations when the same product
-     * already has an `initial_stock` mutation with the same opening qty, then recalculate balances.
+     * already has an `initial_stock` mutation with matching qty OR other mutations whose
+     * chronological balance already matches current physical stock, then recalculate balances.
      */
     public static function deduplicateAutoReconcileInitialStock(): array
     {
@@ -240,24 +241,40 @@ class StockMutationService
             }
 
             $productIds = $autoReconcileMutations->pluck('supplier_product_id')->unique()->values();
-            $initialStocksByProduct = StockMutation::whereIn('supplier_product_id', $productIds)
-                ->where('mutation_type', 'initial_stock')
+            $allMutsByProduct = StockMutation::whereIn('supplier_product_id', $productIds)
+                ->orderBy('transaction_date', 'asc')
+                ->orderBy('id', 'asc')
                 ->get()
                 ->groupBy('supplier_product_id');
 
+            $physicalByProduct = GudangProduct::whereIn('supplier_product_id', $productIds)
+                ->select('supplier_product_id', DB::raw('COALESCE(SUM(qty), 0) as total_qty'))
+                ->groupBy('supplier_product_id')
+                ->pluck('total_qty', 'supplier_product_id');
+
             foreach ($autoReconcileMutations as $dup) {
-                $initials = $initialStocksByProduct->get($dup->supplier_product_id);
-                if (!$initials || $initials->isEmpty()) {
+                $spId = $dup->supplier_product_id;
+                $allMuts = $allMutsByProduct->get($spId, collect());
+                $otherMuts = $allMuts->filter(fn (StockMutation $m) => $m->id !== $dup->id && !in_array($m->id, $removedIds, true));
+
+                if ($otherMuts->isEmpty()) {
                     continue;
                 }
 
-                $hasMatchingInitial = $initials->contains(function (StockMutation $init) use ($dup) {
-                    return $init->id !== $dup->id && (int) $init->qty_in === (int) $dup->qty_in;
+                // Case 1: Product already has an explicit initial_stock with identical qty_in
+                $hasMatchingInitial = $otherMuts->contains(function (StockMutation $m) use ($dup) {
+                    return $m->mutation_type === 'initial_stock' && (int) $m->qty_in === (int) $dup->qty_in;
                 });
 
-                if ($hasMatchingInitial) {
+                // Case 2: Removing this synthetic Auto Reconcile row makes chronological balance match physical stock
+                $physicalQty = (int) ($physicalByProduct[$spId] ?? 0);
+                $balWithDup = self::simulateRunningBalance($allMuts->filter(fn ($m) => !in_array($m->id, $removedIds, true)));
+                $balWithoutDup = self::simulateRunningBalance($otherMuts);
+                $fixesMismatch = ($balWithDup !== $physicalQty) && ($balWithoutDup === $physicalQty);
+
+                if ($hasMatchingInitial || $fixesMismatch) {
                     $removedIds[] = $dup->id;
-                    $affectedProductIds[$dup->supplier_product_id] = true;
+                    $affectedProductIds[$spId] = true;
                     $dup->delete();
                 }
             }
@@ -272,6 +289,96 @@ class StockMutationService
             'removed_ids'   => $removedIds,
             'affected_products' => array_keys($affectedProductIds),
         ];
+    }
+
+    /**
+     * Simulate chronological clamped running balance over an ordered collection of mutations.
+     */
+    public static function simulateRunningBalance(iterable $mutations, int $startingBalance = 0): int
+    {
+        $bal = max(0, $startingBalance);
+        foreach ($mutations as $mut) {
+            $bal += ((int) $mut->qty_in - (int) $mut->qty_out);
+            if ($bal < 0) {
+                $bal = 0;
+            }
+        }
+        return $bal;
+    }
+
+    /**
+     * Reconcile Kartu Stok running balances and Product catalog quantities against actual GudangProduct physical stock.
+     * Idempotent: only adjusts products where chronological Kartu Stok balance != physical stock.
+     */
+    public static function reconcileWithPhysicalStock(): array
+    {
+        $stats = [
+            'deduplicated' => 0,
+            'adjusted_products' => 0,
+            'catalog_synced' => 0,
+            'details' => [],
+        ];
+
+        DB::transaction(function () use (&$stats) {
+            $dedup = self::deduplicateAutoReconcileInitialStock();
+            $stats['deduplicated'] = $dedup['removed_count'];
+
+            $supplierProducts = SupplierProduct::with('gudangProducts')->get();
+            $allMutsBySp = StockMutation::orderBy('transaction_date', 'asc')
+                ->orderBy('id', 'asc')
+                ->get()
+                ->groupBy('supplier_product_id');
+
+            foreach ($supplierProducts as $sp) {
+                $physicalQty = (int) $sp->gudangProducts->sum('qty');
+                $muts = $allMutsBySp->get($sp->id, collect());
+                $runningBal = self::simulateRunningBalance($muts);
+
+                if ($runningBal !== $physicalQty) {
+                    $diff = $physicalQty - $runningBal;
+                    $primaryGp = $sp->gudangProducts->sortByDesc('qty')->first();
+                    $unitCost = (float) $sp->last_purchase_price > 0
+                        ? (float) $sp->last_purchase_price
+                        : (float) ($primaryGp?->price ?? 0);
+
+                    $isOpening = $muts->isEmpty() && $diff > 0;
+
+                    self::recordMutation([
+                        'supplier_product_id' => $sp->id,
+                        'gudang_product_id'   => $primaryGp?->id,
+                        'rack_id'             => $primaryGp?->rack_id,
+                        'gudang_type'         => $primaryGp?->gudang_type,
+                        'transaction_date'    => $isOpening ? ($sp->created_at ?? now()) : now(),
+                        'mutation_type'       => $isOpening ? 'initial_stock' : 'adjustment',
+                        'reference_type'      => $isOpening ? 'manual' : 'stock_reconcile',
+                        'reference_number'    => $isOpening ? 'SALDO-AWAL' : 'SYNC-RECONCILE',
+                        'qty_in'              => $diff > 0 ? $diff : 0,
+                        'qty_out'             => $diff < 0 ? abs($diff) : 0,
+                        'unit_cost'           => $unitCost,
+                        'notes'               => $isOpening
+                            ? 'Saldo Awal Sistem'
+                            : "Sinkronisasi Saldo Kartu Stok dengan Stok Fisik Gudang ({$runningBal} → {$physicalQty})",
+                    ]);
+
+                    self::recalculateBalances($sp->id);
+                    $stats['adjusted_products']++;
+                    $stats['details'][] = [
+                        'supplier_product_id' => $sp->id,
+                        'sku' => $sp->sku,
+                        'before' => $runningBal,
+                        'after' => $physicalQty,
+                        'diff' => $diff,
+                    ];
+                } elseif ($muts->isNotEmpty() && (int) $muts->last()->balance !== $runningBal) {
+                    self::recalculateBalances($sp->id);
+                }
+
+                StockSyncService::syncProductCatalog($sp);
+                $stats['catalog_synced']++;
+            }
+        });
+
+        return $stats;
     }
 
     /**
@@ -306,12 +413,10 @@ class StockMutationService
                     ->where('reference_id', $inb->id)
                     ->first();
 
-                // Skip synthetic Saldo Awal / Auto Reconcile inbound if product already has an initial_stock mutation
+                // Skip synthetic Saldo Awal / Auto Reconcile inbound if product already has ANY stock mutation
                 if (!$existingMutation && $isInitialStockInbound) {
-                    $hasInitialStock = StockMutation::where('supplier_product_id', $inb->supplier_product_id)
-                        ->where('mutation_type', 'initial_stock')
-                        ->exists();
-                    if ($hasInitialStock) {
+                    $hasAnyMutation = StockMutation::where('supplier_product_id', $inb->supplier_product_id)->exists();
+                    if ($hasAnyMutation) {
                         continue;
                     }
                 }
