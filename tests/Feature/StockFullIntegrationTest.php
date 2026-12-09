@@ -149,6 +149,7 @@ class StockFullIntegrationTest extends TestCase
             'item_name' => $sp->item_name,
             'sku' => $sp->sku,
             'rack_id' => $rackA->rak_kode,
+            'gudang_type' => 'JS',
             'qty' => 15,
             'price' => 25000,
         ])->assertRedirect(route('gudang-product.index'));
