@@ -436,7 +436,7 @@
         }
 
         .signature-space {
-            height: 36px;
+            height: 95px;
         }
 
         .signature-name {
