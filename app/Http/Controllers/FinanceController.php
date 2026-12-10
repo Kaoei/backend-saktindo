@@ -652,7 +652,7 @@ class FinanceController extends Controller
 
                 $payment = InvoicePayment::create([
                     'invoice_id' => $invoice->id,
-                    'payment_number' => 'PAY-' . now()->format('YmdHis') . '-' . random_int(100, 999),
+                    'payment_number' => InvoicePayment::generatePaymentNumber(),
                     'payment_date' => $request->payment_date,
                     'method' => $method,
                     'receiving_account' => $resolvedAccount,
@@ -694,7 +694,7 @@ class FinanceController extends Controller
 
                     $paymentData = [
                         'supplier_po_id' => $po->id,
-                        'payment_number' => 'PAY-AP-' . now()->format('YmdHis') . '-' . random_int(100, 999),
+                        'payment_number' => SupplierPoPayment::generatePaymentNumber(),
                         'payment_date' => $request->payment_date,
                         'amount' => $amount,
                         'payment_method' => $method,
@@ -1117,7 +1117,7 @@ class FinanceController extends Controller
                         continue;
                     }
 
-                    $paymentNumber = 'PAY-' . now()->format('Ymd') . '-' . strtoupper(substr(uniqid(), -6));
+                    $paymentNumber = InvoicePayment::generatePaymentNumber();
 
                     [$resolvedAccount, $resolvedBank] = self::resolveReceivingAccountAndBank(
                         $data['receiving_account'],

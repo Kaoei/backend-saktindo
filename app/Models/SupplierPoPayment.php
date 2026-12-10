@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class SupplierPoPayment extends Model
 {
     use HasFactory;
+
+    public const CODE_PREFIX = 'PAY-AP';
 
     protected $table = 'supplier_po_payments';
 
@@ -29,6 +32,50 @@ class SupplierPoPayment extends Model
         'payment_date' => 'date',
         'amount' => 'decimal:2',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $payment) {
+            if (empty($payment->payment_number)) {
+                $payment->payment_number = self::generatePaymentNumber();
+            }
+        });
+    }
+
+    /**
+     * Generate a unified, sequential monthly AP payment number: PAY-AP-YYYYMM-XXXX.
+     */
+    public static function generatePaymentNumber(?CarbonInterface $date = null): string
+    {
+        $ym = ($date ?? now())->format('Ym');
+        $prefix = self::CODE_PREFIX . '-' . $ym . '-';
+
+        $existing = self::query()
+            ->where('payment_number', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->pluck('payment_number');
+
+        $maxSeq = 0;
+        $regex = '/^' . preg_quote($prefix, '/') . '(\d+)$/';
+        foreach ($existing as $num) {
+            if (preg_match($regex, (string) $num, $m)) {
+                $seq = (int) $m[1];
+                if ($seq > $maxSeq) {
+                    $maxSeq = $seq;
+                }
+            }
+        }
+
+        $nextSeq = $maxSeq + 1;
+        $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+
+        while (self::query()->where('payment_number', $candidate)->exists()) {
+            $nextSeq++;
+            $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
+    }
 
     public function supplierPo(): BelongsTo
     {

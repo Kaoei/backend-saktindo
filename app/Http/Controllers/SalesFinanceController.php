@@ -3141,9 +3141,7 @@ class SalesFinanceController extends Controller
                                     $invoice->id,
 
                                 'payment_number' =>
-                                    $this->nextDocumentNumber(
-                                        'PAY'
-                                    ),
+                                    InvoicePayment::generatePaymentNumber(),
 
                                 'payment_date' =>
                                     $data['payment_date'],
@@ -4798,6 +4796,10 @@ private function findActiveMergedInvoice(
     private function nextDocumentNumber(
         string $prefix
     ): string {
+        if ($prefix === 'PAY') {
+            return InvoicePayment::generatePaymentNumber();
+        }
+
         $ym = now()->format('Ym');
         $pattern = "{$prefix}-{$ym}-%";
 
