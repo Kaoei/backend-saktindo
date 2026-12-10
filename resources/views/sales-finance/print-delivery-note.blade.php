@@ -33,7 +33,7 @@
         .summary td { border: 0; padding: .5px 0; }
         .signatures { margin-top: 5px; table-layout: fixed; }
         .signatures td { border: 0; text-align: center; padding: 0 1px; }
-        .sign-box { height: 19px; border: 1px solid #d1d5db; border-bottom: 1px solid #111827; margin: 2px 0 1px; }
+        .sign-box { height: 54px; border: 1.5px solid #111827; margin: 4px 0 3px; }
         @media print { .toolbar { display: none; } }
     </style>
 </head>

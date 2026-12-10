@@ -30,9 +30,9 @@
         .note { border-left: 2px solid #000000; background: #ffffff; padding: 3px 4px; margin-top: 5px; font-weight: 700; color: #000000; }
         .summary { margin-top: 4px; }
         .summary td { border: 0; padding: 1px 0; font-weight: 700; color: #000000; }
-        .signatures { margin-top: 6px; table-layout: fixed; }
-        .signatures td { border: 0; text-align: center; padding: 0 2px; font-weight: 700; color: #000000; }
-        .sign-box { height: 24px; border: 1px solid #000000; border-bottom: 1.5px solid #000000; margin: 3px 0 2px; }
+        .signatures { margin-top: 10px; table-layout: fixed; }
+        .signatures td { border: 0; text-align: center; padding: 0 4px; font-weight: 700; color: #000000; }
+        .sign-box { height: 68px; border: 1.5px solid #000000; margin: 5px 0 4px; }
     </style>
 </head>
 <body>
