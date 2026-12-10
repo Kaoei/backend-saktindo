@@ -487,6 +487,7 @@ class SalesFinanceController extends Controller
         }
 
         DB::transaction(function () use (
+            $request,
             $data,
             $salesOrder,
             $existingInvBefore,
