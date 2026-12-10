@@ -554,7 +554,8 @@ class StockSyncService
     public static function syncSalesOrderStock(SalesOrder $salesOrder): void
     {
         DB::transaction(function () use ($salesOrder) {
-            $salesOrder->loadMissing('items');
+            // Always reload fresh items from DB (prevents stale relation cache after update/syncItems)
+            $salesOrder->load('items');
 
             // 1. Build target qty map keyed by "supplier_product_id|rack_id"
             $targetMap = [];
@@ -623,6 +624,9 @@ class StockSyncService
             $txDate = $salesOrder->order_date
                 ? date('Y-m-d', strtotime((string) $salesOrder->order_date)) . ' ' . now()->format('H:i:s')
                 : now();
+            $targetDateOnly = $salesOrder->order_date
+                ? date('Y-m-d', strtotime((string) $salesOrder->order_date))
+                : null;
             $customerLabel = trim((string) ($salesOrder->customer_name ?? ''));
             $isInitialDeduction = $existingMutations->isEmpty();
 
@@ -631,12 +635,89 @@ class StockSyncService
                 $prevNet = (int) ($deductedBySp[$spId] ?? 0);
                 $delta = $targetQty - $prevNet;
 
-                if ($delta === 0) {
+                $sp = $spCache[$spId] ?? SupplierProduct::find($spId);
+                if (!$sp) {
                     continue;
                 }
 
-                $sp = $spCache[$spId] ?? SupplierProduct::find($spId);
-                if (!$sp) {
+                $needsRecalc = false;
+
+                // Sync rack_id, gudang_type, and order_date changes on existing sales_order mutations
+                if ($targetQty > 0 && $prevNet > 0) {
+                    $targetRacksForSp = [];
+                    foreach ($targetMap as $entry) {
+                        if ($entry['supplier_product_id'] === $spId && !empty($entry['rack_id'])) {
+                            $targetRacksForSp[$entry['rack_id']] = ($targetRacksForSp[$entry['rack_id']] ?? 0) + (int) $entry['qty'];
+                        }
+                    }
+
+                    $soOutboundMuts = StockMutation::where('reference_id', $salesOrder->id)
+                        ->where('reference_type', 'sales_order')
+                        ->where('supplier_product_id', $spId)
+                        ->orderBy('id', 'asc')
+                        ->get();
+
+                    // If SO specifies a single explicit rack for this product, align existing SO mutations & rack qty
+                    if (count($targetRacksForSp) === 1 && $soOutboundMuts->isNotEmpty()) {
+                        $newRackId = (string) array_key_first($targetRacksForSp);
+                        $newRackObj = Rak::where('rak_kode', $newRackId)->first();
+                        $newGp = GudangProduct::where('supplier_product_id', $spId)
+                            ->where('rack_id', $newRackId)
+                            ->lockForUpdate()
+                            ->first();
+                        $newGudangType = $newGp?->gudang_type
+                            ?: ($newRackObj?->gudang ? strtoupper((string) $newRackObj->gudang) : null);
+
+                        foreach ($soOutboundMuts as $mut) {
+                            $oldRackId = trim((string) ($mut->rack_id ?? ''));
+                            if ($oldRackId !== $newRackId || ($newGp && $mut->gudang_product_id !== $newGp->id)) {
+                                $moveQty = (int) $mut->qty_out;
+                                $oldGp = $mut->gudang_product_id
+                                    ? GudangProduct::where('id', $mut->gudang_product_id)->lockForUpdate()->first()
+                                    : ($oldRackId !== ''
+                                        ? GudangProduct::where('supplier_product_id', $spId)->where('rack_id', $oldRackId)->lockForUpdate()->first()
+                                        : null);
+
+                                // Move physical stock deduction between racks only when old & new are distinct GudangProduct rows
+                                if ($moveQty > 0 && $newGp) {
+                                    if ($oldGp && $oldGp->id !== $newGp->id) {
+                                        $oldGp->update(['qty' => (int) $oldGp->qty + $moveQty]);
+                                        $newGp->update(['qty' => (int) $newGp->qty - $moveQty]);
+                                    } elseif (!$oldGp) {
+                                        $newGp->update(['qty' => (int) $newGp->qty - $moveQty]);
+                                    }
+                                }
+
+                                $mut->update([
+                                    'rack_id'           => $newRackId,
+                                    'gudang_type'       => $newGudangType ?: $mut->gudang_type,
+                                    'gudang_product_id' => $newGp?->id ?? $mut->gudang_product_id,
+                                ]);
+                                $needsRecalc = true;
+                            }
+                        }
+                    }
+
+                    // Sync order_date changes on existing sales_order mutations
+                    if ($targetDateOnly !== null && $soOutboundMuts->isNotEmpty()) {
+                        foreach ($soOutboundMuts as $mut) {
+                            $mutDateOnly = $mut->transaction_date ? $mut->transaction_date->format('Y-m-d') : null;
+                            if ($mutDateOnly !== $targetDateOnly) {
+                                $timePart = $mut->transaction_date ? $mut->transaction_date->format('H:i:s') : now()->format('H:i:s');
+                                $mut->update([
+                                    'transaction_date' => $targetDateOnly . ' ' . $timePart,
+                                ]);
+                                $needsRecalc = true;
+                            }
+                        }
+                    }
+                }
+
+                if ($delta === 0) {
+                    if ($needsRecalc) {
+                        StockMutationService::recalculateBalances($spId);
+                        self::syncProductCatalog($sp);
+                    }
                     continue;
                 }
 
@@ -818,6 +899,10 @@ class StockSyncService
                         'unit_cost'           => $unitCost,
                         'notes'               => 'Koreksi Pengurangan Penjualan ' . $salesOrder->id,
                     ]);
+                }
+
+                if ($needsRecalc) {
+                    StockMutationService::recalculateBalances($spId);
                 }
 
                 self::syncProductCatalog($sp);

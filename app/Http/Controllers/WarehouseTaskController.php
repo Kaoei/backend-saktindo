@@ -161,8 +161,8 @@ class WarehouseTaskController extends Controller
                 }
             }
 
-            if ($request->status === 'completed') {
-                $this->syncLinkedSalesOrdersStock($warehouseTask);
+            if ($request->status === 'completed' || ($request->has('item_racks') && is_array($request->item_racks))) {
+                $this->syncLinkedSalesOrdersStock($warehouseTask, $request->status === 'completed');
             }
         });
 
@@ -208,9 +208,9 @@ class WarehouseTaskController extends Controller
     /**
      * Ensure stock & Kartu Stok are deducted (idempotently) for all Sales Orders linked to this task.
      */
-    private function syncLinkedSalesOrdersStock(WarehouseTask $warehouseTask): void
+    private function syncLinkedSalesOrdersStock(WarehouseTask $warehouseTask, bool $forceAll = true): void
     {
-        $warehouseTask->loadMissing(['salesOrder.items', 'invoice.salesOrders.items']);
+        $warehouseTask->load(['salesOrder.items', 'invoice.salesOrders.items']);
 
         $orders = collect();
         if ($warehouseTask->salesOrder) {
@@ -229,6 +229,13 @@ class WarehouseTaskController extends Controller
         }
 
         foreach ($orders->unique('id') as $so) {
+            if (
+                !$forceAll
+                && !in_array($so->order_status, ['invoiced', 'completed', 'invoice'], true)
+                && empty($so->invoice_id)
+            ) {
+                continue;
+            }
             StockSyncService::syncSalesOrderStock($so);
         }
     }

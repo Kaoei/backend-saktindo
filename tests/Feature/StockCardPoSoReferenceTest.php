@@ -450,4 +450,169 @@ class StockCardPoSoReferenceTest extends TestCase
                 ->count()
         );
     }
+
+    public function test_updating_faktur_rack_order_date_completed_status_and_warehouse_task_rack_updates_kartu_stok(): void
+    {
+        $admin = User::factory()->create(['role' => User::ROLE_SUPER_ADMIN]);
+        $this->actingAs($admin);
+
+        $supplier = Supplier::create(['name' => 'Sup Faktur Update', 'status' => 'active']);
+        $product = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'item_name' => 'ECOFIT LEDtube 10W Test',
+            'sku' => 'ECOFIT-UPD-01',
+            'last_purchase_price' => 53479,
+            'unit' => 'BTG',
+        ]);
+
+        $rackOld = Rak::create(['rak_kode' => 'A-00', 'location' => 'Gudang JS', 'gudang' => 'js']);
+        $rackNew = Rak::create(['rak_kode' => 'L2 R14-1', 'location' => 'Gudang RK', 'gudang' => 'rk']);
+
+        $gpOld = GudangProduct::create([
+            'id' => 'GP-UPD-OLD',
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rackOld->rak_kode,
+            'gudang_type' => 'JS',
+            'qty' => 10,
+            'price' => 53479,
+            'discount' => 0,
+            'status' => 'stored',
+        ]);
+
+        $gpNew = GudangProduct::create([
+            'id' => 'GP-UPD-NEW',
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rackNew->rak_kode,
+            'gudang_type' => 'RK',
+            'qty' => 140,
+            'price' => 53479,
+            'discount' => 0,
+            'status' => 'stored',
+        ]);
+
+        $customer = Master_customer::create([
+            'nama_customer' => 'INTI SEJAHTERA TEST',
+            'kode_customer' => 'CUST-UPD-01',
+            'tipe_customer' => 'Toko',
+            'status' => 'active',
+        ]);
+
+        // 1. Create invoiced Faktur on rack A-00 (qty 1, date 2026-12-08)
+        $this->post(route('sales-finance.store'), [
+            'customer_id' => $customer->id,
+            'customer_name' => $customer->nama_customer,
+            'customer_po_number' => 'PO-UPD-001',
+            'order_date' => '2026-12-08',
+            'sales_type' => 'js',
+            'order_status' => 'invoiced',
+            'items' => [[
+                'product_code' => $product->id,
+                'product_name' => $product->item_name,
+                'rack_id' => $rackOld->rak_kode,
+                'unit' => 'BTG',
+                'quantity' => 1,
+                'unit_price' => 45500,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $so = SalesOrder::with('items')->latest('id')->firstOrFail();
+        $gpOld->refresh();
+        $gpNew->refresh();
+        $this->assertEquals(9, (int) $gpOld->qty);
+        $this->assertEquals(140, (int) $gpNew->qty);
+        $this->assertDatabaseHas('stock_mutations', [
+            'reference_id' => $so->id,
+            'reference_type' => 'sales_order',
+            'rack_id' => 'A-00',
+            'gudang_type' => 'JS',
+            'qty_out' => 1,
+        ]);
+
+        // 2. Update Faktur: keep qty=1, change rack A-00 -> L2 R14-1 and change order_date 2026-12-08 -> 2026-12-09
+        $this->put(route('sales-finance.update', $so), [
+            'customer_id' => $customer->id,
+            'customer_name' => $customer->nama_customer,
+            'customer_po_number' => 'PO-UPD-001',
+            'order_date' => '2026-12-09',
+            'sales_type' => 'js',
+            'order_status' => 'invoiced',
+            'items' => [[
+                'product_code' => $product->id,
+                'product_name' => $product->item_name,
+                'rack_id' => $rackNew->rak_kode,
+                'unit' => 'BTG',
+                'quantity' => 1,
+                'unit_price' => 45500,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $gpOld->refresh();
+        $gpNew->refresh();
+        // Deduction moved cleanly from A-00 (+1 restored -> 10) to L2 R14-1 (-1 deducted -> 139)
+        $this->assertEquals(10, (int) $gpOld->qty);
+        $this->assertEquals(139, (int) $gpNew->qty);
+
+        $mut = StockMutation::where('reference_id', $so->id)
+            ->where('reference_type', 'sales_order')
+            ->firstOrFail();
+        $this->assertEquals('L2 R14-1', $mut->rack_id);
+        $this->assertEquals('RK', $mut->gudang_type);
+        $this->assertEquals($gpNew->id, $mut->gudang_product_id);
+        $this->assertEquals('2026-12-09', $mut->transaction_date->format('Y-m-d'));
+
+        // 3. Edit a COMPLETED Faktur qty 1 -> 4 -> must still sync stock & Kartu Stok!
+        $so->update(['order_status' => 'completed']);
+        $this->put(route('sales-finance.update', $so), [
+            'customer_id' => $customer->id,
+            'customer_name' => $customer->nama_customer,
+            'customer_po_number' => 'PO-UPD-001',
+            'order_date' => '2026-12-09',
+            'sales_type' => 'js',
+            'order_status' => 'completed',
+            'items' => [[
+                'product_code' => $product->id,
+                'product_name' => $product->item_name,
+                'rack_id' => $rackNew->rak_kode,
+                'unit' => 'BTG',
+                'quantity' => 4,
+                'unit_price' => 45500,
+            ]],
+        ])->assertSessionHasNoErrors()->assertRedirect();
+
+        $gpNew->refresh();
+        $so->refresh();
+        $this->assertEquals('completed', $so->order_status);
+        $this->assertEquals(136, (int) $gpNew->qty);
+        $this->assertEquals(
+            4,
+            (int) StockMutation::where('reference_id', $so->id)
+                ->where('reference_type', 'sales_order')
+                ->sum('qty_out')
+        );
+
+        // 4. Update item_racks via WarehouseTaskController::update -> moves deduction back to A-00 and updates Kartu Stok
+        $task = WarehouseTask::where('sales_order_id', $so->id)->firstOrFail();
+        $soItem = $so->items()->firstOrFail();
+        $this->put(route('warehouse-task.update', $task), [
+            'sales_order_id' => $so->id,
+            'invoice_id' => $so->invoice_id,
+            'status' => 'process',
+            'note' => 'Pindah rak via task',
+            'item_racks' => [
+                $soItem->id => $rackOld->rak_kode,
+            ],
+        ])->assertRedirect(route('warehouse-task.index'));
+
+        $gpOld->refresh();
+        $gpNew->refresh();
+        $this->assertEquals(6, (int) $gpOld->qty);
+        $this->assertEquals(140, (int) $gpNew->qty);
+        $this->assertEquals(
+            0,
+            StockMutation::where('reference_id', $so->id)
+                ->where('reference_type', 'sales_order')
+                ->where('rack_id', '!=', 'A-00')
+                ->count()
+        );
+    }
 }

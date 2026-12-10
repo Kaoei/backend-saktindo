@@ -545,8 +545,12 @@ class SalesFinanceController extends Controller
                         }
                     }
                 }
-            } elseif (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice'], true)) {
+            } elseif (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice', 'completed'], true) || !empty($salesOrder->invoice_id)) {
+                $preserveCompleted = ($salesOrder->order_status === 'completed');
                 $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder);
+                if ($preserveCompleted && $salesOrder->order_status !== 'completed') {
+                    $salesOrder->update(['order_status' => 'completed']);
+                }
             } elseif ($salesOrder->order_status === 'cancelled') {
                 StockSyncService::reverseSalesOrderStock($salesOrder, 'Pembatalan Sales Order ' . $salesOrder->id);
             }
