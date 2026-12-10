@@ -256,6 +256,12 @@
                                                 </button>
                                             </form>
 
+                                        @elseif($inbound->status == 'stored' && auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                                            <a href="{{ route('inbound.edit', $inbound->id) }}"
+                                               class="text-warning me-2"
+                                               title="Edit Barang Masuk Stored (Khusus Super Admin)">
+                                                <i class="feather icon-edit f-18"></i>
+                                            </a>
                                         @endif
                                         <a href="{{ route('inbound.print', $inbound->id) }}"
                                            class="text-info me-2"

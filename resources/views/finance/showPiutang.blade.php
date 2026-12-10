@@ -31,7 +31,18 @@
                     <h5 class="mb-1">Informasi Invoice</h5>
                     <small class="text-muted">Detail tagihan customer</small>
                 </div>
-                <div class="d-flex flex-wrap gap-1">
+                <div class="d-flex flex-wrap align-items-center gap-1">
+                    @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                        <button type="button"
+                                class="btn btn-sm btn-outline-warning fw-semibold me-1"
+                                id="btn-open-edit-ar-detail"
+                                data-bs-toggle="modal"
+                                data-bs-target="#editArDetailModal"
+                                data-toggle="modal"
+                                data-target="#editArDetailModal">
+                            <i class="feather icon-edit me-1"></i> Edit Piutang
+                        </button>
+                    @endif
                     <span class="badge {{ str_starts_with((string) $invoice->tax_type, 'sjb') ? 'bg-primary' : 'bg-info text-dark' }}">
                         {{ strtoupper(str_replace('_', ' ', (string) $invoice->tax_type)) }}
                     </span>
@@ -157,7 +168,7 @@
                                 <th>Detail Pembayaran / Giro</th>
                                 <th>Rekening</th>
                                 <th class="text-end">Nominal</th>
-                                <th class="text-center">Kwitansi</th>
+                                <th class="text-center">Aksi</th>
                             </tr>
                         </thead>
 
@@ -200,9 +211,26 @@
                                     </td>
 
                                     <td class="text-center">
-                                        <a href="{{ route('finance.payments.receipt', $payment->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Print Kwitansi Pembayaran">
-                                            <i class="feather icon-printer"></i> Print
-                                        </a>
+                                        <div class="d-flex justify-content-center flex-wrap gap-1">
+                                            <a href="{{ route('finance.payments.receipt', $payment->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Print Kwitansi Pembayaran">
+                                                <i class="feather icon-printer"></i> Print
+                                            </a>
+                                            @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-warning btn-edit-ar-payment"
+                                                        title="Edit Pembayaran (Khusus Super Admin)"
+                                                        data-action="{{ route('finance.ar.payments.update', [$invoice->id, $payment->id]) }}"
+                                                        data-number="{{ $payment->payment_number }}"
+                                                        data-amount="{{ (float) $payment->amount }}"
+                                                        data-date="{{ $payment->payment_date ? \Carbon\Carbon::parse($payment->payment_date)->format('Y-m-d') : date('Y-m-d') }}"
+                                                        data-method="{{ $payment->method }}"
+                                                        data-account="{{ $payment->receiving_account }}"
+                                                        data-reference="{{ $payment->reference_number ?? '' }}"
+                                                        data-notes="{{ $payment->notes ?? '' }}">
+                                                    <i class="feather icon-edit"></i> Edit
+                                                </button>
+                                            @endif
+                                        </div>
                                     </td>
                                 </tr>
                             @empty
@@ -335,4 +363,148 @@
         </div>
     </div>
 </div>
+
+@if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+<!-- Edit Piutang Modal (Khusus Super Admin) -->
+<div class="modal fade" id="editArDetailModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="{{ route('finance.ar.update', $invoice->id) }}" method="POST" class="modal-content" id="formEditArDetailModal">
+            @csrf
+            @method('PUT')
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white fw-bold">Edit Piutang (AR)</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label fw-semibold">Tanggal Invoice <span class="text-danger">*</span></label>
+                        <input type="date" name="invoice_date" class="form-control" value="{{ old('invoice_date', $invoice->invoice_date ? \Carbon\Carbon::parse($invoice->invoice_date)->format('Y-m-d') : '') }}" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label class="form-label fw-semibold">Jatuh Tempo</label>
+                        <input type="date" name="due_date" class="form-control" value="{{ old('due_date', $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('Y-m-d') : '') }}">
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">No. Faktur Pajak</label>
+                    <input type="text" name="faktur_number" class="form-control" maxlength="255" value="{{ old('faktur_number', $invoice->faktur_number) }}">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label fw-semibold">Total Tagihan (Rp) <span class="text-danger">*</span></label>
+                    <input type="number" name="grand_total" class="form-control" min="{{ (float) $invoice->paid_amount }}" step="0.01" value="{{ old('grand_total', (float) $invoice->grand_total) }}" required>
+                    <small class="text-muted">Sudah terbayar: <strong class="text-success">Rp {{ number_format($invoice->paid_amount, 0, ',', '.') }}</strong>.</small>
+                </div>
+                <div class="mb-0">
+                    <label class="form-label fw-semibold">Catatan Revisi</label>
+                    <input type="text" name="notes" class="form-control" placeholder="Alasan perubahan data piutang...">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-warning fw-semibold" id="btnSubmitEditArDetail">
+                    <i class="feather icon-save me-1"></i> Simpan Perubahan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Edit AR Payment Modal (Khusus Super Admin) -->
+<div class="modal fade" id="editArPaymentModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form action="" method="POST" class="modal-content" id="formEditArPaymentModal">
+            @csrf
+            @method('PUT')
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white fw-bold">Edit Pembayaran Piutang</h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3 bg-light p-2 rounded">
+                    <label class="form-label text-muted mb-0 small">No. Pembayaran</label>
+                    <div class="fw-bold text-dark" id="edit-ar-pay-number">-</div>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-ar-pay-amount" class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                    <input type="number" name="amount" id="edit-ar-pay-amount" class="form-control" min="0.01" step="0.01" required>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-ar-pay-date" class="form-label fw-semibold">Tanggal Bayar <span class="text-danger">*</span></label>
+                    <input type="date" name="payment_date" id="edit-ar-pay-date" class="form-control" required>
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="edit-ar-pay-method" class="form-label fw-semibold">Metode <span class="text-danger">*</span></label>
+                        <select name="method" id="edit-ar-pay-method" class="form-select" required>
+                            <option value="cash">Cash</option>
+                            <option value="transfer">Transfer</option>
+                            <option value="bank_transfer">Bank Transfer</option>
+                            <option value="qris">QRIS</option>
+                            <option value="giro">Giro</option>
+                            <option value="cheque">Cheque</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label for="edit-ar-pay-account" class="form-label fw-semibold">Rekening <span class="text-danger">*</span></label>
+                        <input type="text" name="receiving_account" id="edit-ar-pay-account" class="form-control" required>
+                    </div>
+                </div>
+                <div class="mb-3">
+                    <label for="edit-ar-pay-reference" class="form-label fw-semibold">No. Referensi / Bukti</label>
+                    <input type="text" name="reference_number" id="edit-ar-pay-reference" class="form-control" maxlength="255">
+                </div>
+                <div class="mb-0">
+                    <label for="edit-ar-pay-notes" class="form-label fw-semibold">Catatan</label>
+                    <textarea name="notes" id="edit-ar-pay-notes" class="form-control" rows="2"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-warning fw-semibold" id="btnSubmitEditArPayment">
+                    <i class="feather icon-save me-1"></i> Simpan Perubahan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
 @endsection
+
+@if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+@push('scripts')
+<script>
+$(function () {
+    $('#formEditArDetailModal').on('submit', function () {
+        const $btn = $('#btnSubmitEditArDetail');
+        if ($btn.prop('disabled')) return false;
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+    });
+
+    $(document).on('click', '.btn-edit-ar-payment', function () {
+        const $btn = $(this);
+        $('#formEditArPaymentModal').attr('action', $btn.data('action'));
+        $('#edit-ar-pay-number').text($btn.data('number') || '-');
+        $('#edit-ar-pay-amount').val($btn.data('amount') || 0);
+        $('#edit-ar-pay-date').val($btn.data('date') || '');
+        $('#edit-ar-pay-method').val($btn.data('method') || 'cash');
+        $('#edit-ar-pay-account').val($btn.data('account') || '');
+        $('#edit-ar-pay-reference').val($btn.data('reference') || '');
+        $('#edit-ar-pay-notes').val($btn.data('notes') || '');
+
+        if (typeof $.fn.modal !== 'undefined') {
+            $('#editArPaymentModal').modal('show');
+        } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+            new bootstrap.Modal(document.getElementById('editArPaymentModal')).show();
+        }
+    });
+
+    $('#formEditArPaymentModal').on('submit', function () {
+        const $btn = $('#btnSubmitEditArPayment');
+        if ($btn.prop('disabled')) return false;
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+    });
+});
+</script>
+@endpush
+@endif

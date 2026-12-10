@@ -96,19 +96,36 @@
                                     </td>
 
                                     <td class="text-end">
-                                        <a href="{{ route('outbound.print', $outBound->id) }}"
-                                           class="btn btn-sm btn-outline-primary me-1"
-                                           title="Print">
-                                            <i class="feather icon-printer me-1"></i>Print
-                                        </a>
+                                        <div class="d-flex justify-content-end flex-wrap gap-1">
+                                            <a href="{{ route('outbound.print', $outBound->id) }}"
+                                               class="btn btn-sm btn-outline-primary"
+                                               title="Print">
+                                                <i class="feather icon-printer me-1"></i>Print
+                                            </a>
 
-                                        <button type="button"
-                                                class="btn btn-sm btn-outline-danger btn-delete-outbound"
-                                                data-outbound-name="{{ $outBound->id }}"
-                                                data-outbound-action="{{ route('outbound.destroy', $outBound->id) }}"
-                                                title="Hapus">
-                                            <i class="feather icon-trash-2 me-1"></i>Hapus
-                                        </button>
+                                            @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-warning btn-edit-outbound"
+                                                        title="Edit Barang Keluar (Khusus Super Admin)"
+                                                        data-action="{{ route('outbound.update', $outBound->id) }}"
+                                                        data-id="{{ $outBound->id }}"
+                                                        data-date="{{ $outBound->outbound_date ? \Carbon\Carbon::parse($outBound->outbound_date)->format('Y-m-d') : date('Y-m-d') }}"
+                                                        data-qty="{{ (int) $outBound->qty }}"
+                                                        data-delivery-type="{{ $outBound->delivery_type }}"
+                                                        data-status="{{ $outBound->status }}"
+                                                        data-note="{{ $outBound->note ?? '' }}">
+                                                    <i class="feather icon-edit me-1"></i>Edit
+                                                </button>
+                                            @endif
+
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-danger btn-delete-outbound"
+                                                    data-outbound-name="{{ $outBound->id }}"
+                                                    data-outbound-action="{{ route('outbound.destroy', $outBound->id) }}"
+                                                    title="Hapus">
+                                                <i class="feather icon-trash-2 me-1"></i>Hapus
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             @empty
@@ -208,6 +225,59 @@
     </div>
 </div>
 
+@if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+<div class="modal fade" id="editOutboundModal" tabindex="-1" aria-labelledby="editOutboundModalLabel" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <form id="editOutboundForm" method="POST" class="modal-content">
+            @csrf
+            @method('PUT')
+            <div class="modal-header bg-dark text-white">
+                <h5 class="modal-title text-white fw-bold" id="editOutboundModalLabel">Edit Barang Keluar: <span id="editOutboundIdLabel"></span></h5>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="edit-outbound-date" class="form-label fw-semibold">Tanggal Keluar <span class="text-danger">*</span></label>
+                        <input type="date" name="outbound_date" id="edit-outbound-date" class="form-control" required>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label for="edit-outbound-qty" class="form-label fw-semibold">Qty Keluar <span class="text-danger">*</span></label>
+                        <input type="number" name="qty" id="edit-outbound-qty" class="form-control" min="1" required>
+                    </div>
+                </div>
+                <div class="row">
+                    <div class="col-md-6 mb-3">
+                        <label for="edit-outbound-delivery-type" class="form-label fw-semibold">Tipe Pengiriman <span class="text-danger">*</span></label>
+                        <select name="delivery_type" id="edit-outbound-delivery-type" class="form-select" required>
+                            <option value="full">Full</option>
+                            <option value="partial">Partial</option>
+                        </select>
+                    </div>
+                    <div class="col-md-6 mb-3">
+                        <label for="edit-outbound-status" class="form-label fw-semibold">Status <span class="text-danger">*</span></label>
+                        <select name="status" id="edit-outbound-status" class="form-select" required>
+                            <option value="completed">Completed</option>
+                            <option value="draft">Draft</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="mb-0">
+                    <label for="edit-outbound-note" class="form-label fw-semibold">Catatan</label>
+                    <textarea name="note" id="edit-outbound-note" class="form-control" rows="2" placeholder="Catatan barang keluar..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                <button type="submit" class="btn btn-warning fw-semibold" id="btnSubmitEditOutbound">
+                    <i class="feather icon-save me-1"></i> Simpan Perubahan
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+@endif
+
 @endsection
 
 @push('scripts')
@@ -240,6 +310,31 @@ $(function () {
         const modal = new bootstrap.Modal(document.getElementById('deleteOutboundModal'));
         modal.show();
     });
+
+    @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+    $(document).on('click', '.btn-edit-outbound', function () {
+        const $btn = $(this);
+        $('#editOutboundForm').attr('action', $btn.data('action'));
+        $('#editOutboundIdLabel').text($btn.data('id') || '');
+        $('#edit-outbound-date').val($btn.data('date') || '');
+        $('#edit-outbound-qty').val($btn.data('qty') || 1);
+        $('#edit-outbound-delivery-type').val($btn.data('delivery-type') || 'full');
+        $('#edit-outbound-status').val($btn.data('status') || 'completed');
+        $('#edit-outbound-note').val($btn.data('note') || '');
+
+        if (typeof $.fn.modal !== 'undefined') {
+            $('#editOutboundModal').modal('show');
+        } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+            new bootstrap.Modal(document.getElementById('editOutboundModal')).show();
+        }
+    });
+
+    $('#editOutboundForm').on('submit', function () {
+        const $btn = $('#btnSubmitEditOutbound');
+        if ($btn.prop('disabled')) return false;
+        $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+    });
+    @endif
 });
 </script>
 

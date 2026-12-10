@@ -157,6 +157,8 @@ Route::middleware('auth')->group(function () {
     Route::prefix('finance')->name('finance.')->group(function () {
         Route::get('/', [FinanceController::class, 'index'])->name('index');
         Route::get('/ar', [FinanceController::class, 'ar'])->name('ar');
+        Route::put('/ar/{invoice}', [FinanceController::class, 'updatePiutang'])->name('ar.update');
+        Route::put('/ar/{invoice}/payments/{payment}', [FinanceController::class, 'updatePiutangPayment'])->name('ar.payments.update');
         Route::get('/receivables', [FinanceController::class, 'receivables'])->name('receivables');
         Route::get('/receivables/{invoice}', [FinanceController::class, 'showPiutang'])->name('showPiutang');
         Route::get('/invoices/{invoice}', [FinanceController::class, 'showPiutang'])->name('show');
@@ -296,6 +298,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [OutBoundController::class, 'index'])->name('index');
         Route::get('/create/{warehouseTask}', [OutBoundController::class, 'create'])->name('create');
         Route::post('/', [OutBoundController::class, 'store'])->name('store');
+        Route::put('/{outBound}', [OutBoundController::class, 'update'])->name('update');
         Route::get('/{outBound}/print', [OutBoundController::class, 'print'])->name('print');
         Route::delete('/{outBound}', [OutBoundController::class, 'destroy'])->name('destroy');
     });

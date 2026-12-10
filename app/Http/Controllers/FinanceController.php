@@ -383,7 +383,140 @@ class FinanceController extends Controller
     private function authorizeSuperAdmin(): void
     {
         if (! self::isSuperAdmin(auth()->user())) {
-            abort(403, 'Anda tidak memiliki akses. Fitur edit Accounts Payable (Hutang) hanya dapat dilakukan oleh Super Admin.');
+            abort(403, 'Anda tidak memiliki akses. Fitur edit ini hanya dapat dilakukan oleh Super Admin.');
+        }
+    }
+
+    /**
+     * Update Accounts Receivable (Piutang / Invoice) — strictly Super Admin only.
+     */
+    public function updatePiutang(Request $request, Invoice $invoice): RedirectResponse
+    {
+        $this->authorizeSuperAdmin();
+
+        $validated = $request->validate([
+            'invoice_date' => 'required|date',
+            'due_date' => 'nullable|date',
+            'faktur_number' => 'nullable|string|max:255',
+            'grand_total' => 'required|numeric|min:0',
+            'notes' => 'nullable|string',
+        ]);
+
+        try {
+            $errorMsg = null;
+
+            DB::transaction(function () use ($invoice, $validated, &$errorMsg) {
+                $lockedInvoice = Invoice::where('id', $invoice->id)->lockForUpdate()->firstOrFail();
+
+                $paidAmount = round((float) ($lockedInvoice->paid_amount ?? 0), 2);
+                $newTotal = round((float) $validated['grand_total'], 2);
+
+                if ($newTotal < ($paidAmount - 0.01)) {
+                    $errorMsg = 'Total tagihan (Rp ' . number_format($newTotal, 0, ',', '.') . ') tidak boleh lebih kecil dari jumlah yang sudah terbayar (Rp ' . number_format($paidAmount, 0, ',', '.') . ').';
+                    return;
+                }
+
+                $outstandingAmount = max(0, round($newTotal - $paidAmount, 2));
+                $newStatus = $lockedInvoice->status === 'cancelled'
+                    ? 'cancelled'
+                    : ($outstandingAmount <= 0.01 ? 'paid' : 'outstanding');
+
+                $lockedInvoice->update([
+                    'invoice_date' => $validated['invoice_date'],
+                    'due_date' => $validated['due_date'] ?? null,
+                    'faktur_number' => $validated['faktur_number'] ?? null,
+                    'grand_total' => $newTotal,
+                    'outstanding_amount' => $outstandingAmount,
+                    'status' => $newStatus,
+                ]);
+
+                if (method_exists($lockedInvoice, 'markAsRevised')) {
+                    $lockedInvoice->markAsRevised($validated['notes'] ?: 'Data Piutang (AR) diperbarui oleh Super Admin');
+                }
+            });
+
+            if ($errorMsg !== null) {
+                return back()->withInput()->with('error', $errorMsg);
+            }
+
+            return back()->with('status', 'Data Piutang ' . ($invoice->invoice_number ?: $invoice->id) . ' berhasil diperbarui.');
+        } catch (\Exception $e) {
+            return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui data Piutang'));
+        }
+    }
+
+    /**
+     * Update a specific AR payment record — strictly Super Admin only.
+     */
+    public function updatePiutangPayment(Request $request, Invoice $invoice, InvoicePayment $payment): RedirectResponse
+    {
+        $this->authorizeSuperAdmin();
+
+        if ($payment->invoice_id !== $invoice->id) {
+            abort(404, 'Data pembayaran tidak ditemukan pada invoice ini.');
+        }
+
+        $validated = $request->validate([
+            'amount' => 'required|numeric|min:0.01',
+            'payment_date' => 'required|date',
+            'method' => 'required|in:cash,transfer,bank_transfer,qris,giro,cheque',
+            'receiving_account' => 'required|string|max:100',
+            'reference_number' => 'nullable|string|max:255',
+            'notes' => 'nullable|string',
+        ]);
+
+        try {
+            $errorMsg = null;
+
+            DB::transaction(function () use ($invoice, $payment, $validated, &$errorMsg) {
+                $lockedInvoice = Invoice::where('id', $invoice->id)->lockForUpdate()->firstOrFail();
+                $lockedPayment = InvoicePayment::where('id', $payment->id)
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $otherPaymentsTotal = round((float) InvoicePayment::where('invoice_id', $lockedInvoice->id)
+                    ->where('id', '!=', $lockedPayment->id)
+                    ->sum('amount'), 2);
+
+                $newAmount = round((float) $validated['amount'], 2);
+                $newPaidTotal = round($otherPaymentsTotal + $newAmount, 2);
+                $invTotal = round((float) $lockedInvoice->grand_total, 2);
+
+                if ($newPaidTotal > ($invTotal + 0.01)) {
+                    $maxAllowed = max(0, round($invTotal - $otherPaymentsTotal, 2));
+                    $errorMsg = 'Jumlah pembayaran melebihi total tagihan. Maksimal yang dapat diinput: Rp ' . number_format($maxAllowed, 0, ',', '.') . '.';
+                    return;
+                }
+
+                $lockedPayment->update([
+                    'amount' => $newAmount,
+                    'payment_date' => $validated['payment_date'],
+                    'method' => $validated['method'],
+                    'receiving_account' => $validated['receiving_account'],
+                    'reference_number' => $validated['reference_number'] ?? null,
+                    'notes' => $validated['notes'] ?? null,
+                ]);
+
+                $outstandingAmount = max(0, round($invTotal - $newPaidTotal, 2));
+                $newStatus = $lockedInvoice->status === 'cancelled'
+                    ? 'cancelled'
+                    : ($outstandingAmount <= 0.01 ? 'paid' : 'outstanding');
+
+                $lockedInvoice->update([
+                    'paid_amount' => $newPaidTotal,
+                    'outstanding_amount' => $outstandingAmount,
+                    'status' => $newStatus,
+                ]);
+            });
+
+            if ($errorMsg !== null) {
+                return back()->withInput()->with('error', $errorMsg);
+            }
+
+            return back()->with('status', 'Riwayat pembayaran ' . $payment->payment_number . ' berhasil diperbarui.');
+        } catch (\Exception $e) {
+            return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui pembayaran piutang'));
         }
     }
 

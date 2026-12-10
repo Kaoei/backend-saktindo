@@ -43,17 +43,28 @@ class ReturController extends Controller
 
     public function update(Request $request, Retur $retur): RedirectResponse
     {
-        $request->validate([
+        if (! auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
+            abort(403, 'Hanya Super Admin yang dapat mengubah data Retur Barang.');
+        }
+
+        $validated = $request->validate([
+            'return_date' => 'nullable|date',
             'received_date' => 'nullable|date',
             'status' => 'required|in:pending,received,cancelled',
             'notes' => 'nullable|string',
         ]);
 
-        $retur->update([
-            'received_date' => $request->received_date,
-            'status' => $request->status,
-            'notes' => $request->notes,
-        ]);
+        $updateData = [
+            'received_date' => $validated['received_date'] ?? null,
+            'status' => $validated['status'],
+            'notes' => $validated['notes'] ?? null,
+        ];
+
+        if (!empty($validated['return_date'])) {
+            $updateData['return_date'] = $validated['return_date'];
+        }
+
+        $retur->update($updateData);
 
         return back()->with('status', 'Data retur barang berhasil diperbarui.');
     }

@@ -170,6 +170,10 @@ class InBoundController extends Controller
 
     public function edit(InBound $inbound)
     {
+        if ($inbound->status === 'stored' && ! auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
+            abort(403, 'Hanya Super Admin yang dapat mengedit Barang Masuk yang sudah berstatus Stored.');
+        }
+
         $suppliers = Supplier::all();
         $supplierProducts = SupplierProduct::all();
         $supplierPos = SupplierPO::where('status', 'pending')
@@ -183,6 +187,10 @@ class InBoundController extends Controller
 
     public function update(Request $request, InBound $inbound)
     {
+        if ($inbound->status === 'stored' && ! auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
+            abort(403, 'Hanya Super Admin yang dapat mengedit Barang Masuk yang sudah berstatus Stored.');
+        }
+
         $request->validate([
             'supplier_id' => 'required|exists:suppliers,id',
             'supplier_product_id' => 'required|exists:supplier_products,id',
