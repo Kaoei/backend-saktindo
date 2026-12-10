@@ -706,6 +706,11 @@
                                     <span class="badge bg-light-secondary font-monospace">
                                         {{ $order->id }}
                                     </span>
+                                    @if($order->creator)
+                                        <small class="text-muted d-block mt-1">
+                                            Input: <span class="fw-semibold text-dark">{{ $order->creator->name }}</span>
+                                        </small>
+                                    @endif
 
                                 </td>
 

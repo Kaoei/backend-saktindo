@@ -3,11 +3,27 @@
 <head>
     <title>Task Checklist - {{ $warehouseTask->id }}</title>
     <style>
+        @page {
+            margin: 10mm;
+        }
+        * {
+            box-sizing: border-box;
+            text-shadow: none !important;
+        }
         body {
-            font-family: Arial, sans-serif;
+            font-family: 'Tahoma', 'Arial', sans-serif;
             font-size: 12px;
-            padding: 20px;
+            font-weight: 600;
+            padding: 12px;
             color: #000;
+            -webkit-print-color-adjust: exact;
+            print-color-adjust: exact;
+        }
+        h2 {
+            font-size: 16px;
+            font-weight: 800;
+            margin: 0 0 4px 0;
+            letter-spacing: 0.4px;
         }
         .text-center {
             text-align: center;
@@ -15,21 +31,28 @@
         table {
             width: 100%;
             border-collapse: collapse;
-            margin-top: 15px;
+            margin-top: 12px;
         }
         .info-table td {
             border: none;
-            padding: 4px 0;
+            padding: 4px 2px;
+            font-weight: 600;
         }
         .detail-table th,
         .detail-table td {
-            border: 1px solid #000;
-            padding: 8px;
+            border: 1.5px solid #000;
+            padding: 7px 8px;
+            color: #000;
+        }
+        .detail-table th {
+            font-weight: 800;
+            background-color: #f2f2f2;
         }
         .signature-table td {
             border: none;
             text-align: center;
-            padding-top: 50px;
+            padding-top: 44px;
+            font-weight: 700;
         }
     </style>
 </head>
@@ -68,21 +91,24 @@
     <table class="detail-table">
         <thead>
             <tr>
-                <th width="5%" class="text-center">[✓]</th>
+                <th width="6%" class="text-center">[✓]</th>
                 <th>Nama Produk</th>
-                <th>Unit</th>
-                <th class="text-center" width="15%">Qty Diminta</th>
-                <th class="text-center" width="20%">Selesai Qty</th>
+                <th width="18%" class="text-center">Kode Rak</th>
+                <th class="text-center" width="18%">Qty Diminta</th>
+                <th class="text-center" width="18%">Selesai Qty</th>
             </tr>
         </thead>
         <tbody>
-            @if($warehouseTask->salesOrder && $warehouseTask->salesOrder->items)
-                @foreach($warehouseTask->salesOrder->items as $item)
+            @php
+                $printItems = $warehouseTask->ordered_items;
+            @endphp
+            @if($printItems && $printItems->isNotEmpty())
+                @foreach($printItems as $item)
                     <tr>
                         <td class="text-center">[ ]</td>
                         <td>{{ $item->product_name }}</td>
-                        <td>{{ $item->unit }}</td>
-                        <td class="text-center">{{ number_format($item->quantity, 2, ',', '.') }}</td>
+                        <td class="text-center">{{ $item->rack_id ?: '-' }}</td>
+                        <td class="text-center">{{ number_format((float) $item->quantity, 2, ',', '.') }} {{ $item->unit ?: 'pcs' }}</td>
                         <td class="text-center">___________</td>
                     </tr>
                 @endforeach

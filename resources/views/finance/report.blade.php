@@ -171,6 +171,7 @@
                                 <th>Metode</th>
                                 <th>Rekening</th>
                                 <th class="text-end">Nominal</th>
+                                <th class="text-center">Periksa</th>
                                 <th class="text-center">Kwitansi</th>
                             </tr>
                         </thead>
@@ -182,8 +183,29 @@
                                     <td>{{ $pay->invoice?->invoice_number ?? '-' }}</td>
                                     <td>{{ $pay->invoice?->salesOrder?->customer_name ?? '-' }}</td>
                                     <td>{{ ucfirst(str_replace('_', ' ', (string) $pay->method)) }}</td>
-                                    <td>{{ strtoupper((string) ($pay->receiving_account ?? '-')) }}</td>
+                                    <td>
+                                        <span class="fw-semibold text-dark">
+                                            {{ $pay->bank_name ?: strtoupper((string) ($pay->receiving_account ?? '-')) }}
+                                        </span>
+                                    </td>
                                     <td class="text-end fw-bold text-success">Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</td>
+                                    <td class="text-center">
+                                        @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN) || auth()->user()?->hasRole(\App\Models\User::ROLE_FINANCE))
+                                            <form action="{{ route('finance.payments.toggle-check', $pay->id) }}" method="POST" class="d-inline">
+                                                @csrf
+                                                @method('PATCH')
+                                                <button type="submit"
+                                                        class="btn btn-sm {{ $pay->is_checked ? 'btn-success text-white' : 'btn-outline-secondary' }}"
+                                                        title="{{ $pay->is_checked ? 'Sudah diperiksa oleh ' . ($pay->checked_by ?? 'Admin') . ($pay->checked_at ? ' (' . $pay->checked_at->format('d/m/Y H:i') . ')' : '') : 'Tandai sudah diperiksa' }}">
+                                                    <i class="feather icon-check"></i>
+                                                </button>
+                                            </form>
+                                        @elseif($pay->is_checked)
+                                            <span class="badge bg-success" title="Diperiksa oleh {{ $pay->checked_by ?? 'Admin' }}"><i class="feather icon-check"></i></span>
+                                        @else
+                                            <span class="text-muted">-</span>
+                                        @endif
+                                    </td>
                                     <td class="text-center">
                                         <a href="{{ route('finance.payments.receipt', $pay->id) }}" target="_blank" class="btn btn-sm btn-outline-dark">
                                             <i class="feather icon-printer"></i>
@@ -191,7 +213,7 @@
                                     </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="8" class="text-center text-muted py-4">Belum ada data pelunasan piutang.</td></tr>
+                                <tr><td colspan="9" class="text-center text-muted py-4">Belum ada data pelunasan piutang.</td></tr>
                             @endforelse
                         </tbody>
                     </table>

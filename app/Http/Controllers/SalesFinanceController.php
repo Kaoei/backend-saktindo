@@ -59,6 +59,7 @@ class SalesFinanceController extends Controller
 
        $query = SalesOrder::query()
            ->with([
+               'creator',
                'items',
                'invoice.deliveryNote',
                'invoice.payments',
@@ -183,11 +184,20 @@ class SalesFinanceController extends Controller
 
         $customerId = $data['customer_id'] ?? null;
         $customerName = $data['customer_name'] ?? null;
+        $customer = null;
 
-        if ($customerId && empty($customerName)) {
+        if ($customerId) {
             $customer = Master_customer::find($customerId);
-            if ($customer) {
+            if ($customer && empty($customerName)) {
                 $customerName = $customer->nama_customer;
+            }
+        }
+
+        if ($customer && ! auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
+            $estimated = $this->calculateOrderTotals($data, $data['items']);
+            $creditBlockReason = $customer->getCreditBlockReason((float) ($estimated['grand_total'] ?? 0));
+            if ($creditBlockReason !== null) {
+                return back()->withInput()->with('error', $creditBlockReason);
             }
         }
 
@@ -390,12 +400,16 @@ class SalesFinanceController extends Controller
 
     public function edit(SalesOrder $salesOrder)
     {
+        if (auth()->user()?->hasRole(\App\Models\User::ROLE_FINANCE)) {
+            abort(403, 'Role Finance tidak diperbolehkan mengedit transaksi Sales Order.');
+        }
+
         $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
         if ($isInvoiced && !auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
             abort(403, 'Hanya Super Admin yang dapat mengubah Sales Order yang sudah berstatus Invoiced.');
         }
 
-        $salesOrder->load(['items', 'invoice']);
+        $salesOrder->load(['creator', 'items', 'invoice']);
 
         return view('sales-finance.form', [
             'order' => $salesOrder,
@@ -414,6 +428,10 @@ class SalesFinanceController extends Controller
         Request $request,
         SalesOrder $salesOrder
     ): RedirectResponse {
+        if (auth()->user()?->hasRole(\App\Models\User::ROLE_FINANCE)) {
+            abort(403, 'Role Finance tidak diperbolehkan mengedit transaksi Sales Order.');
+        }
+
         $isSuperAdmin = auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN) ?? false;
         $isInvoiced = in_array($salesOrder->order_status, ['invoiced', 'completed'], true) || !empty($salesOrder->invoice_id);
         if ($isInvoiced && !$isSuperAdmin) {

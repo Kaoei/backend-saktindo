@@ -165,6 +165,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/invoices/{invoice}/print', [FinanceController::class, 'printInvoice'])->name('invoices.print');
         Route::get('/invoices/{invoice}/receipt', [FinanceController::class, 'printReceipt'])->name('invoices.receipt');
         Route::get('/payments/{payment}/receipt', [FinanceController::class, 'printPaymentReceipt'])->name('payments.receipt');
+        Route::patch('/payments/{payment}/toggle-check', [FinanceController::class, 'togglePaymentCheck'])->name('payments.toggle-check');
         Route::get('/receivables/{invoice}/payment', [FinanceController::class, 'paymentForm'])->name('payment.form');
         Route::get('/ap', [FinanceController::class, 'ap'])->name('ap');
         Route::get('/ap/{supplierPo}', [FinanceController::class, 'showHutang'])->name('ap.show');
@@ -180,7 +181,8 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::post('/supplier-po/create-from-shortage', [SupplierPOController::class, 'createFromShortage'])->name('supplier-po.create-from-shortage');
-    Route::resource('/supplier-po', SupplierPOController::class)->except(['destroy']);
+    Route::post('/supplier-po/bulk-delete', [SupplierPOController::class, 'bulkDestroy'])->name('supplier-po.bulk-delete');
+    Route::resource('/supplier-po', SupplierPOController::class);
     Route::get('/supplier-po/{supplierPo}/invoice', [SupplierPOController::class, 'invoice'])
         ->name('supplier-po.invoice');
 

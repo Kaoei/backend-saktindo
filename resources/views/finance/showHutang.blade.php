@@ -383,8 +383,13 @@
                     </div>
                 </div>
                 <div class="mb-3">
+                    <label for="detail-ap-extra-discount" class="form-label fw-semibold">Diskon Tambahan dari Supplier (Rp)</label>
+                    <input type="number" name="additional_discount" id="detail-ap-extra-discount" class="form-control" min="0" max="{{ $supplierPo->effective_outstanding_amount }}" step="0.01" value="0" data-base-outstanding="{{ $supplierPo->effective_outstanding_amount }}">
+                    <small class="text-muted">Opsional: potongan tambahan sebelum pelunasan.</small>
+                </div>
+                <div class="mb-3">
                     <label class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
-                    <input type="number" name="amount" class="form-control" min="0.01" max="{{ $supplierPo->effective_outstanding_amount }}" step="0.01" value="{{ $supplierPo->effective_outstanding_amount }}" required>
+                    <input type="number" name="amount" id="detail-ap-payment-amount" class="form-control" min="0.01" max="{{ $supplierPo->effective_outstanding_amount }}" step="0.01" value="{{ $supplierPo->effective_outstanding_amount }}" required>
                     <small class="text-muted">Nominal default terisi sisa hutang. Dapat diubah jika membayar sebagian.</small>
                 </div>
                 <div class="mb-3">
@@ -555,6 +560,13 @@
         $('#formPaymentModal').on('submit', function() {
             const btn = $('#btnSubmitPayment');
             btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memproses...');
+        });
+
+        $('#detail-ap-extra-discount').on('input change', function() {
+            const base = parseFloat($(this).data('base-outstanding')) || 0;
+            const disc = Math.max(0, Math.min(base, parseFloat($(this).val()) || 0));
+            const net = Math.max(0, Math.round((base - disc) * 100) / 100);
+            $('#detail-ap-payment-amount').val(net).attr('max', net);
         });
 
         @if($canEditAp ?? false)

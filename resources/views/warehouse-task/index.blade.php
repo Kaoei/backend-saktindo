@@ -85,6 +85,43 @@
                     </div>
                 @endif
 
+                <form method="GET" action="{{ route('warehouse-task.index') }}" class="row g-2 align-items-end mb-3 pb-3 border-bottom">
+                    <div class="col-sm-6 col-md-2">
+                        <label class="form-label small fw-semibold mb-1">Status Task</label>
+                        <select name="status" class="form-select form-select-sm">
+                            <option value="">Semua Status</option>
+                            <option value="waiting" @selected(request('status') === 'waiting')>Waiting</option>
+                            <option value="process" @selected(request('status') === 'process')>Process</option>
+                            <option value="completed" @selected(request('status') === 'completed')>Completed</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-6 col-md-2">
+                        <label class="form-label small fw-semibold mb-1">Gudang / Toko</label>
+                        <select name="toko" class="form-select form-select-sm">
+                            <option value="">Semua Gudang</option>
+                            <option value="js" @selected(request('toko') === 'js')>JS</option>
+                            <option value="sjb" @selected(request('toko') === 'sjb')>SJB</option>
+                            <option value="nearby_store" @selected(request('toko') === 'nearby_store')>Nearby Store</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-6 col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Tanggal Mulai</label>
+                        <input type="date" name="date_from" class="form-control form-control-sm" value="{{ request('date_from') }}">
+                    </div>
+                    <div class="col-sm-6 col-md-3">
+                        <label class="form-label small fw-semibold mb-1">Tanggal Akhir</label>
+                        <input type="date" name="date_to" class="form-control form-control-sm" value="{{ request('date_to') }}">
+                    </div>
+                    <div class="col-sm-12 col-md-2 d-flex gap-1">
+                        <button type="submit" class="btn btn-sm btn-primary flex-grow-1">
+                            <i class="feather icon-filter me-1"></i>Filter
+                        </button>
+                        <a href="{{ route('warehouse-task.index') }}" class="btn btn-sm btn-outline-secondary" title="Reset Filter">
+                            Reset
+                        </a>
+                    </div>
+                </form>
+
                 <div class="table-responsive">
                     <table id="warehouse-task-table" class="table table-hover align-middle mb-0">
                         <thead class="table-light">

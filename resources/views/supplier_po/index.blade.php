@@ -28,6 +28,15 @@
             <button type="button" id="btn-print-selected-po" class="btn btn-sm btn-outline-dark fw-semibold" disabled>
                 <i class="feather icon-printer me-1"></i> Print Faktur Terpilih (<span id="selected-po-count">0</span>)
             </button>
+            @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                <form id="bulk-delete-po-form" action="{{ route('supplier-po.bulk-delete') }}" method="POST" class="d-inline" onsubmit="return confirm('Hapus semua Supplier PO yang dipilih?');">
+                    @csrf
+                    <div id="bulk-delete-po-inputs"></div>
+                    <button type="submit" id="btn-delete-selected-po" class="btn btn-sm btn-outline-danger fw-semibold" disabled>
+                        <i class="feather icon-trash-2 me-1"></i> Hapus Terpilih (<span id="selected-po-delete-count">0</span>)
+                    </button>
+                </form>
+            @endif
         </div>
         <a href="{{ route('supplier-po.create') }}" class="btn btn-primary d-flex align-items-center">
             <span class="material-icons-two-tone text-white me-1">add</span>
@@ -117,6 +126,16 @@
                                         </a>
                                     @endif
 
+                                    @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                                        <form action="{{ route('supplier-po.destroy', $po->id) }}" method="POST" class="d-inline" onsubmit="return confirm('Hapus Supplier PO {{ $po->po_number }}?');">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit" class="btn btn-sm btn-outline-danger" title="Hapus Purchase Order">
+                                                <i class="feather icon-trash-2"></i>
+                                            </button>
+                                        </form>
+                                    @endif
+
                                 </div>
                             </td>
                         </tr>
@@ -144,6 +163,16 @@
             const checked = $('.supplier-po-checkbox:checked');
             $('#selected-po-count').text(checked.length);
             $('#btn-print-selected-po').prop('disabled', checked.length === 0);
+
+            const $bulkDeleteBtn = $('#btn-delete-selected-po');
+            if ($bulkDeleteBtn.length) {
+                $('#selected-po-delete-count').text(checked.length);
+                $bulkDeleteBtn.prop('disabled', checked.length === 0);
+                const $inputs = $('#bulk-delete-po-inputs').empty();
+                checked.each(function () {
+                    $inputs.append($('<input>', { type: 'hidden', name: 'po_ids[]', value: $(this).val() }));
+                });
+            }
         }
 
         $(document).on('change', '.supplier-po-checkbox', function () {

@@ -159,6 +159,14 @@
 
                     <!-- Baris Kedua -->
                     <div class="col-md-3 mb-3">
+                        <label class="form-label">Dibuat Oleh (Admin / Sales)</label>
+                        <input type="text"
+                               class="form-control bg-light fw-semibold"
+                               value="{{ $order->exists ? ($order->creator?->name ?? '-') : (auth()->user()?->name ?? '-') }}"
+                               readonly
+                               tabindex="-1">
+                    </div>
+                    <div class="col-md-3 mb-3">
                         <label class="form-label">Tanggal PO</label>
                         <input type="date" name="po_date" class="form-control" value="{{ old('po_date', optional($order->po_date)->format('Y-m-d')) }}">
                     </div>

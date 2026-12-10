@@ -328,6 +328,11 @@
                             </div>
                         </div>
                         <div class="mb-3">
+                            <label for="modal-ap-extra-discount" class="form-label fw-semibold">Diskon Tambahan dari Supplier (Rp)</label>
+                            <input type="number" name="additional_discount" id="modal-ap-extra-discount" class="form-control" min="0" step="0.01" value="0" placeholder="0">
+                            <small class="text-muted">Opsional: potongan tambahan sebelum pelunasan, otomatis mengurangi sisa hutang.</small>
+                        </div>
+                        <div class="mb-3">
                             <label class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
                             <input type="number" name="amount" id="modal-payment-amount" class="form-control" min="0.01" step="0.01" required>
                             <small class="text-muted">Nominal default terisi sisa hutang. Dapat diubah jika membayar sebagian.</small>
@@ -464,6 +469,7 @@
                 $('#modal-invoice-outstanding').val('Rp ' + new Intl.NumberFormat('id-ID').format(outstanding));
                 
                 const amountInput = $('#modal-payment-amount');
+                $('#modal-ap-extra-discount').val(0).data('base-outstanding', outstanding).attr('max', outstanding);
                 amountInput.val(outstanding);
                 amountInput.attr('max', outstanding);
 
@@ -478,6 +484,13 @@
             $('#formPaymentModal').on('submit', function() {
                 const btn = $('#btnSubmitPayment');
                 btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memproses...');
+            });
+
+            $('#modal-ap-extra-discount').on('input change', function() {
+                const base = parseFloat($(this).data('base-outstanding')) || 0;
+                const disc = Math.max(0, Math.min(base, parseFloat($(this).val()) || 0));
+                const net = Math.max(0, Math.round((base - disc) * 100) / 100);
+                $('#modal-payment-amount').val(net).attr('max', net);
             });
 
             @if($canEditAp ?? false)

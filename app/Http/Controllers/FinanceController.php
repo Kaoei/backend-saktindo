@@ -273,6 +273,26 @@ class FinanceController extends Controller
     }
 
     /**
+     * Toggle checklist pemeriksaan pada riwayat pelunasan piutang (AR).
+     */
+    public function togglePaymentCheck(InvoicePayment $payment): RedirectResponse
+    {
+        $user = auth()->user();
+        if (! $user || (! $user->hasRole(\App\Models\User::ROLE_SUPER_ADMIN) && ! $user->hasRole(\App\Models\User::ROLE_FINANCE))) {
+            abort(403, 'Hanya Super Admin atau Finance yang dapat menandai pemeriksaan pelunasan.');
+        }
+
+        $nextState = ! (bool) $payment->is_checked;
+        $payment->update([
+            'is_checked' => $nextState,
+            'checked_at' => $nextState ? now() : null,
+            'checked_by' => $nextState ? $user->name : null,
+        ]);
+
+        return back()->with('status', 'Status pemeriksaan pelunasan ' . $payment->payment_number . ' diperbarui.');
+    }
+
+    /**
      * Show payment form for a specific invoice
      */
     public function paymentForm(Invoice $invoice)
@@ -729,6 +749,10 @@ class FinanceController extends Controller
             }
         } else {
             $po = SupplierPO::find($id);
+            $extraDiscount = round((float) ($request->input('additional_discount') ?? 0), 2);
+            if ($extraDiscount < 0) {
+                return back()->with('error', 'Diskon tambahan tidak boleh bernilai negatif.');
+            }
             if ($po) {
                 $currentOutstanding = $po->outstanding_amount !== null
                     ? (float) $po->outstanding_amount
@@ -738,8 +762,13 @@ class FinanceController extends Controller
                     return back()->with('error', 'Tagihan Supplier PO ini sudah lunas.');
                 }
 
-                if ($amount > ($currentOutstanding + 0.01)) {
-                    return back()->with('error', 'Jumlah pembayaran (Rp ' . number_format($amount, 0, ',', '.') . ') melebihi sisa hutang (Rp ' . number_format($currentOutstanding, 0, ',', '.') . ').');
+                if ($extraDiscount > ($currentOutstanding + 0.01)) {
+                    return back()->with('error', 'Diskon tambahan (Rp ' . number_format($extraDiscount, 0, ',', '.') . ') melebihi sisa hutang (Rp ' . number_format($currentOutstanding, 0, ',', '.') . ').');
+                }
+
+                $netOutstandingAfterDiscount = max(0, round($currentOutstanding - $extraDiscount, 2));
+                if ($amount > ($netOutstandingAfterDiscount + 0.01)) {
+                    return back()->with('error', 'Jumlah pembayaran (Rp ' . number_format($amount, 0, ',', '.') . ') melebihi sisa hutang setelah diskon tambahan (Rp ' . number_format($netOutstandingAfterDiscount, 0, ',', '.') . ').');
                 }
             } else {
                 $purchase = SupplierPurchaseHistory::findOrFail($id);
@@ -810,15 +839,23 @@ class FinanceController extends Controller
             } else {
                 // type === 'ap' (Hutang ke Supplier)
                 if ($po) {
-                    $newPaid = (float) ($po->paid_amount ?? 0) + $amount;
-                    $newOutstanding = max(0, (float) $po->total_amount - $newPaid);
+                    $lockedPo = SupplierPO::where('id', $po->id)->lockForUpdate()->firstOrFail();
+                    $extraDiscount = round((float) ($request->input('additional_discount') ?? 0), 2);
+                    $updatedAdditionalDiscount = round((float) ($lockedPo->additional_discount ?? 0) + $extraDiscount, 2);
+                    $updatedTotalAmount = max(0, round((float) $lockedPo->total_amount - $extraDiscount, 2));
+
+                    $newPaid = round((float) ($lockedPo->paid_amount ?? 0) + $amount, 2);
+                    $newOutstanding = max(0, round($updatedTotalAmount - $newPaid, 2));
                     $paymentStatus = $newOutstanding <= 0.01 ? 'paid' : 'partial';
 
-                    $po->update([
+                    $lockedPo->update([
+                        'additional_discount' => $updatedAdditionalDiscount,
+                        'total_amount' => $updatedTotalAmount,
                         'paid_amount' => $newPaid,
                         'outstanding_amount' => $newOutstanding,
                         'payment_status' => $paymentStatus,
                     ]);
+                    $po = $lockedPo;
 
                     $method = $request->payment_method;
                     if ($method === 'transfer') $method = 'transfer_bank';

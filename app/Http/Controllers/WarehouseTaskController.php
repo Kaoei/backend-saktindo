@@ -12,16 +12,36 @@ use Illuminate\Support\Facades\DB;
 
 class WarehouseTaskController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
-        $warehouseTasks = WarehouseTask::with([
+        $query = WarehouseTask::with([
             'salesOrder.items',
             'salesOrder.creator',
             'invoice.salesOrders.items',
             'invoice.salesOrders.creator',
-        ])
-            ->latest()
-            ->get();
+        ]);
+
+        if ($request->filled('status') && in_array($request->status, ['waiting', 'process', 'completed'], true)) {
+            $query->where('status', $request->status);
+        }
+
+        if ($request->filled('toko')) {
+            $toko = strtolower(trim((string) $request->toko));
+            $query->where(function ($q) use ($toko) {
+                $q->whereRaw('LOWER(COALESCE(toko, "")) = ?', [$toko])
+                    ->orWhereHas('salesOrder', fn ($sq) => $sq->whereRaw('LOWER(COALESCE(sales_type, "")) = ?', [$toko]));
+            });
+        }
+
+        if ($request->filled('date_from')) {
+            $query->whereDate('created_at', '>=', $request->date_from);
+        }
+
+        if ($request->filled('date_to')) {
+            $query->whereDate('created_at', '<=', $request->date_to);
+        }
+
+        $warehouseTasks = $query->latest()->get();
 
         $totalTask = $warehouseTasks->count();
         $waitingTask = $warehouseTasks->where('status', 'waiting')->count();

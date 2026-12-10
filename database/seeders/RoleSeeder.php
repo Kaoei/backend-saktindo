@@ -59,7 +59,7 @@ class RoleSeeder extends Seeder
                 'is_system'   => true,
                 'permissions' => [
                     'dashboard',
-                    'sales_finance.view', 'sales_finance.create', 'sales_finance.edit', 'sales_finance.delete',
+                    'sales_finance.view', 'sales_finance.create',
                     'suppliers.view',
                 ],
             ],

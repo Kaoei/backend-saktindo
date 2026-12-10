@@ -31,12 +31,17 @@ class InvoicePayment extends Model
         'amount',
         'reference_number',
         'notes',
+        'is_checked',
+        'checked_at',
+        'checked_by',
     ];
 
     protected $casts = [
         'payment_date' => 'date',
         'giro_due_date' => 'date',
         'amount' => 'decimal:2',
+        'is_checked' => 'boolean',
+        'checked_at' => 'datetime',
     ];
 
     protected static function booted(): void

@@ -98,6 +98,25 @@
         justify-content: center !important;
         padding: 0.375rem 0.75rem !important;
     }
+
+    /* Desktop Collapsible Sidebar */
+    @media only screen and (min-width: 992px) {
+        .pc-sidebar,
+        .pc-header,
+        .pc-container {
+            transition: transform 180ms ease-out, margin-left 180ms ease-out, left 180ms ease-out, width 180ms ease-out;
+        }
+        body.sidebar-collapsed .pc-sidebar {
+            transform: translateX(-100%);
+        }
+        body.sidebar-collapsed .pc-container {
+            margin-left: 0 !important;
+        }
+        body.sidebar-collapsed .pc-header {
+            left: 0 !important;
+            width: 100% !important;
+        }
+    }
 </style>
 
 @stack('styles')

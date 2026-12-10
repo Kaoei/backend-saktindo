@@ -196,8 +196,9 @@
     <style>
         @page {
             @if($isHtmlPrint)
-                {{-- Jangan kunci size/margin di @page pada mode Browser Print Preview agar pilihan Printer, Paper Size, Layout, dan Margins di Chrome/Edge/Firefox selalu terbuka bebas --}}
+                {{-- margin: 0 menghilangkan header & footer bawaan browser (tanggal/jam & judul halaman) saat print, tetap membuka pilihan ukuran kertas --}}
                 size: auto;
+                margin: 0;
             @elseif($paperSize === 'b5_landscape')
                 size: 250mm 176mm landscape;
                 margin: 0;

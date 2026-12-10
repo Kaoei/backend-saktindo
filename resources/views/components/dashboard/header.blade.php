@@ -58,7 +58,16 @@
 
 <header class="pc-header ">
     <div class="header-wrapper">
-        <div class="mr-auto pc-mob-drp"></div>
+        <div class="mr-auto pc-mob-drp d-flex align-items-center">
+            <button type="button"
+                    id="desktop-sidebar-toggle"
+                    class="btn btn-sm btn-outline-secondary d-none d-lg-inline-flex align-items-center gap-1"
+                    title="Sembunyikan / Tampilkan Sidebar Navigasi"
+                    aria-label="Toggle Sidebar Navigasi">
+                <i class="feather icon-menu"></i>
+                <span class="small fw-semibold" id="desktop-sidebar-toggle-label">Menu</span>
+            </button>
+        </div>
 
         <div class="ml-auto">
             <ul class="list-unstyled">

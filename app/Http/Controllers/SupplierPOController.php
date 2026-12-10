@@ -410,4 +410,62 @@ class SupplierPOController extends Controller
             'Faktur-' . $safePoNumber . '.pdf'
         );
     }
+
+    public function destroy(SupplierPO $supplierPo): RedirectResponse
+    {
+        if (! auth()->user()?->hasRole(User::ROLE_SUPER_ADMIN)) {
+            abort(403, 'Hanya Super Admin yang dapat menghapus Supplier PO.');
+        }
+
+        if ((float) ($supplierPo->paid_amount ?? 0) > 0.01 || $supplierPo->payments()->exists()) {
+            return back()->with('error', 'Supplier PO ' . $supplierPo->po_number . ' sudah memiliki riwayat pembayaran hutang sehingga tidak dapat dihapus.');
+        }
+
+        try {
+            DB::transaction(function () use ($supplierPo) {
+                $supplierPo->items()->delete();
+                $supplierPo->delete();
+            });
+
+            return redirect()->route('supplier-po.index')
+                ->with('status', 'Supplier PO ' . $supplierPo->po_number . ' berhasil dihapus.');
+        } catch (\Exception $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal menghapus Supplier PO'));
+        }
+    }
+
+    public function bulkDestroy(Request $request): RedirectResponse
+    {
+        if (! auth()->user()?->hasRole(User::ROLE_SUPER_ADMIN)) {
+            abort(403, 'Hanya Super Admin yang dapat menghapus Supplier PO.');
+        }
+
+        $validated = $request->validate([
+            'po_ids' => 'required|array|min:1',
+            'po_ids.*' => 'required|string|exists:supplier_pos,id',
+        ]);
+
+        $deleted = 0;
+        $skipped = [];
+
+        DB::transaction(function () use ($validated, &$deleted, &$skipped) {
+            $pos = SupplierPO::whereIn('id', $validated['po_ids'])->lockForUpdate()->get();
+            foreach ($pos as $po) {
+                if ((float) ($po->paid_amount ?? 0) > 0.01 || $po->payments()->exists()) {
+                    $skipped[] = $po->po_number;
+                    continue;
+                }
+                $po->items()->delete();
+                $po->delete();
+                $deleted++;
+            }
+        });
+
+        $msg = "{$deleted} Supplier PO berhasil dihapus.";
+        if (!empty($skipped)) {
+            $msg .= ' Dilewati (sudah ada pembayaran): ' . implode(', ', $skipped) . '.';
+        }
+
+        return redirect()->route('supplier-po.index')->with('status', $msg);
+    }
 }
