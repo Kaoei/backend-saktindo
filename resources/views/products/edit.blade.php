@@ -318,7 +318,7 @@
                                                     <span class="badge bg-info text-white fs-6 rack-gudang-badge">{{ strtoupper($gp->rack?->gudang ?? ($gp->gudang_type ?: 'JS')) }}</span>
                                                 </td>
                                                 <td>
-                                                    <input type="number" name="stock_allocations[{{ $idx }}][qty]" class="form-control" value="{{ old("stock_allocations.$idx.qty", $gp->qty) }}" min="0" required>
+                                                    <input type="number" name="stock_allocations[{{ $idx }}][qty]" class="form-control" value="{{ old("stock_allocations.$idx.qty", $gp->qty) }}" required>
                                                 </td>
                                                 <td>
                                                     <span class="badge bg-success">{{ $gp->status ?: 'stored' }}</span>

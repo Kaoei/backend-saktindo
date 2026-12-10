@@ -713,7 +713,7 @@ class GudangProductController extends Controller
 
                 $gudangProduct->delete();
 
-                if ($oldQty > 0 && $spId) {
+                if ($oldQty !== 0 && $spId) {
                     try {
                         \App\Services\StockMutationService::recordMutation([
                             'supplier_product_id' => $spId,
@@ -725,10 +725,10 @@ class GudangProductController extends Controller
                             'reference_type'      => 'gudang_delete',
                             'reference_id'        => $gpId,
                             'reference_number'    => 'DEL-RACK-' . ($rackId ?: 'GUDANG'),
-                            'qty_in'              => 0,
-                            'qty_out'             => $oldQty,
+                            'qty_in'              => $oldQty < 0 ? abs($oldQty) : 0,
+                            'qty_out'             => $oldQty > 0 ? $oldQty : 0,
                             'unit_cost'           => $unitCost,
-                            'notes'               => 'Penghapusan Stok Gudang di Rak ' . ($rackId ?: '-') . " (-{$oldQty})",
+                            'notes'               => 'Penghapusan Stok Gudang di Rak ' . ($rackId ?: '-') . ' (' . ($oldQty > 0 ? "-{$oldQty}" : '+' . abs($oldQty)) . ')',
                         ]);
                     } catch (\Throwable $ex) {
                         Log::error('GudangProductController::destroy StockMutation failed: ' . $ex->getMessage());

@@ -565,4 +565,146 @@ class StockCardTest extends TestCase
         $this->assertEquals(250000.0, (float) $printRes->viewData('totalValuasiSaldo'));
         $printRes->assertSee('Rp 250.000');
     }
+
+    public function test_stock_card_allows_negative_running_balance_and_offsets_to_zero_even_when_backdated(): void
+    {
+        $this->authenticateSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier CHINT Test', 'status' => 'active']);
+        $rack = Rak::firstOrCreate(['rak_kode' => 'NEARBY'], ['location' => 'Gudang NEARBY', 'gudang' => 'NEARBY']);
+
+        $product = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-NEG-FLOW-01',
+            'item_name' => 'MCB 1 P 20A [6KA] CHINT TEST',
+            'last_purchase_price' => 55929,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+
+        $gp = GudangProduct::create([
+            'id' => 'GP-NEG-FLOW-01',
+            'supplier_product_id' => $product->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'NEARBY',
+            'qty' => 0,
+            'price' => 28757,
+            'status' => 'stored',
+        ]);
+
+        // Record in the exact out-of-order entry sequence that occurred in production:
+        // 1. P-26/12/0020 (+3) dated 2026-12-08
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $product->id,
+            'gudang_product_id' => $gp->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'NEARBY',
+            'transaction_date' => '2026-12-08 00:00:00',
+            'mutation_type' => 'inbound',
+            'reference_type' => 'inbound',
+            'reference_number' => 'P-26/12/0020',
+            'qty_in' => 3,
+            'qty_out' => 0,
+            'unit_cost' => 28757,
+        ]);
+
+        // 2. SO-202612-0093 (-3) backdated 2026-12-05
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $product->id,
+            'gudang_product_id' => $gp->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'NEARBY',
+            'transaction_date' => '2026-12-05 22:06:33',
+            'mutation_type' => 'outbound',
+            'reference_type' => 'sales_order',
+            'reference_number' => 'SO-202612-0093',
+            'qty_in' => 0,
+            'qty_out' => 3,
+            'unit_cost' => 55929,
+        ]);
+
+        // 3. SO-202612-0101 (-1) backdated 2026-12-07 22:11
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $product->id,
+            'gudang_product_id' => $gp->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'NEARBY',
+            'transaction_date' => '2026-12-07 22:11:07',
+            'mutation_type' => 'outbound',
+            'reference_type' => 'sales_order',
+            'reference_number' => 'SO-202612-0101',
+            'qty_in' => 0,
+            'qty_out' => 1,
+            'unit_cost' => 55929,
+        ]);
+
+        // 4. P-26/12/0021 (+1) backdated 2026-12-07 00:00
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $product->id,
+            'gudang_product_id' => $gp->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'NEARBY',
+            'transaction_date' => '2026-12-07 00:00:00',
+            'mutation_type' => 'inbound',
+            'reference_type' => 'inbound',
+            'reference_number' => 'P-26/12/0021',
+            'qty_in' => 1,
+            'qty_out' => 0,
+            'unit_cost' => 28757,
+        ]);
+
+        // Verify stored DB chronological running balances: -3, -2, -3, 0
+        $ordered = StockMutation::where('supplier_product_id', $product->id)
+            ->orderBy('transaction_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $this->assertSame([-3, -2, -3, 0], $ordered->pluck('balance')->map(fn ($v) => (int) $v)->all());
+        $this->assertSame(0, StockMutationService::simulateRunningBalance($ordered));
+
+        // Verify index view running balances & ending KPI
+        $res = $this->get(route('stock-cards.index', [
+            'product_id' => $product->id,
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-10',
+        ]));
+        $res->assertOk();
+        $this->assertEquals(0, $res->viewData('saldoAwalQty'));
+        $this->assertEquals(4, $res->viewData('totalMasukPeriode'));
+        $this->assertEquals(4, $res->viewData('totalKeluarPeriode'));
+        $this->assertEquals(0, $res->viewData('saldoAkhirPeriode'));
+        $this->assertEquals(0.0, (float) $res->viewData('totalValuasiSaldo'));
+
+        $viewMutations = $res->viewData('mutations');
+        $this->assertSame(
+            [-3, -2, -3, 0],
+            collect($viewMutations->items())->pluck('calculated_balance')->map(fn ($v) => (int) $v)->all()
+        );
+
+        // Verify print view
+        $printRes = $this->get(route('stock-cards.print', [
+            'product_id' => $product->id,
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-10',
+        ]));
+        $printRes->assertOk();
+        $this->assertEquals(0, $printRes->viewData('saldoAkhirPeriode'));
+        $this->assertSame(
+            [-3, -2, -3, 0],
+            $printRes->viewData('mutations')->pluck('calculated_balance')->map(fn ($v) => (int) $v)->all()
+        );
+
+        // Verify CSV export contains -3, -2, -3, 0
+        $exportRes = $this->get(route('stock-cards.export-excel', [
+            'product_id' => $product->id,
+            'start_date' => '2026-12-01',
+            'end_date' => '2026-12-10',
+        ]));
+        $exportRes->assertOk();
+        $csv = $exportRes->streamedContent();
+        $this->assertStringContainsString(',0,3,-3,', $csv);
+        $this->assertStringContainsString(',1,0,-2,', $csv);
+        $this->assertStringContainsString(',0,1,-3,', $csv);
+        $this->assertStringContainsString(',3,0,0,', $csv);
+    }
 }

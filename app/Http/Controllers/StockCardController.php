@@ -130,7 +130,7 @@ class StockCardController extends Controller
             ->withQueryString();
 
         foreach ($mutations as $mut) {
-            $calcBal = $balanceById[$mut->id] ?? max(0, (int) $mut->balance);
+            $calcBal = $balanceById[$mut->id] ?? (int) $mut->balance;
             $rowCost = (float) ($mut->unit_cost ?: ($costBySp[$mut->supplier_product_id] ?? $unitCost));
             $mut->calculated_balance = $calcBal;
             $mut->calculated_balance_value = $calcBal * $rowCost;
@@ -325,7 +325,7 @@ class StockCardController extends Controller
         $totalNilaiKeluar = (float)$mutations->sum(fn ($m) => $m->qty_out * (float)($m->unit_cost ?: 0));
 
         foreach ($mutations as $mut) {
-            $calcBal = $balanceById[$mut->id] ?? max(0, (int) $mut->balance);
+            $calcBal = $balanceById[$mut->id] ?? (int) $mut->balance;
             $rowCost = (float) ($mut->unit_cost ?: ($costBySp[$mut->supplier_product_id] ?? $unitCost));
             $mut->calculated_balance = $calcBal;
             $mut->calculated_balance_value = $calcBal * $rowCost;
@@ -384,7 +384,7 @@ class StockCardController extends Controller
         }
         if ($rackId) $saldoAwalQuery->where('rack_id', $rackId);
         if ($productId) $saldoAwalQuery->where('supplier_product_id', $productId);
-        $saldoAwalQty = max(0, (int)$saldoAwalQuery->select(DB::raw('COALESCE(SUM(qty_in - qty_out), 0) as balance'))->value('balance'));
+        $saldoAwalQty = (int)$saldoAwalQuery->select(DB::raw('COALESCE(SUM(qty_in - qty_out), 0) as balance'))->value('balance');
 
         $unitCost = (float)($currentProduct->last_purchase_price ?? 0);
         if ($unitCost <= 0 && $currentProduct) $unitCost = (float)($currentProduct->gudangProducts()->max('price') ?? 0);
@@ -481,8 +481,7 @@ class StockCardController extends Controller
             $runningBal = $saldoAwalQty;
             $no = 1;
             foreach ($mutations as $m) {
-                $runningBal += ($m->qty_in - $m->qty_out);
-                if ($runningBal < 0) $runningBal = 0;
+                $runningBal += ((int) $m->qty_in - (int) $m->qty_out);
                 $rowHpp = (float)($m->unit_cost ?: $unitCost);
                 $productLabel = $m->supplierProduct ? ($m->supplierProduct->item_name . ' (' . ($m->supplierProduct->sku ?: '-') . ')') : '-';
                 $locationLabel = ($m->rack_id ? 'Rak ' . $m->rack_id : '') . ($m->gudang_type ? ' [' . $m->gudang_type . ']' : '');
@@ -583,7 +582,7 @@ class StockCardController extends Controller
 
         foreach ($beforeFlows as $flow) {
             $spId = (string) $flow->supplier_product_id;
-            $balBySp[$spId] = max(0, ($balBySp[$spId] ?? 0) + (int) $flow->qty_in - (int) $flow->qty_out);
+            $balBySp[$spId] = ($balBySp[$spId] ?? 0) + (int) $flow->qty_in - (int) $flow->qty_out;
             if ((float) $flow->unit_cost > 0) {
                 $lastCostBySp[$spId] = (float) $flow->unit_cost;
             }
@@ -594,7 +593,7 @@ class StockCardController extends Controller
 
         foreach ($periodFlows as $flow) {
             $spId = (string) $flow->supplier_product_id;
-            $balBySp[$spId] = max(0, ($balBySp[$spId] ?? 0) + (int) $flow->qty_in - (int) $flow->qty_out);
+            $balBySp[$spId] = ($balBySp[$spId] ?? 0) + (int) $flow->qty_in - (int) $flow->qty_out;
             $balanceById[$flow->id] = $balBySp[$spId];
             if ((float) $flow->unit_cost > 0) {
                 $lastCostBySp[$spId] = (float) $flow->unit_cost;

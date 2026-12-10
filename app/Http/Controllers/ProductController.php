@@ -305,7 +305,7 @@ class ProductController extends Controller
             'stock_allocations' => 'nullable|array',
             'stock_allocations.*.id' => 'nullable|string',
             'stock_allocations.*.rack_id' => 'required_with:stock_allocations|exists:raks,rak_kode',
-            'stock_allocations.*.qty' => 'required_with:stock_allocations|integer|min:0',
+            'stock_allocations.*.qty' => 'required_with:stock_allocations|integer',
         ]);
 
         try {
@@ -501,7 +501,7 @@ class ProductController extends Controller
                             $rem->update(['qty' => 0]);
                         }
 
-                        if ($removedQty > 0) {
+                        if ($removedQty !== 0) {
                             try {
                                 \App\Services\StockMutationService::recordMutation([
                                     'supplier_product_id' => $product->id,
@@ -512,10 +512,10 @@ class ProductController extends Controller
                                     'mutation_type'       => 'adjustment',
                                     'reference_type'      => 'adjustment',
                                     'reference_number'    => 'ADJ-PRODUCT-EDIT',
-                                    'qty_in'              => 0,
-                                    'qty_out'             => $removedQty,
+                                    'qty_in'              => $removedQty < 0 ? abs($removedQty) : 0,
+                                    'qty_out'             => $removedQty > 0 ? $removedQty : 0,
                                     'unit_cost'           => $remPrice,
-                                    'notes'               => 'Hapus Alokasi Rak ' . $remRackId . " via Edit Produk (-{$removedQty})",
+                                    'notes'               => 'Hapus Alokasi Rak ' . $remRackId . ' via Edit Produk (' . ($removedQty > 0 ? "-{$removedQty}" : '+' . abs($removedQty)) . ')',
                                 ]);
                             } catch (\Throwable $ex) {
                                 \Illuminate\Support\Facades\Log::warning('ProductController::update removed rack StockMutation failed: ' . $ex->getMessage());

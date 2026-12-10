@@ -214,60 +214,117 @@ class StockFullIntegrationTest extends TestCase
         $this->assertThreeWayStockSynced($sp, 75, 'after reconcileAllStock');
     }
 
-    public function test_stock_card_clamped_saldo_akhir_matches_physical_stock_and_reconcile_fixes_drift(): void
+    public function test_stock_card_signed_saldo_akhir_matches_physical_stock_and_reconcile_fixes_drift(): void
     {
         $this->actingAsSuperAdmin();
 
-        $supplier = Supplier::create(['name' => 'Supplier Clamp', 'status' => 'active']);
-        $rack = Rak::firstOrCreate(['rak_kode' => 'CLAMP-R1'], ['location' => 'Gudang RK', 'gudang' => 'rk']);
+        $supplier = Supplier::create(['name' => 'Supplier Signed Flow', 'status' => 'active']);
+        $rack = Rak::firstOrCreate(['rak_kode' => 'SIGNED-R1'], ['location' => 'Gudang RK', 'gudang' => 'rk']);
 
-        // Case A: Outbound at 0 stock (-10, clamped to 0), then inbound (+10) -> physical=10, KPI saldoAkhir=10
+        // Case A: SalesOrder at 0 stock (-10 -> -10 across all 3 tables), then inbound (+10 -> 0 across all 3 tables)
         $spA = SupplierProduct::create([
             'supplier_id' => $supplier->id,
-            'sku' => 'SKU-CLAMP-A',
-            'item_name' => 'Produk Clamp Test',
+            'sku' => 'SKU-SIGNED-A',
+            'item_name' => 'Produk Signed Balance Test',
             'last_purchase_price' => 10000,
             'unit' => 'pcs',
             'status' => 'active',
         ]);
         GudangProduct::create([
-            'id' => 'GP-CLAMP-A',
+            'id' => 'GP-SIGNED-A',
             'supplier_product_id' => $spA->id,
             'rack_id' => $rack->rak_kode,
             'gudang_type' => 'RK',
-            'qty' => 10,
+            'qty' => 0,
             'price' => 10000,
             'status' => 'stored',
         ]);
-        StockMutationService::recordMutation([
-            'supplier_product_id' => $spA->id,
-            'rack_id' => $rack->rak_kode,
-            'transaction_date' => now()->subHours(2),
-            'mutation_type' => 'outbound',
-            'reference_type' => 'sales_order',
-            'reference_id' => 'SO-CLAMP-1',
-            'reference_number' => 'SO-CLAMP-1',
-            'qty_in' => 0,
-            'qty_out' => 10,
-            'unit_cost' => 10000,
+
+        $so = SalesOrder::create([
+            'customer_name' => 'Customer Signed Test',
+            'customer_po_number' => 'PO-SIGN-1',
+            'order_date' => now()->subDay()->toDateString(),
+            'sales_type' => 'normal',
+            'toko' => 'RK',
+            'order_status' => 'invoiced',
+            'subtotal' => 100000,
+            'grand_total' => 100000,
         ]);
-        StockMutationService::recordMutation([
-            'supplier_product_id' => $spA->id,
+        $so->items()->create([
+            'product_code' => $spA->id,
+            'product_name' => $spA->item_name,
             'rack_id' => $rack->rak_kode,
-            'transaction_date' => now()->subHour(),
-            'mutation_type' => 'inbound',
-            'reference_type' => 'inbound',
-            'reference_id' => 'INB-CLAMP-1',
-            'reference_number' => 'P-CLAMP-1',
-            'qty_in' => 10,
-            'qty_out' => 0,
-            'unit_cost' => 10000,
+            'quantity' => 10,
+            'unit' => 'pcs',
+            'unit_price' => 10000,
+            'subtotal' => 100000,
+            'total_price' => 100000,
         ]);
+
+        StockSyncService::syncSalesOrderStock($so);
+        $this->assertThreeWayStockSynced($spA, -10, 'after SO deducted below zero');
+
+        // Inbound +10 offsets -10 back to 0 cleanly
+        $inb = InBound::create([
+            'id' => InBound::generateId(),
+            'supplier_id' => $supplier->id,
+            'supplier_product_id' => $spA->id,
+            'qty_received' => 10,
+            'qty_allocated' => 10,
+            'hpp' => 10000,
+            'received_date' => now()->toDateString(),
+            'status' => 'pending',
+        ]);
+        StockSyncService::storeInboundToRack($inb, $rack->rak_kode, 'RK', 10);
+        $this->assertThreeWayStockSynced($spA, 0, 'after inbound offsets negative balance to 0');
 
         $res = $this->get(route('stock-cards.index', ['product_id' => $spA->id]));
         $res->assertStatus(200);
-        $this->assertEquals(10, $res->viewData('saldoAkhirPeriode'));
-        $this->assertEquals(10, $res->viewData('currentPhysicalStock'));
+        $this->assertEquals(0, $res->viewData('saldoAkhirPeriode'));
+        $this->assertEquals(0, $res->viewData('currentPhysicalStock'));
+
+        // Reversing an oversold SO at 0 stock MUST return to 0 (no phantom +1 stock)
+        $spC = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-SIGNED-REV',
+            'item_name' => 'Produk Reverse Oversold Test',
+            'last_purchase_price' => 10000,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+        GudangProduct::create([
+            'id' => 'GP-SIGNED-REV',
+            'supplier_product_id' => $spC->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'RK',
+            'qty' => 0,
+            'price' => 10000,
+            'status' => 'stored',
+        ]);
+        $soRev = SalesOrder::create([
+            'customer_name' => 'Customer Rev Test',
+            'customer_po_number' => 'PO-REV-1',
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'normal',
+            'toko' => 'RK',
+            'order_status' => 'invoiced',
+            'subtotal' => 10000,
+            'grand_total' => 10000,
+        ]);
+        $soRev->items()->create([
+            'product_code' => $spC->id,
+            'product_name' => $spC->item_name,
+            'rack_id' => $rack->rak_kode,
+            'quantity' => 1,
+            'unit' => 'pcs',
+            'unit_price' => 10000,
+            'subtotal' => 10000,
+            'total_price' => 10000,
+        ]);
+        StockSyncService::syncSalesOrderStock($soRev);
+        $this->assertThreeWayStockSynced($spC, -1, 'after oversold SO before reversal');
+        StockSyncService::reverseSalesOrderStock($soRev, 'Test cancel oversold SO');
+        $this->assertThreeWayStockSynced($spC, 0, 'after reversing oversold SO must be 0 with no phantom stock');
 
         // Case B: Product with ADJ-PRODUCT-EDIT (+48) + bogus Auto Reconcile (+48) -> reconcileWithPhysicalStock removes dup
         $spB = SupplierProduct::create([

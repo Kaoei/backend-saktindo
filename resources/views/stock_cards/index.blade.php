@@ -363,11 +363,11 @@
                         <span class="badge bg-light text-secondary rounded-pill px-2 py-1"><i class="feather icon-rewind"></i></span>
                     </div>
                     <div class="d-flex align-items-baseline gap-2">
-                        <h3 class="fw-bold text-dark mb-0">{{ number_format($saldoAwalQty) }}</h3>
+                        <h3 class="fw-bold {{ $saldoAwalQty < 0 ? 'text-danger' : 'text-dark' }} mb-0">{{ number_format($saldoAwalQty) }}</h3>
                         <span class="text-muted small">{{ $currentProduct?->unit ?: 'pcs' }}</span>
                     </div>
                     <div class="text-muted small mt-2">
-                        Nilai: <b>Rp {{ number_format($saldoAwalValue, 0, ',', '.') }}</b>
+                        Nilai: <b class="{{ $saldoAwalValue < 0 ? 'text-danger' : '' }}">{{ $saldoAwalValue < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($saldoAwalValue), 0, ',', '.') }}</b>
                     </div>
                 </div>
             </div>
@@ -414,11 +414,11 @@
                         <span class="badge bg-light-primary text-primary rounded-pill px-2 py-1"><i class="feather icon-check-circle"></i></span>
                     </div>
                     <div class="d-flex align-items-baseline gap-2">
-                        <h3 class="fw-bold text-primary mb-0">{{ number_format($saldoAkhirPeriode) }}</h3>
+                        <h3 class="fw-bold {{ $saldoAkhirPeriode < 0 ? 'text-danger' : 'text-primary' }} mb-0">{{ number_format($saldoAkhirPeriode) }}</h3>
                         <span class="text-muted small">{{ $currentProduct?->unit ?: 'pcs' }}</span>
                     </div>
                     <div class="text-muted small mt-2">
-                        Total Valuasi: <b class="text-primary">Rp {{ number_format($totalValuasiSaldo, 0, ',', '.') }}</b>
+                        Total Valuasi: <b class="{{ $totalValuasiSaldo < 0 ? 'text-danger' : 'text-primary' }}">{{ $totalValuasiSaldo < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($totalValuasiSaldo), 0, ',', '.') }}</b>
                     </div>
                 </div>
             </div>
@@ -478,10 +478,10 @@
                                 </td>
                                 <td class="text-end text-muted">-</td>
                                 <td class="text-end text-muted">-</td>
-                                <td class="text-end fw-bold text-dark fs-6">{{ number_format($saldoAwalQty) }}</td>
+                                <td class="text-end fw-bold {{ $saldoAwalQty < 0 ? 'text-danger' : 'text-dark' }} fs-6">{{ number_format($saldoAwalQty) }}</td>
                                 <td class="text-end text-muted">{{ $currentProduct ? ('Rp ' . number_format($unitCost, 0, ',', '.')) : '-' }}</td>
                                 <td class="text-end text-muted">-</td>
-                                <td class="text-end fw-semibold text-dark">Rp {{ number_format($saldoAwalValue, 0, ',', '.') }}</td>
+                                <td class="text-end fw-semibold {{ $saldoAwalValue < 0 ? 'text-danger' : 'text-dark' }}">{{ $saldoAwalValue < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($saldoAwalValue), 0, ',', '.') }}</td>
                                 <td class="text-muted small">Saldo Awal sebelum {{ $startDate->format('d/m/Y') }}</td>
                             </tr>
                         @endif
@@ -539,8 +539,12 @@
                                         <span class="text-muted">-</span>
                                     @endif
                                 </td>
-                                <td class="text-end fw-bold text-primary fs-6">
-                                    {{ number_format($m->calculated_balance ?? $m->balance) }}
+                                @php
+                                    $rowBalance = (int) ($m->calculated_balance ?? $m->balance);
+                                    $rowBalanceVal = (float) ($m->calculated_balance_value ?? $m->balance_value);
+                                @endphp
+                                <td class="text-end fw-bold {{ $rowBalance < 0 ? 'text-danger' : 'text-primary' }} fs-6">
+                                    {{ number_format($rowBalance) }}
                                 </td>
                                 <td class="text-end text-muted small">
                                     Rp {{ number_format($m->unit_cost ?: $unitCost, 0, ',', '.') }}
@@ -554,8 +558,8 @@
                                         <span class="text-muted">Rp {{ number_format($m->total_cost, 0, ',', '.') }}</span>
                                     @endif
                                 </td>
-                                <td class="text-end fw-semibold text-dark">
-                                    Rp {{ number_format($m->calculated_balance_value ?? $m->balance_value, 0, ',', '.') }}
+                                <td class="text-end fw-semibold {{ $rowBalanceVal < 0 ? 'text-danger' : 'text-dark' }} text-nowrap">
+                                    {{ $rowBalanceVal < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($rowBalanceVal), 0, ',', '.') }}
                                 </td>
                                 <td>
                                     <div class="text-truncate" style="max-width: 250px;" title="{{ $m->notes }}">
@@ -583,13 +587,13 @@
                             <th colspan="6" class="text-end fw-bold">TOTAL MUTASI PERIODE INI:</th>
                             <th class="text-end text-success fw-bold">+{{ number_format($totalMasukPeriode) }}</th>
                             <th class="text-end text-danger fw-bold">-{{ number_format($totalKeluarPeriode) }}</th>
-                            <th class="text-end text-primary fw-bold fs-6">{{ number_format($saldoAkhirPeriode) }}</th>
+                            <th class="text-end {{ $saldoAkhirPeriode < 0 ? 'text-danger' : 'text-primary' }} fw-bold fs-6">{{ number_format($saldoAkhirPeriode) }}</th>
                             <th></th>
                             <th class="text-end text-nowrap">
                                 <div class="text-success fw-bold small">+Rp {{ number_format($totalNilaiMasuk, 0, ',', '.') }}</div>
                                 <div class="text-danger fw-bold small">-Rp {{ number_format($totalNilaiKeluar, 0, ',', '.') }}</div>
                             </th>
-                            <th class="text-end text-primary fw-bold">Rp {{ number_format($totalValuasiSaldo, 0, ',', '.') }}</th>
+                            <th class="text-end {{ $totalValuasiSaldo < 0 ? 'text-danger' : 'text-primary' }} fw-bold text-nowrap">{{ $totalValuasiSaldo < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($totalValuasiSaldo), 0, ',', '.') }}</th>
                             <th></th>
                         </tr>
                     </tfoot>

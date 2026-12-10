@@ -287,7 +287,7 @@ class StockSyncService
         $actualDelta = $diff;
         if ($gudangProduct) {
             $beforeQty = (int) $gudangProduct->qty;
-            $updatedQty = max(0, $beforeQty + $diff);
+            $updatedQty = $beforeQty + $diff;
             $actualDelta = $updatedQty - $beforeQty;
             $gudangProduct->update(['qty' => $updatedQty]);
         }
@@ -661,71 +661,117 @@ class StockSyncService
                         ->values();
 
                     $primaryGp = $candidates->first();
+                    $totalPositiveAvailable = $candidates->sum(fn ($gp) => max(0, (int) $gp->qty));
 
-                    foreach ($candidates as $gp) {
-                        if ($remaining <= 0) {
-                            break;
+                    if ($totalPositiveAvailable >= $remaining) {
+                        foreach ($candidates as $gp) {
+                            if ($remaining <= 0) {
+                                break;
+                            }
+                            $available = max(0, (int) $gp->qty);
+                            if ($available <= 0) {
+                                continue;
+                            }
+
+                            $take = min($available, $remaining);
+                            $gp->update(['qty' => (int) $gp->qty - $take]);
+                            $remaining -= $take;
+
+                            $unitCost = (float) $sp->last_purchase_price > 0
+                                ? (float) $sp->last_purchase_price
+                                : (float) ($gp->price ?? 0);
+
+                            StockMutationService::recordMutation([
+                                'supplier_product_id' => $sp->id,
+                                'gudang_product_id'   => $gp->id,
+                                'rack_id'             => $gp->rack_id,
+                                'gudang_type'         => $gp->gudang_type,
+                                'transaction_date'    => $txDate,
+                                'mutation_type'       => 'outbound',
+                                'reference_type'      => 'sales_order',
+                                'reference_id'        => $salesOrder->id,
+                                'reference_number'    => $salesOrder->id,
+                                'qty_in'              => 0,
+                                'qty_out'             => $take,
+                                'unit_cost'           => $unitCost,
+                                'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
+                                    . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
+                            ]);
                         }
-                        $available = max(0, (int) $gp->qty);
-                        if ($available <= 0) {
-                            continue;
+                    } else {
+                        // Drain positive stock from non-primary racks first, then deduct the entire remaining
+                        // amount (allowing negative oversold balance) from the primary rack in a single mutation.
+                        foreach ($candidates as $gp) {
+                            if ($remaining <= 0) {
+                                break;
+                            }
+                            if ($primaryGp && $gp->id === $primaryGp->id) {
+                                continue;
+                            }
+                            $available = max(0, (int) $gp->qty);
+                            if ($available <= 0) {
+                                continue;
+                            }
+
+                            $take = min($available, $remaining);
+                            $gp->update(['qty' => (int) $gp->qty - $take]);
+                            $remaining -= $take;
+
+                            $unitCost = (float) $sp->last_purchase_price > 0
+                                ? (float) $sp->last_purchase_price
+                                : (float) ($gp->price ?? 0);
+
+                            StockMutationService::recordMutation([
+                                'supplier_product_id' => $sp->id,
+                                'gudang_product_id'   => $gp->id,
+                                'rack_id'             => $gp->rack_id,
+                                'gudang_type'         => $gp->gudang_type,
+                                'transaction_date'    => $txDate,
+                                'mutation_type'       => 'outbound',
+                                'reference_type'      => 'sales_order',
+                                'reference_id'        => $salesOrder->id,
+                                'reference_number'    => $salesOrder->id,
+                                'qty_in'              => 0,
+                                'qty_out'             => $take,
+                                'unit_cost'           => $unitCost,
+                                'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
+                                    . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
+                            ]);
                         }
 
-                        $take = min($available, $remaining);
-                        $gp->update(['qty' => $available - $take]);
-                        $remaining -= $take;
+                        if ($remaining > 0) {
+                            if ($primaryGp) {
+                                $primaryGp->update(['qty' => (int) $primaryGp->qty - $remaining]);
+                            }
 
-                        $unitCost = (float) $sp->last_purchase_price > 0
-                            ? (float) $sp->last_purchase_price
-                            : (float) ($gp->price ?? 0);
+                            $unitCost = (float) $sp->last_purchase_price > 0
+                                ? (float) $sp->last_purchase_price
+                                : (float) ($primaryGp?->price ?? 0);
 
-                        StockMutationService::recordMutation([
-                            'supplier_product_id' => $sp->id,
-                            'gudang_product_id'   => $gp->id,
-                            'rack_id'             => $gp->rack_id,
-                            'gudang_type'         => $gp->gudang_type,
-                            'transaction_date'    => $txDate,
-                            'mutation_type'       => 'outbound',
-                            'reference_type'      => 'sales_order',
-                            'reference_id'        => $salesOrder->id,
-                            'reference_number'    => $salesOrder->id,
-                            'qty_in'              => 0,
-                            'qty_out'             => $take,
-                            'unit_cost'           => $unitCost,
-                            'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
-                                . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
-                        ]);
-                    }
+                            $resolvedRackId = $primaryGp?->rack_id ?: $preferredRack;
+                            if ($resolvedRackId && !Rak::where('rak_kode', $resolvedRackId)->exists()) {
+                                $resolvedRackId = $primaryGp?->rack_id && Rak::where('rak_kode', $primaryGp->rack_id)->exists()
+                                    ? $primaryGp->rack_id
+                                    : null;
+                            }
 
-                    // If physical stock was insufficient, still record remaining qty_out on Kartu Stok
-                    if ($remaining > 0) {
-                        $unitCost = (float) $sp->last_purchase_price > 0
-                            ? (float) $sp->last_purchase_price
-                            : (float) ($primaryGp?->price ?? 0);
-
-                        $resolvedRackId = $preferredRack ?: $primaryGp?->rack_id;
-                        if ($resolvedRackId && !Rak::where('rak_kode', $resolvedRackId)->exists()) {
-                            $resolvedRackId = $primaryGp?->rack_id && Rak::where('rak_kode', $primaryGp->rack_id)->exists()
-                                ? $primaryGp->rack_id
-                                : null;
+                            StockMutationService::recordMutation([
+                                'supplier_product_id' => $sp->id,
+                                'gudang_product_id'   => $primaryGp?->id,
+                                'rack_id'             => $resolvedRackId,
+                                'gudang_type'         => $primaryGp?->gudang_type,
+                                'transaction_date'    => $txDate,
+                                'mutation_type'       => 'outbound',
+                                'reference_type'      => 'sales_order',
+                                'reference_id'        => $salesOrder->id,
+                                'reference_number'    => $salesOrder->id,
+                                'qty_in'              => 0,
+                                'qty_out'             => $remaining,
+                                'unit_cost'           => $unitCost,
+                                'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
+                                    . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
+                            ]);
                         }
-
-                        StockMutationService::recordMutation([
-                            'supplier_product_id' => $sp->id,
-                            'gudang_product_id'   => $primaryGp?->id,
-                            'rack_id'             => $resolvedRackId,
-                            'gudang_type'         => $primaryGp?->gudang_type,
-                            'transaction_date'    => $txDate,
-                            'mutation_type'       => 'outbound',
-                            'reference_type'      => 'sales_order',
-                            'reference_id'        => $salesOrder->id,
-                            'reference_number'    => $salesOrder->id,
-                            'qty_in'              => 0,
-                            'qty_out'             => $remaining,
-                            'unit_cost'           => $unitCost,
-                            'notes'               => ($isInitialDeduction ? 'Penjualan ' : 'Penyesuaian Tambah Penjualan ')
-                                . $salesOrder->id . ($customerLabel !== '' ? ' - ' . $customerLabel : ''),
-                        ]);
                     }
                 } else {
                     // $delta < 0 -> restore abs($delta) pcs back to stock

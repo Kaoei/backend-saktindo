@@ -135,8 +135,8 @@ class StockMutationService
                 ->orderBy('id', 'desc')
                 ->first();
 
-            $prevBalance = $lastMutation ? $lastMutation->balance : (int)$supplierProduct->gudangProducts()->sum('qty');
-            $newBalance = max(0, $prevBalance + $qtyDiff);
+            $prevBalance = $lastMutation ? (int)$lastMutation->balance : (int)$supplierProduct->gudangProducts()->sum('qty');
+            $newBalance = $prevBalance + $qtyDiff;
             $balanceValue = $newBalance * $unitCost;
 
             // Previous balance for this specific rack if rack is specified
@@ -148,20 +148,23 @@ class StockMutationService
                     ->orderBy('id', 'desc')
                     ->first();
                 $prevRackBal = $lastRackMutation && $lastRackMutation->rack_balance !== null
-                    ? $lastRackMutation->rack_balance
+                    ? (int)$lastRackMutation->rack_balance
                     : (int)GudangProduct::where('supplier_product_id', $supplierProductId)->where('rack_id', $rackId)->sum('qty');
-                $rackBalance = max(0, $prevRackBal + $qtyDiff);
+                $rackBalance = $prevRackBal + $qtyDiff;
             }
 
             $mutationCode = StockMutation::generateMutationCode();
+            $txDate = $data['transaction_date'] ?? now();
+            $isBackdated = $lastMutation && $lastMutation->transaction_date
+                && strtotime((string) $txDate) < strtotime((string) $lastMutation->transaction_date);
 
-            return StockMutation::create([
+            $created = StockMutation::create([
                 'mutation_code'       => $mutationCode,
                 'supplier_product_id' => $supplierProductId,
                 'gudang_product_id'   => $gudangProductId,
                 'rack_id'             => $rackId,
                 'gudang_type'         => $gudangType,
-                'transaction_date'    => $data['transaction_date'] ?? now(),
+                'transaction_date'    => $txDate,
                 'mutation_type'       => $data['mutation_type'] ?? 'adjustment',
                 'reference_type'      => $data['reference_type'] ?? null,
                 'reference_id'        => $data['reference_id'] ?? null,
@@ -176,6 +179,13 @@ class StockMutationService
                 'notes'               => $data['notes'] ?? null,
                 'user_id'             => $data['user_id'] ?? (Auth::check() ? Auth::id() : null),
             ]);
+
+            if ($isBackdated) {
+                self::recalculateBalances($supplierProductId);
+                $created->refresh();
+            }
+
+            return $created;
         });
     }
 
@@ -194,20 +204,14 @@ class StockMutationService
             $rackRunningBalances = [];
 
             foreach ($mutations as $mut) {
-                $runningBalance += ($mut->qty_in - $mut->qty_out);
-                if ($runningBalance < 0) {
-                    $runningBalance = 0;
-                }
+                $runningBalance += ((int) $mut->qty_in - (int) $mut->qty_out);
 
                 $rackBal = null;
                 if ($mut->rack_id) {
                     if (!isset($rackRunningBalances[$mut->rack_id])) {
                         $rackRunningBalances[$mut->rack_id] = 0;
                     }
-                    $rackRunningBalances[$mut->rack_id] += ($mut->qty_in - $mut->qty_out);
-                    if ($rackRunningBalances[$mut->rack_id] < 0) {
-                        $rackRunningBalances[$mut->rack_id] = 0;
-                    }
+                    $rackRunningBalances[$mut->rack_id] += ((int) $mut->qty_in - (int) $mut->qty_out);
                     $rackBal = $rackRunningBalances[$mut->rack_id];
                 }
 
@@ -292,16 +296,13 @@ class StockMutationService
     }
 
     /**
-     * Simulate chronological clamped running balance over an ordered collection of mutations.
+     * Simulate chronological signed running balance over an ordered collection of mutations.
      */
     public static function simulateRunningBalance(iterable $mutations, int $startingBalance = 0): int
     {
-        $bal = max(0, $startingBalance);
+        $bal = $startingBalance;
         foreach ($mutations as $mut) {
             $bal += ((int) $mut->qty_in - (int) $mut->qty_out);
-            if ($bal < 0) {
-                $bal = 0;
-            }
         }
         return $bal;
     }
