@@ -77,11 +77,19 @@ class InBoundController extends Controller
             ]);
 
             $savedCount = 0;
-            DB::transaction(function () use ($request, &$savedCount) {
+            $productIds = collect($request->items)->pluck('supplier_product_id')->filter()->unique()->values();
+            $defaultPricesByProduct = SupplierProduct::whereIn('id', $productIds)
+                ->pluck('last_purchase_price', 'id');
+
+            DB::transaction(function () use ($request, &$savedCount, $defaultPricesByProduct) {
                 foreach ($request->items as $item) {
                     if (isset($item['is_checked']) && ($item['is_checked'] == '0' || $item['is_checked'] === false)) {
                         continue;
                     }
+
+                    $resolvedHpp = isset($item['hpp']) && (float) $item['hpp'] > 0
+                        ? (float) $item['hpp']
+                        : (float) ($defaultPricesByProduct[$item['supplier_product_id']] ?? 0);
 
                     $inbound = InBound::create([
                         'id' => InBound::generateId(),
@@ -90,7 +98,7 @@ class InBoundController extends Controller
                         'qty_received' => (int) ($item['qty_received'] ?? 0),
                         'qty_damaged' => (int) ($item['qty_damaged'] ?? 0),
                         'qty_missing' => (int) ($item['qty_missing'] ?? 0),
-                        'hpp' => $item['hpp'] ?? 0,
+                        'hpp' => $resolvedHpp,
                         'supplier_po_id' => $request->supplier_po_id,
                         'invoice_number' => $request->invoice_number,
                         'received_date' => $request->received_date,

@@ -90,7 +90,7 @@
                     </div>
 
                     <div class="row mb-4">
-                        <div class="col-md-4 mb-3">
+                        <div class="col-md-6 mb-3">
                             <label class="form-label fw-semibold">
                                 Nomor Invoice (Input Manual)
                             </label>
@@ -102,7 +102,7 @@
                             <small class="text-muted">Nomor Invoice pengiriman dari supplier jika ada.</small>
                         </div>
 
-                        <div class="col-md-4 mb-3">
+                        <div class="col-md-6 mb-3">
                             <label class="form-label fw-semibold">
                                 Tanggal Masuk / Terima <span class="text-danger">*</span>
                             </label>
@@ -111,23 +111,6 @@
                                    class="form-control"
                                    value="{{ old('received_date', date('Y-m-d')) }}"
                                    required>
-                        </div>
-
-                        <div class="col-md-4 mb-3">
-                            <label class="form-label fw-semibold text-primary">
-                                <i class="feather icon-layers me-1"></i> Simpan Langsung ke Rak (Opsional)
-                            </label>
-                            <select name="direct_rack_id" class="form-select border-primary bg-white">
-                                <option value="">-- Simpan sebagai Pending (Alokasi Nanti) --</option>
-                                @if(isset($racks))
-                                    @foreach($racks as $rack)
-                                        <option value="{{ $rack->rak_kode }}" {{ old('direct_rack_id') == $rack->rak_kode ? 'selected' : '' }}>
-                                            {{ $rack->rak_kode }} - {{ $rack->location }} (Gudang {{ $rack->gudang ?? 'JS' }})
-                                        </option>
-                                    @endforeach
-                                @endif
-                            </select>
-                            <small class="text-muted">Jika dipilih, stok otomatis langsung masuk ke rak gudang.</small>
                         </div>
                     </div>
 
@@ -157,7 +140,7 @@
                                         <th style="width: 110px;">Qty Baik</th>
                                         <th style="width: 110px;">Qty Reject</th>
                                         <th style="width: 110px;">Qty Kurang</th>
-                                        <th style="width: 130px;">HPP (Rp)</th>
+                                        <th style="min-width: 200px;">Pilihan Rak</th>
                                         <th style="min-width: 160px;">Catatan Kondisi</th>
                                     </tr>
                                 </thead>
@@ -192,7 +175,7 @@
                                         <th style="width: 120px;">Qty Baik <span class="text-danger">*</span></th>
                                         <th style="width: 120px;">Qty Reject</th>
                                         <th style="width: 120px;">Qty Kurang</th>
-                                        <th style="width: 140px;">HPP Unit (Rp)</th>
+                                        <th style="min-width: 200px;">Pilihan Rak</th>
                                         <th style="min-width: 180px;">Catatan Kondisi</th>
                                         <th class="text-center" style="width: 50px;"></th>
                                     </tr>
@@ -205,7 +188,7 @@
                     </div>
 
                     <div class="d-flex gap-2 mt-4 pt-3 border-top">
-                        <button type="submit" class="btn btn-primary px-4 fw-semibold">
+                        <button type="submit" id="btn-submit-inbound" class="btn btn-primary px-4 fw-semibold">
                             <i class="feather icon-check-circle me-1"></i>
                             Simpan Barang Masuk
                         </button>
@@ -230,6 +213,20 @@
     $(document).ready(function() {
         const supplierPosData = @json($supplierPos);
         const supplierProductsData = @json($supplierProducts);
+        const racksData = @json($racks ?? []);
+
+        function buildRackOptionsHtml(selectedRack = '') {
+            let html = '<option value="">-- Pending (Alokasi Nanti) --</option>';
+            racksData.forEach(rack => {
+                const code = String(rack.rak_kode || '');
+                const loc = rack.location ? ` - ${rack.location}` : '';
+                const gudang = String(rack.gudang || 'JS').toUpperCase();
+                const isSel = (selectedRack && String(selectedRack) === code) ? 'selected' : '';
+                const label = `${code}${loc} (Gudang ${gudang})`.replace(/"/g, '&quot;');
+                html += `<option value="${code.replace(/"/g, '&quot;')}" ${isSel}>${label}</option>`;
+            });
+            return html;
+        }
 
         const $poSelect = $('#po-select');
         const $supplierSelect = $('#supplier-select');
@@ -274,7 +271,10 @@
                         <input type="number" name="items[${index}][qty_missing]" class="form-control form-control-sm" min="0" value="${data.qty_missing || 0}">
                     </td>
                     <td>
-                        <input type="number" name="items[${index}][hpp]" class="form-control form-control-sm manual-hpp-input" min="0" step="0.01" value="${data.hpp || 0}">
+                        <select name="items[${index}][rack_id]" class="form-select form-select-sm manual-rack-select">
+                            ${buildRackOptionsHtml(data.rack_id || '')}
+                        </select>
+                        <input type="hidden" name="items[${index}][hpp]" class="manual-hpp-input" value="${data.hpp || 0}">
                     </td>
                     <td>
                         <input type="text" name="items[${index}][notes]" class="form-control form-control-sm" placeholder="Catatan kondisi..." value="${data.notes || ''}">
@@ -298,8 +298,10 @@
                 if ($manualItemsBody.find('.manual-row').length > 1) {
                     $tr.remove();
                 } else {
-                    $tr.find('input').val('');
+                    $tr.find('input[type="text"], input[type="number"]').val('');
                     $tr.find('.qty-received-input').val(1);
+                    $tr.find('.manual-hpp-input').val(0);
+                    $tr.find('.manual-rack-select').val('');
                     $tr.find('.manual-product-select').val('').trigger('change');
                 }
             });
@@ -323,6 +325,7 @@
                     }
 
                     $manualItemsContainer.addClass('d-none').hide();
+                    $manualItemsBody.empty();
                     $poItemsContainer.removeClass('d-none').show();
                     renderPoItems(selectedPo.items || []);
                     return;
@@ -404,7 +407,10 @@
                             <input type="number" name="items[${index}][qty_missing]" class="form-control form-control-sm qty-missing-input" min="0" value="0">
                         </td>
                         <td>
-                            <input type="number" name="items[${index}][hpp]" class="form-control form-control-sm" min="0" step="0.01" value="${netHpp}">
+                            <select name="items[${index}][rack_id]" class="form-select form-select-sm po-rack-select">
+                                ${buildRackOptionsHtml()}
+                            </select>
+                            <input type="hidden" name="items[${index}][hpp]" value="${netHpp}">
                         </td>
                         <td>
                             <input type="text" name="items[${index}][notes]" class="form-control form-control-sm notes-input" placeholder="Catatan kondisi...">
@@ -487,6 +493,15 @@
         });
 
         $poSelect.on('change select2:select', toggleMode);
+
+        $('#inbound-form').on('submit', function() {
+            const $btn = $('#btn-submit-inbound');
+            if ($btn.prop('disabled')) {
+                return false;
+            }
+            $btn.prop('disabled', true)
+                .html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
+        });
 
         toggleMode();
     });
