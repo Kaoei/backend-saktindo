@@ -296,6 +296,29 @@ class InBoundController extends Controller
         );
     }
 
+    public function toggleCheck(Request $request, InBound $inbound)
+    {
+        $nextState = ! (bool) $inbound->is_checked;
+        $inbound->update([
+            'is_checked' => $nextState,
+            'checked_at' => $nextState ? now() : null,
+            'checked_by' => $nextState ? (auth()->user()?->name ?? 'Admin') : null,
+        ]);
+
+        if ($request->expectsJson() || $request->ajax()) {
+            return response()->json([
+                'success' => true,
+                'is_checked' => $nextState,
+                'checked_by' => $inbound->checked_by,
+                'checked_at' => $inbound->checked_at ? $inbound->checked_at->format('d/m/Y H:i') : null,
+            ]);
+        }
+
+        return back()->with('status', $nextState
+            ? "Barang Masuk {$inbound->id} ditandai sudah diperiksa."
+            : "Tanda pemeriksaan Barang Masuk {$inbound->id} dibatalkan.");
+    }
+
     /**
      * Trigger full stock synchronization from Inbound UI.
      */

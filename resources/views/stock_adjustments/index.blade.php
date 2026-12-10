@@ -66,6 +66,7 @@
                         <label for="rack_id" class="form-label fw-semibold">Lokasi Rak <span class="text-danger">*</span></label>
                         <select name="rack_id" id="rack_id" class="form-select select2-adjust @error('rack_id') is-invalid @enderror" required>
                             <option value="">-- Pilih Rak --</option>
+                            <option value="__GLOBAL__" @selected(old('rack_id') === '__GLOBAL__')>Global (Tanpa Rak / Koreksi Saldo Kartu Stok)</option>
                             @foreach($racks as $r)
                                 <option value="{{ $r->rak_kode }}" @selected(old('rack_id') == $r->rak_kode)>
                                     {{ $r->rak_kode }} ({{ strtoupper($r->gudang ?: 'JS') }})
@@ -229,10 +230,16 @@ document.addEventListener('DOMContentLoaded', function () {
     const formEl = document.getElementById('stock-adjust-form');
     const submitBtn = document.getElementById('btn-submit-adjust');
 
+    let currentGlobalQty = 0;
+
     function updateRackQtyDisplay() {
         const selectedRack = rackSelect.value;
         if (!productSelect.value || !selectedRack) {
             rackQtyEl.textContent = 'Pilih produk & rak untuk melihat stok saat ini.';
+            return;
+        }
+        if (selectedRack === '__GLOBAL__') {
+            rackQtyEl.innerHTML = 'Saldo Kartu Stok lokasi <strong>Global (Tanpa Rak)</strong> saat ini: <strong>' + currentGlobalQty + ' pcs</strong>';
             return;
         }
         const match = currentAllocations.find(a => a.rack_id === selectedRack);
@@ -243,6 +250,7 @@ document.addEventListener('DOMContentLoaded', function () {
     function fetchProductRacks() {
         const productId = productSelect.value;
         currentAllocations = [];
+        currentGlobalQty = 0;
         if (!productId) {
             summaryEl.style.display = 'none';
             updateRackQtyDisplay();
@@ -254,11 +262,13 @@ document.addEventListener('DOMContentLoaded', function () {
         .then(res => res.json())
         .then(data => {
             currentAllocations = data.allocations || [];
+            currentGlobalQty = parseInt(data.global_qty ?? 0, 10);
+            const globalInfo = currentGlobalQty !== 0 ? ' | Global (Tanpa Rak): ' + currentGlobalQty + ' pcs' : '';
             if (currentAllocations.length > 0) {
                 const parts = currentAllocations.map(a => a.rack_id + ': ' + a.qty + ' pcs');
-                summaryEl.textContent = 'Total stok fisik: ' + (data.total_qty ?? 0) + ' pcs (' + parts.join(', ') + ')';
+                summaryEl.textContent = 'Total stok fisik: ' + (data.total_qty ?? 0) + ' pcs (' + parts.join(', ') + ')' + globalInfo;
             } else {
-                summaryEl.textContent = 'Total stok fisik: 0 pcs (belum ada alokasi rak)';
+                summaryEl.textContent = 'Total stok fisik: 0 pcs (belum ada alokasi rak)' + globalInfo;
             }
             summaryEl.style.display = 'block';
             updateRackQtyDisplay();

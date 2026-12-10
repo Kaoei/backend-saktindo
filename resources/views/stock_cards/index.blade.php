@@ -454,6 +454,9 @@
                             <th class="text-end" style="width: 120px;">Total Transaksi</th>
                             <th class="text-end" style="width: 130px;">Valuasi Saldo</th>
                             <th style="min-width: 160px;">Keterangan & Operator</th>
+                            @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                <th class="text-center" style="width: 75px;">Aksi</th>
+                            @endif
                         </tr>
                     </thead>
                     <tbody>
@@ -483,6 +486,9 @@
                                 <td class="text-end text-muted">-</td>
                                 <td class="text-end fw-semibold {{ $saldoAwalValue < 0 ? 'text-danger' : 'text-dark' }}">{{ $saldoAwalValue < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($saldoAwalValue), 0, ',', '.') }}</td>
                                 <td class="text-muted small">Saldo Awal sebelum {{ $startDate->format('d/m/Y') }}</td>
+                                @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                    <td></td>
+                                @endif
                             </tr>
                         @endif
 
@@ -569,10 +575,26 @@
                                         <small class="text-muted"><i class="feather icon-user me-1"></i>{{ $m->user->name }}</small>
                                     @endif
                                 </td>
+                                @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                    <td class="text-center">
+                                        <form action="{{ route('stock-cards.mutations.destroy', $m->id) }}"
+                                              method="POST"
+                                              class="d-inline"
+                                              onsubmit="return confirm('Hapus mutasi {{ $m->reference_number ?: $m->mutation_code }}? Saldo berjalan Kartu Stok akan otomatis dihitung ulang.');">
+                                            @csrf
+                                            @method('DELETE')
+                                            <button type="submit"
+                                                    class="btn btn-xs btn-outline-danger py-0 px-1"
+                                                    title="Hapus Mutasi (Khusus Super Admin)">
+                                                <i class="feather icon-trash-2"></i>
+                                            </button>
+                                        </form>
+                                    </td>
+                                @endif
                             </tr>
                         @empty
                             <tr>
-                                <td colspan="13" class="text-center py-5">
+                                <td colspan="{{ auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN ? 14 : 13 }}" class="text-center py-5">
                                     <div class="text-muted">
                                         <i class="feather icon-inbox text-secondary" style="font-size: 3rem;"></i>
                                         <p class="mt-2 mb-1 fw-bold">Belum ada catatan mutasi transaksi pada periode ini.</p>
@@ -595,6 +617,9 @@
                             </th>
                             <th class="text-end {{ $totalValuasiSaldo < 0 ? 'text-danger' : 'text-primary' }} fw-bold text-nowrap">{{ $totalValuasiSaldo < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($totalValuasiSaldo), 0, ',', '.') }}</th>
                             <th></th>
+                            @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                <th></th>
+                            @endif
                         </tr>
                     </tfoot>
                 </table>

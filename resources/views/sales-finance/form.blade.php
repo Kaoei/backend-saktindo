@@ -202,6 +202,27 @@
                             </div>
                         @endif
                     </div>
+                    @if($order->exists && $order->invoice)
+                    <div class="col-md-3 mb-3">
+                        <label class="form-label">Nomor Invoice Terbentuk</label>
+                        <input type="text"
+                               class="form-control bg-light fw-bold font-monospace text-primary"
+                               value="{{ $order->invoice->invoice_number }}"
+                               readonly
+                               tabindex="-1">
+                        <div class="form-text text-muted" style="font-size: 11px;">
+                            Mengubah bulan/tahun <strong>Tanggal Order</strong> otomatis memperbarui nomor invoice (selama belum ada pembayaran).
+                        </div>
+                        @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN))
+                            <div class="form-check mt-1">
+                                <input class="form-check-input" type="checkbox" value="1" id="regenerate_invoice_number" name="regenerate_invoice_number">
+                                <label class="form-check-label small text-danger fw-semibold" for="regenerate_invoice_number">
+                                    Regenerate Nomor Invoice baru (Super Admin)
+                                </label>
+                            </div>
+                        @endif
+                    </div>
+                    @endif
                     <div class="col-md-3 mb-3">
                         @php
                             $salesTypes = \App\Models\WebSetting::getOptionList('sales_types', [
@@ -910,15 +931,23 @@
                 $row.find('.unit-input').val(unit);
                 $row.find('.price-input').val(price);
 
-                // Populate rack selection
+                // Populate rack selection (selalu pastikan opsi NEARBY tersedia)
                 const $rackSelect = $row.find('.rack-select');
                 const currRackVal = $rackSelect.val();
                 $rackSelect.empty().append('<option value="">-- Auto / Bebas --</option>');
+                let hasNearbyOption = false;
                 if (prod && prod.racks_list && prod.racks_list.length > 0) {
                     prod.racks_list.forEach(rk => {
+                        if (String(rk.rack_id || '').toUpperCase().includes('NEARBY')) {
+                            hasNearbyOption = true;
+                        }
                         const sel = (currRackVal === rk.rack_id) ? 'selected' : '';
                         $rackSelect.append(`<option value="${rk.rack_id}" ${sel}>${rk.label}</option>`);
                     });
+                }
+                if (!hasNearbyOption) {
+                    const selNearby = (String(currRackVal || '').toUpperCase() === 'NEARBY') ? 'selected' : '';
+                    $rackSelect.append(`<option value="NEARBY" ${selNearby}>Rak NEARBY (Toko / Cabang Terdekat)</option>`);
                 }
                 
                 const $disc1 = $row.find('.disc1-input');

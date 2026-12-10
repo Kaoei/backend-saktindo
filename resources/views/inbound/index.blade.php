@@ -128,6 +128,7 @@
                                 <th>Total Stok Gudang</th>
                                 <th>Lokasi Rak</th>
                                 <th>Status</th>
+                                <th class="text-center" style="width: 85px;">Diperiksa</th>
                                 <th class="text-end" style="width: 120px;">Aksi</th>
                             </tr>
                         </thead>
@@ -223,6 +224,24 @@
                                             <span class="badge bg-success">Stored</span>
                                         @else
                                             <span class="badge bg-secondary">{{ $inbound->status }}</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-center">
+                                        <form action="{{ route('inbound.toggle-check', $inbound->id) }}" method="POST" class="d-inline">
+                                            @csrf
+                                            @method('PATCH')
+                                            <button type="submit"
+                                                    class="btn btn-sm {{ $inbound->is_checked ? 'btn-success' : 'btn-outline-secondary' }} py-0 px-2"
+                                                    title="{{ $inbound->is_checked ? 'Sudah diperiksa oleh ' . ($inbound->checked_by ?: '-') . ($inbound->checked_at ? ' (' . $inbound->checked_at->format('d/m/Y H:i') . ')' : '') . ' — klik untuk batalkan' : 'Tandai sudah diperiksa' }}">
+                                                @if($inbound->is_checked)
+                                                    <i class="feather icon-check"></i>
+                                                @else
+                                                    <i class="feather icon-square"></i>
+                                                @endif
+                                            </button>
+                                        </form>
+                                        @if($inbound->is_checked && $inbound->checked_by)
+                                            <div class="text-muted mt-1" style="font-size: 10px;">{{ $inbound->checked_by }}</div>
                                         @endif
                                     </td>
                                     <td class="text-end">
@@ -343,7 +362,7 @@ $(function () {
         columnDefs: [
             {
                 orderable: false,
-                targets: [11]
+                targets: [11, 12]
             }
         ]
     });

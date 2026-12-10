@@ -423,6 +423,7 @@
             width: 100%;
             margin-top: 4px;
             border-collapse: collapse;
+            page-break-inside: avoid;
         }
 
         .bottom-section td {
@@ -468,8 +469,7 @@
         }
 
         .page-container {
-            padding: 14mm 8mm 6mm 8mm;
-            page-break-inside: avoid;
+            padding: {{ $isHtmlPrint ? '14mm 8mm 6mm 8mm' : '8mm 8mm 4mm 8mm' }};
         }
 
         @if($isHtmlPrint && in_array($paperSize, ['continuous_half', 'b5_landscape'], true))
@@ -694,16 +694,21 @@
             $displayItems = $consolidatedItems->values();
             $rowCount = count($displayItems);
             
-            // Full sampai paling bawah: hitung tinggi spacer agar garis vertikal mengisi penuh sampai batas bawah halaman
-            $targetHeightPx = ($paperSize === 'continuous_half') ? 170 : 360;
+            // Hitung tinggi spacer yang pas agar tidak meluber ke halaman 2 (terutama B5 Landscape / Continuous Half PDF)
+            $targetHeightPx = match ($paperSize) {
+                'continuous_half' => $isHtmlPrint ? 130 : 70,
+                'b5_landscape'    => $isHtmlPrint ? 190 : 140,
+                'a4_landscape'    => 220,
+                default           => 340,
+            };
             $estimatedLines = 0;
             foreach ($displayItems as $it) {
                 $nameLen = strlen($it['name'] ?? '');
-                $lines = max(1, (int)ceil($nameLen / 36));
+                $lines = max(1, (int)ceil($nameLen / 34));
                 $estimatedLines += $lines;
             }
-            $usedHeightPx = $estimatedLines * 18;
-            $spacerHeightPx = max(10, $targetHeightPx - $usedHeightPx);
+            $usedHeightPx = $estimatedLines * 24;
+            $spacerHeightPx = max(8, $targetHeightPx - $usedHeightPx);
         @endphp
         <div class="items-flex-wrapper">
         <table class="items-table">

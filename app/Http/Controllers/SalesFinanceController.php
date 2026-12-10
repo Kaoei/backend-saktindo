@@ -566,7 +566,9 @@ class SalesFinanceController extends Controller
                 }
             } elseif (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice', 'completed'], true) || !empty($salesOrder->invoice_id)) {
                 $preserveCompleted = ($salesOrder->order_status === 'completed');
-                $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder);
+                $forceRegenerateInvoiceNumber = $request->boolean('regenerate_invoice_number')
+                    && auth()->user()?->hasRole(User::ROLE_SUPER_ADMIN);
+                $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder, $forceRegenerateInvoiceNumber);
                 if ($preserveCompleted && $salesOrder->order_status !== 'completed') {
                     $salesOrder->update(['order_status' => 'completed']);
                 }
@@ -4431,8 +4433,13 @@ private function findActiveMergedInvoice(
                 ->keyBy('seller_sku')
             : collect();
 
+        $nearbyRacks = \App\Models\Rak::query()
+            ->whereRaw('UPPER(rak_kode) LIKE ?', ['%NEARBY%'])
+            ->orderBy('rak_kode')
+            ->get(['rak_kode', 'gudang']);
+
         return $products->map(
-                function ($product) use ($catalogBySku) {
+                function ($product) use ($catalogBySku, $nearbyRacks) {
 
                     $cat = $product->sku ? $catalogBySku->get($product->sku) : null;
                     if ($cat && !empty($cat->variation_value)) {
@@ -4530,6 +4537,7 @@ private function findActiveMergedInvoice(
                         );
 
                     $racksList = [];
+                    $seenRackCodes = [];
                     foreach ($gProducts as $gp) {
                         $rakKode = $gp->rack->rak_kode ?? $gp->rack_id;
                         if ($rakKode && $gp->qty > 0) {
@@ -4540,7 +4548,32 @@ private function findActiveMergedInvoice(
                                 'qty' => (float) $gp->qty,
                                 'label' => "Rak {$rakKode} [{$gt}] (Tersedia: {$gp->qty} " . ($product->unit ?: 'pcs') . ")",
                             ];
+                            $seenRackCodes[strtoupper((string) $rakKode)] = true;
                         }
+                    }
+
+                    // Selalu sediakan opsi rak NEARBY walaupun stok produk kosong (0)
+                    if ($nearbyRacks->isNotEmpty()) {
+                        foreach ($nearbyRacks as $nr) {
+                            $nrKey = strtoupper((string) $nr->rak_kode);
+                            if (!isset($seenRackCodes[$nrKey])) {
+                                $nrGudang = strtoupper((string) ($nr->gudang ?: 'NEARBY'));
+                                $racksList[] = [
+                                    'rack_id' => $nr->rak_kode,
+                                    'gudang_type' => $nrGudang,
+                                    'qty' => 0,
+                                    'label' => "Rak {$nr->rak_kode} [{$nrGudang}] (Nearby / Tanpa Stok)",
+                                ];
+                                $seenRackCodes[$nrKey] = true;
+                            }
+                        }
+                    } elseif (!isset($seenRackCodes['NEARBY'])) {
+                        $racksList[] = [
+                            'rack_id' => 'NEARBY',
+                            'gudang_type' => 'NEARBY',
+                            'qty' => 0,
+                            'label' => 'Rak NEARBY (Toko / Cabang Terdekat)',
+                        ];
                     }
                     $product->racks_list = $racksList;
 
@@ -4650,7 +4683,7 @@ private function findActiveMergedInvoice(
     |--------------------------------------------------------------------------
     */
 
-    private function ensureInvoiceAndWarehouseTaskForOrder(SalesOrder $order): void
+    private function ensureInvoiceAndWarehouseTaskForOrder(SalesOrder $order, bool $forceRegenerateInvoiceNumber = false): void
     {
         $existingInvoice = null;
         if (!empty($order->invoice_id)) {
@@ -4705,6 +4738,14 @@ private function findActiveMergedInvoice(
             $existingInvDateStr = $existingInvoice->invoice_date
                 ? \Carbon\Carbon::parse($existingInvoice->invoice_date)->toDateString()
                 : null;
+            $existingInvYm = $existingInvDateStr ? substr($existingInvDateStr, 0, 7) : null;
+            $newOrderYm = substr($orderDateStr, 0, 7);
+            $monthChanged = ($existingInvYm !== null && $existingInvYm !== $newOrderYm);
+            $shouldRegenerateNumber = ($monthChanged && $paid <= 0) || $forceRegenerateInvoiceNumber;
+            $oldInvoiceNumber = $existingInvoice->invoice_number;
+            $newInvoiceNumber = $shouldRegenerateNumber
+                ? $this->nextInvoiceNumberByTaxType($taxType, $orderDate, $isNearby)
+                : $oldInvoiceNumber;
 
             $hasMeaningfulChange =
                 (string) $existingInvoice->tax_type !== (string) $taxType
@@ -4712,9 +4753,11 @@ private function findActiveMergedInvoice(
                 || round((float) $existingInvoice->tax_amount, 2) !== $taxAmount
                 || round((float) $existingInvoice->grand_total, 2) !== $grandTotal
                 || (string) ($existingInvoice->faktur_number ?? '') !== (string) ($fakturNumber ?? '')
-                || (string) ($existingInvDateStr ?? '') !== $orderDateStr;
+                || (string) ($existingInvDateStr ?? '') !== $orderDateStr
+                || (string) $oldInvoiceNumber !== (string) $newInvoiceNumber;
 
             $updatePayload = [
+                'invoice_number' => $newInvoiceNumber,
                 'tax_type' => $taxType,
                 'faktur_number' => $fakturNumber,
                 'invoice_date' => $orderDateStr,
@@ -4728,11 +4771,15 @@ private function findActiveMergedInvoice(
             if ($hasMeaningfulChange) {
                 $oldTotalFmt = number_format((float) $existingInvoice->grand_total, 0, ',', '.');
                 $newTotalFmt = number_format($grandTotal, 0, ',', '.');
+                $revNote = "Perubahan data/nominal Sales Order (Rp {$oldTotalFmt} -> Rp {$newTotalFmt})";
+                if ((string) $oldInvoiceNumber !== (string) $newInvoiceNumber) {
+                    $revNote .= " | Nomor Invoice diperbarui: {$oldInvoiceNumber} -> {$newInvoiceNumber}";
+                }
                 $updatePayload['is_revised'] = true;
                 $updatePayload['revision_count'] = ((int) ($existingInvoice->revision_count ?? 0)) + 1;
                 $updatePayload['revised_at'] = now();
                 $updatePayload['revised_by'] = auth()->user()?->name ?? 'Admin';
-                $updatePayload['revision_note'] = "Perubahan data/nominal Sales Order (Rp {$oldTotalFmt} -> Rp {$newTotalFmt})";
+                $updatePayload['revision_note'] = $revNote;
             }
 
             $existingInvoice->update($updatePayload);

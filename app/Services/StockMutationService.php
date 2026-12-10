@@ -335,43 +335,45 @@ class StockMutationService
                 $muts = $allMutsBySp->get($sp->id, collect());
                 $runningBal = self::simulateRunningBalance($muts);
 
-                if ($runningBal !== $physicalQty) {
-                    $diff = $physicalQty - $runningBal;
+                // Jangan menyuntikkan mutasi sintetis SYNC-RECONCILE secara otomatis karena mengubah
+                // Kartu Stok tanpa sepengetahuan admin. Hanya buat Saldo Awal jika belum ada mutasi sama sekali
+                // dan stok fisik > 0; selebihnya cukup hitung ulang saldo berjalan & laporkan selisihnya.
+                if ($muts->isEmpty() && $physicalQty > 0) {
                     $primaryGp = $sp->gudangProducts->sortByDesc('qty')->first();
                     $unitCost = (float) $sp->last_purchase_price > 0
                         ? (float) $sp->last_purchase_price
                         : (float) ($primaryGp?->price ?? 0);
-
-                    $isOpening = $muts->isEmpty() && $diff > 0;
 
                     self::recordMutation([
                         'supplier_product_id' => $sp->id,
                         'gudang_product_id'   => $primaryGp?->id,
                         'rack_id'             => $primaryGp?->rack_id,
                         'gudang_type'         => $primaryGp?->gudang_type,
-                        'transaction_date'    => $isOpening ? ($sp->created_at ?? now()) : now(),
-                        'mutation_type'       => $isOpening ? 'initial_stock' : 'adjustment',
-                        'reference_type'      => $isOpening ? 'manual' : 'stock_reconcile',
-                        'reference_number'    => $isOpening ? 'SALDO-AWAL' : 'SYNC-RECONCILE',
-                        'qty_in'              => $diff > 0 ? $diff : 0,
-                        'qty_out'             => $diff < 0 ? abs($diff) : 0,
+                        'transaction_date'    => $sp->created_at ?? now(),
+                        'mutation_type'       => 'initial_stock',
+                        'reference_type'      => 'manual',
+                        'reference_number'    => 'SALDO-AWAL',
+                        'qty_in'              => $physicalQty,
+                        'qty_out'             => 0,
                         'unit_cost'           => $unitCost,
-                        'notes'               => $isOpening
-                            ? 'Saldo Awal Sistem'
-                            : "Sinkronisasi Saldo Kartu Stok dengan Stok Fisik Gudang ({$runningBal} → {$physicalQty})",
+                        'notes'               => 'Saldo Awal Sistem',
                     ]);
 
                     self::recalculateBalances($sp->id);
                     $stats['adjusted_products']++;
-                    $stats['details'][] = [
-                        'supplier_product_id' => $sp->id,
-                        'sku' => $sp->sku,
-                        'before' => $runningBal,
-                        'after' => $physicalQty,
-                        'diff' => $diff,
-                    ];
-                } elseif ($muts->isNotEmpty() && (int) $muts->last()->balance !== $runningBal) {
-                    self::recalculateBalances($sp->id);
+                } elseif ($muts->isNotEmpty()) {
+                    if ((int) $muts->last()->balance !== $runningBal) {
+                        self::recalculateBalances($sp->id);
+                    }
+                    if ($runningBal !== $physicalQty) {
+                        $stats['details'][] = [
+                            'supplier_product_id' => $sp->id,
+                            'sku' => $sp->sku,
+                            'before' => $runningBal,
+                            'after' => $physicalQty,
+                            'diff' => $physicalQty - $runningBal,
+                        ];
+                    }
                 }
 
                 StockSyncService::syncProductCatalog($sp);

@@ -94,8 +94,14 @@ class StockAdjustmentController extends Controller
             ->orderBy('rack_id')
             ->get(['id', 'rack_id', 'gudang_type', 'qty']);
 
+        $globalQty = (int) StockMutation::where('supplier_product_id', $productId)
+            ->whereNull('rack_id')
+            ->selectRaw('COALESCE(SUM(qty_in) - SUM(qty_out), 0) as bal')
+            ->value('bal');
+
         return response()->json([
             'allocations' => $allocations,
+            'global_qty' => $globalQty,
             'total_qty' => (int) $allocations->sum('qty'),
         ]);
     }
@@ -104,9 +110,11 @@ class StockAdjustmentController extends Controller
     {
         $this->ensureSuperAdmin();
 
+        $isGlobal = $request->input('rack_id') === '__GLOBAL__';
+
         $validated = $request->validate([
             'supplier_product_id' => 'required|exists:supplier_products,id',
-            'rack_id' => 'required|exists:raks,rak_kode',
+            'rack_id' => $isGlobal ? 'required|in:__GLOBAL__' : 'required|exists:raks,rak_kode',
             'adjustment_mode' => 'required|in:add,subtract,set',
             'qty' => 'required|integer|min:0',
             'transaction_date' => 'nullable|date',
@@ -114,12 +122,63 @@ class StockAdjustmentController extends Controller
         ]);
 
         try {
-            $summary = DB::transaction(function () use ($validated) {
+            $summary = DB::transaction(function () use ($validated, $isGlobal) {
                 $product = SupplierProduct::findOrFail($validated['supplier_product_id']);
-                $rack = Rak::where('rak_kode', $validated['rack_id'])->firstOrFail();
-                $gudangType = strtoupper($rack->gudang ?? 'JS');
                 $mode = $validated['adjustment_mode'];
                 $inputQty = (int) $validated['qty'];
+
+                if ($isGlobal) {
+                    $oldQty = (int) StockMutation::where('supplier_product_id', $product->id)
+                        ->whereNull('rack_id')
+                        ->selectRaw('COALESCE(SUM(qty_in) - SUM(qty_out), 0) as bal')
+                        ->value('bal');
+
+                    if ($mode === 'add') {
+                        if ($inputQty <= 0) {
+                            throw ValidationException::withMessages(['qty' => 'Jumlah penambahan stok harus lebih dari 0.']);
+                        }
+                        $newQty = $oldQty + $inputQty;
+                    } elseif ($mode === 'subtract') {
+                        if ($inputQty <= 0) {
+                            throw ValidationException::withMessages(['qty' => 'Jumlah pengurangan stok harus lebih dari 0.']);
+                        }
+                        $newQty = $oldQty - $inputQty;
+                    } else {
+                        $newQty = $inputQty;
+                        if ($newQty === $oldQty) {
+                            throw ValidationException::withMessages(['qty' => "Saldo Global sudah bernilai {$oldQty}, tidak ada perubahan."]);
+                        }
+                    }
+
+                    $diff = $newQty - $oldQty;
+                    $refNumber = 'ADJ-GLB-' . now()->format('Ymd') . '-' . strtoupper(Str::random(4));
+                    $txDate = !empty($validated['transaction_date'])
+                        ? Carbon::parse($validated['transaction_date'])->format('Y-m-d') . ' ' . now()->format('H:i:s')
+                        : now();
+
+                    StockMutationService::recordMutation([
+                        'supplier_product_id' => $product->id,
+                        'gudang_product_id'   => null,
+                        'rack_id'             => null,
+                        'gudang_type'         => null,
+                        'transaction_date'    => $txDate,
+                        'mutation_type'       => 'adjustment',
+                        'reference_type'      => 'stock_adjustment',
+                        'reference_id'        => null,
+                        'reference_number'    => $refNumber,
+                        'qty_in'              => $diff > 0 ? $diff : 0,
+                        'qty_out'             => $diff < 0 ? abs($diff) : 0,
+                        'unit_cost'           => (float) $product->last_purchase_price,
+                        'notes'               => trim($validated['notes']) . " (Lokasi Global: {$oldQty} → {$newQty})",
+                    ]);
+
+                    StockMutationService::recalculateBalances($product->id);
+
+                    return "{$product->item_name} di lokasi Global berhasil di-adjust ({$oldQty} → {$newQty}, Ref: {$refNumber}).";
+                }
+
+                $rack = Rak::where('rak_kode', $validated['rack_id'])->firstOrFail();
+                $gudangType = strtoupper($rack->gudang ?? 'JS');
 
                 $gp = GudangProduct::where('supplier_product_id', $product->id)
                     ->where('rack_id', $rack->rak_kode)

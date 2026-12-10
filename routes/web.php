@@ -261,6 +261,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/{inbound}/edit', [InBoundController::class, 'edit'])->name('edit');
         Route::put('/{inbound}', [InBoundController::class, 'update'])->name('update');
         Route::patch('/{inbound}/cancel', [InBoundController::class, 'cancel'])->name('cancel');
+        Route::patch('/{inbound}/toggle-check', [InBoundController::class, 'toggleCheck'])->name('toggle-check');
         Route::get('/{inbound}/print', [InBoundController::class, 'printInbound'])->name('print');
         Route::delete('/{inbound}', [InBoundController::class, 'destroy'])->name('destroy');
         Route::match(['delete', 'post'], '/{inbound}/delete', [InBoundController::class, 'destroy'])->name('destroy.alt');
@@ -311,6 +312,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/print', [StockCardController::class, 'print'])->name('print');
         Route::get('/export-excel', [StockCardController::class, 'exportExcel'])->name('export-excel');
         Route::post('/recalculate', [StockCardController::class, 'recalculate'])->name('recalculate');
+        Route::delete('/mutations/{mutation}', [StockCardController::class, 'destroyMutation'])->name('mutations.destroy');
     });
 
     Route::prefix('adjust-stok')->name('stock-adjustments.')->middleware('role:' . User::ROLE_SUPER_ADMIN)->group(function () {

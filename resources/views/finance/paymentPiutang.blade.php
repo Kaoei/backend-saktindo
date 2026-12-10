@@ -118,18 +118,55 @@
                     <div class="mb-3">
                         <label class="form-label">Nominal Bayar</label>
                         <input type="number"
+                               id="payment-amount-input"
                                name="amount"
                                class="form-control @error('amount') is-invalid @enderror"
                                value="{{ old('amount', $invoice->outstanding_amount) }}"
-                               min="1"
-                               max="{{ $invoice->outstanding_amount }}"
+                               min="0"
                                step="0.01">
                         @error('amount')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
                         <small class="text-muted">
-                            Maksimal pembayaran:
-                            Rp {{ number_format($invoice->outstanding_amount, 0, ',', '.') }}
+                            Sisa piutang saat ini:
+                            <strong>Rp {{ number_format($invoice->outstanding_amount, 2, ',', '.') }}</strong>
+                        </small>
+                    </div>
+
+                    <div class="card bg-light border p-3 mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-2 flex-wrap gap-2">
+                            <span class="fw-semibold small text-dark">
+                                <i class="feather icon-sliders me-1 text-primary"></i>Penghapusan Selisih / Pembulatan (Opsional)
+                            </span>
+                            @if((float) $invoice->outstanding_amount > 0 && (float) $invoice->outstanding_amount <= 1000)
+                                <button type="button" id="btn-writeoff-rounding" class="btn btn-xs btn-outline-warning fw-semibold">
+                                    Hapus Sisa Pembulatan (Rp {{ number_format($invoice->outstanding_amount, 2, ',', '.') }})
+                                </button>
+                            @endif
+                        </div>
+                        <div class="row g-2">
+                            <div class="col-md-6">
+                                <label class="form-label small mb-1">Jenis Selisih</label>
+                                <select name="rounding_type" id="rounding-type-select" class="form-select form-select-sm">
+                                    <option value="none" @selected(old('rounding_type', 'none') === 'none')>Tidak Ada Selisih</option>
+                                    <option value="underpayment" @selected(old('rounding_type') === 'underpayment')>Kekurangan / Hapus Sisa Pembulatan (Write-off)</option>
+                                    <option value="overpayment" @selected(old('rounding_type') === 'overpayment')>Kelebihan Bayar (Pembulatan Naik)</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label class="form-label small mb-1">Nominal Selisih (Rp)</label>
+                                <input type="number"
+                                       name="rounding_amount"
+                                       id="rounding-amount-input"
+                                       class="form-control form-control-sm"
+                                       value="{{ old('rounding_amount', 0) }}"
+                                       min="0"
+                                       step="0.01"
+                                       placeholder="0.00">
+                            </div>
+                        </div>
+                        <small class="text-muted mt-1 d-block" style="font-size: 11px;">
+                            Gunakan <strong>Kekurangan / Write-off</strong> jika terdapat sisa desimal kecil (misal Rp 0,06) agar invoice langsung berstatus <strong>Lunas</strong>.
                         </small>
                     </div>
 
@@ -174,6 +211,120 @@
             </form>
 
         </div>
+
+        @if($invoice->payments->isNotEmpty())
+        <div class="card mt-3">
+            <div class="card-header d-flex justify-content-between align-items-center">
+                <div>
+                    <h6 class="mb-0 fw-bold">Riwayat Pelunasan Invoice Ini</h6>
+                    <small class="text-muted">{{ $invoice->payments->count() }} pembayaran tercatat</small>
+                </div>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>No. Payment</th>
+                                <th>Tanggal</th>
+                                <th>Metode / Akun</th>
+                                <th class="text-end">Nominal</th>
+                                <th>Catatan</th>
+                                @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                    <th class="text-end">Aksi</th>
+                                @endif
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($invoice->payments as $pay)
+                                <tr>
+                                    <td class="font-monospace small fw-semibold">{{ $pay->payment_number ?: '-' }}</td>
+                                    <td class="small">{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
+                                    <td class="small">
+                                        <span class="badge bg-light text-dark border">{{ strtoupper(str_replace('_', ' ', (string) $pay->method)) }}</span>
+                                        @if($pay->bank_name || $pay->receiving_account)
+                                            <div class="text-muted" style="font-size: 11px;">{{ $pay->bank_name ?: strtoupper((string) $pay->receiving_account) }}</div>
+                                        @endif
+                                    </td>
+                                    <td class="text-end fw-semibold text-success">Rp {{ number_format($pay->amount, 2, ',', '.') }}</td>
+                                    <td class="small text-muted">{{ $pay->notes ?: '-' }}</td>
+                                    @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                        <td class="text-end">
+                                            <button type="button"
+                                                    class="btn btn-xs btn-outline-warning btn-edit-ar-payment"
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#editPaymentModal-{{ $pay->id }}">
+                                                <i class="feather icon-edit-2 me-1"></i>Edit
+                                            </button>
+                                        </td>
+                                    @endif
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+            @foreach($invoice->payments as $pay)
+                <div class="modal fade" id="editPaymentModal-{{ $pay->id }}" tabindex="-1" aria-hidden="true">
+                    <div class="modal-dialog">
+                        <form action="{{ route('finance.ar.payments.update', [$invoice->id, $pay->id]) }}" method="POST" class="modal-content">
+                            @csrf
+                            @method('PUT')
+                            <div class="modal-header">
+                                <h6 class="modal-title fw-bold">Edit Pelunasan {{ $pay->payment_number ?: '#' . $pay->id }}</h6>
+                                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            </div>
+                            <div class="modal-body">
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold">Tanggal Bayar</label>
+                                    <input type="date" name="payment_date" class="form-control form-control-sm" value="{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('Y-m-d') : date('Y-m-d') }}" required>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold">Nominal (Rp)</label>
+                                    <input type="number" name="amount" step="0.01" min="0.01" class="form-control form-control-sm" value="{{ (float) $pay->amount }}" required>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold">Metode</label>
+                                    <select name="method" class="form-select form-select-sm" required>
+                                        <option value="cash" @selected($pay->method === 'cash')>Cash</option>
+                                        <option value="transfer" @selected(in_array($pay->method, ['transfer', 'transfer_bank', 'bank_transfer'], true))>Transfer Bank</option>
+                                        <option value="qris" @selected($pay->method === 'qris')>QRIS</option>
+                                        <option value="giro" @selected(in_array($pay->method, ['giro', 'cheque'], true))>Giro / Cek</option>
+                                    </select>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold">Kas / Rekening Penerimaan</label>
+                                    <select name="receiving_account" class="form-select form-select-sm" required>
+                                        <option value="js" @selected($pay->receiving_account === 'js')>Kas / Tunai JS</option>
+                                        <option value="sjb" @selected($pay->receiving_account === 'sjb')>Kas / Tunai SJB</option>
+                                        <option value="bca_sjb" @selected($pay->receiving_account === 'bca_sjb')>BCA SJB</option>
+                                        <option value="mandiri_sjb" @selected($pay->receiving_account === 'mandiri_sjb')>Mandiri SJB</option>
+                                        <option value="bca_js" @selected($pay->receiving_account === 'bca_js')>BCA JS</option>
+                                        <option value="mandiri_js" @selected($pay->receiving_account === 'mandiri_js')>Mandiri JS</option>
+                                    </select>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-label small fw-semibold">No. Referensi</label>
+                                    <input type="text" name="reference_number" class="form-control form-control-sm" value="{{ $pay->reference_number }}">
+                                </div>
+                                <div class="mb-0">
+                                    <label class="form-label small fw-semibold">Catatan</label>
+                                    <textarea name="notes" rows="2" class="form-control form-control-sm">{{ $pay->notes }}</textarea>
+                                </div>
+                            </div>
+                            <div class="modal-footer">
+                                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Batal</button>
+                                <button type="submit" class="btn btn-sm btn-primary">Simpan Perubahan</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            @endforeach
+        @endif
+        @endif
 
     </div>
 
@@ -230,7 +381,7 @@
                 <div class="mb-3">
                     <small class="text-muted">Sisa Piutang</small>
                     <h5 class="text-danger">
-                        Rp {{ number_format($invoice->outstanding_amount, 0, ',', '.') }}
+                        Rp {{ number_format($invoice->outstanding_amount, 2, ',', '.') }}
                     </h5>
                 </div>
 
@@ -279,6 +430,15 @@ $(function() {
     }
 
     $('#payment-method-select').on('change', toggleGiro);
+    $('#btn-writeoff-rounding').on('click', function() {
+        const sisa = {{ round((float) $invoice->outstanding_amount, 2) }};
+        $('#payment-amount-input').val(0);
+        $('#rounding-type-select').val('underpayment');
+        $('#rounding-amount-input').val(sisa);
+        if (!$('#payment-method-select').val()) {
+            $('#payment-method-select').val('cash').trigger('change');
+        }
+    });
     $('#payment-piutang-form').on('submit', function() {
         $('#btn-submit-payment-piutang').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
     });

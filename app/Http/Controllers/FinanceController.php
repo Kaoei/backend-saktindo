@@ -301,6 +301,8 @@ class FinanceController extends Controller
             abort(403, 'Hanya tim Finance atau Admin yang berwenang mengonfirmasi pembayaran.');
         }
 
+        $invoice->load(['salesOrder', 'payments' => fn ($q) => $q->latest('payment_date')->latest('id')]);
+
         return view('finance.paymentPiutang', compact('invoice'));
     }
 
@@ -715,7 +717,9 @@ class FinanceController extends Controller
         $request->validate([
             'type' => 'required|in:ar,ap',
             'id' => 'required',
-            'amount' => 'required|numeric|min:0.01',
+            'amount' => 'required|numeric|min:0',
+            'rounding_type' => 'nullable|in:none,underpayment,overpayment',
+            'rounding_amount' => 'nullable|numeric|min:0',
             'payment_date' => 'required|date',
             'payment_method' => 'required|in:cash,transfer_bank,qris,giro',
             'receiving_account' => 'required_if:type,ar|nullable|in:js,sjb,bca_sjb,mandiri_sjb,bca_js,mandiri_js',
@@ -735,6 +739,11 @@ class FinanceController extends Controller
         $type = $request->type;
         $id = $request->id;
         $amount = round((float) $request->amount, 2);
+        $roundingType = $request->input('rounding_type', 'none') ?: 'none';
+        $roundingAmount = round((float) ($request->input('rounding_amount') ?? 0), 2);
+        if ($roundingType === 'none') {
+            $roundingAmount = 0.0;
+        }
 
         if ($type === 'ar') {
             $invoice = Invoice::findOrFail($id);
@@ -744,10 +753,22 @@ class FinanceController extends Controller
             if ((float) $invoice->outstanding_amount <= 0 || $invoice->status === 'paid') {
                 return back()->with('error', 'Invoice ini sudah lunas.');
             }
-            if ($amount > (round((float) $invoice->outstanding_amount, 2) + 0.01)) {
-                return back()->with('error', 'Jumlah pembayaran melebihi sisa piutang (Rp ' . number_format((float) $invoice->outstanding_amount, 0, ',', '.') . ').');
+            $effectiveArSettlement = $roundingType === 'underpayment'
+                ? round($amount + $roundingAmount, 2)
+                : $amount;
+            if ($effectiveArSettlement <= 0) {
+                return back()->withInput()->with('error', 'Nominal bayar atau penghapusan selisih pembulatan harus lebih dari 0.');
+            }
+            $maxAllowedAr = $roundingType === 'overpayment'
+                ? round((float) $invoice->outstanding_amount + $roundingAmount, 2)
+                : round((float) $invoice->outstanding_amount, 2);
+            if ($effectiveArSettlement > ($maxAllowedAr + 0.01)) {
+                return back()->withInput()->with('error', 'Jumlah pembayaran melebihi sisa piutang (Rp ' . number_format((float) $invoice->outstanding_amount, 2, ',', '.') . ').');
             }
         } else {
+            if ($amount < 0.01 && round((float) ($request->input('additional_discount') ?? 0), 2) <= 0) {
+                return back()->withInput()->with('error', 'Nominal pembayaran harus lebih dari 0.');
+            }
             $po = SupplierPO::find($id);
             $extraDiscount = round((float) ($request->input('additional_discount') ?? 0), 2);
             if ($extraDiscount < 0) {
@@ -789,8 +810,15 @@ class FinanceController extends Controller
                     return back()->with('error', 'Invoice ini sudah lunas.');
                 }
 
-                $paid = round((float) $invoice->paid_amount + $amount, 2);
+                $settledDelta = $roundingType === 'underpayment'
+                    ? round($amount + $roundingAmount, 2)
+                    : min($amount, round((float) $invoice->outstanding_amount, 2));
+                $paid = round(min((float) $invoice->grand_total, (float) $invoice->paid_amount + $settledDelta), 2);
                 $outstanding = round(max(0, (float) $invoice->grand_total - $paid), 2);
+                if ($outstanding <= 0.01) {
+                    $outstanding = 0.0;
+                    $paid = round((float) $invoice->grand_total, 2);
+                }
                 $status = $outstanding <= 0 ? 'paid' : 'partial';
 
                 $invoice->update([
@@ -812,6 +840,15 @@ class FinanceController extends Controller
                     $method
                 );
 
+                $paymentNotes = trim((string) ($request->notes ?? ''));
+                if ($roundingType === 'underpayment' && $roundingAmount > 0) {
+                    $tag = '[Penghapusan Selisih / Pembulatan Kekurangan: Rp ' . number_format($roundingAmount, 2, ',', '.') . ']';
+                    $paymentNotes = $paymentNotes !== '' ? ($paymentNotes . ' ' . $tag) : $tag;
+                } elseif ($roundingType === 'overpayment' && $roundingAmount > 0) {
+                    $tag = '[Kelebihan Bayar / Pembulatan: Rp ' . number_format($roundingAmount, 2, ',', '.') . ']';
+                    $paymentNotes = $paymentNotes !== '' ? ($paymentNotes . ' ' . $tag) : $tag;
+                }
+
                 $payment = InvoicePayment::create([
                     'invoice_id' => $invoice->id,
                     'payment_number' => InvoicePayment::generatePaymentNumber(),
@@ -824,7 +861,7 @@ class FinanceController extends Controller
                     'giro_status' => $method === 'giro' ? ($request->giro_status ?: 'pending') : null,
                     'amount' => $amount,
                     'reference_number' => $request->reference_number ?: ($method === 'giro' ? $request->giro_number : null),
-                    'notes' => $request->notes,
+                    'notes' => $paymentNotes !== '' ? $paymentNotes : null,
                 ]);
 
                 ActivityLogger::log('payment', 'finance', $invoice, [

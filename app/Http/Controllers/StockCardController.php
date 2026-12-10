@@ -533,6 +533,28 @@ class StockCardController extends Controller
     }
 
     /**
+     * Delete a single stock mutation row (e.g. Global Saldo Awal or old SYNC-RECONCILE) — strictly Super Admin only.
+     */
+    public function destroyMutation(StockMutation $mutation)
+    {
+        if (auth()->user()?->role !== \App\Models\User::ROLE_SUPER_ADMIN) {
+            abort(403, 'Hanya Super Admin yang berhak menghapus mutasi Kartu Stok.');
+        }
+
+        $productId = $mutation->supplier_product_id;
+        $refLabel = $mutation->reference_number ?: $mutation->mutation_code;
+
+        DB::transaction(function () use ($mutation, $productId) {
+            $mutation->delete();
+            if ($productId) {
+                StockMutationService::recalculateBalances($productId);
+            }
+        });
+
+        return redirect()->back()->with('status', "Mutasi Kartu Stok ({$refLabel}) berhasil dihapus dan saldo berjalan telah dihitung ulang.");
+    }
+
+    /**
      * Compute per-product chronological opening balance, ending balance, and monetary valuation
      * so KPI totals and table balances are accurate in both single-product and all-products views.
      */

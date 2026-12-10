@@ -25,6 +25,9 @@ protected $fillable = [
     'invoice_number',
     'received_date',
     'status',
+    'is_checked',
+    'checked_at',
+    'checked_by',
     'notes',
 ]; 
 
@@ -34,6 +37,8 @@ protected $casts = [
     'qty_damaged' => 'integer',
     'qty_missing' => 'integer',
     'hpp' => 'decimal:2',
+    'is_checked' => 'boolean',
+    'checked_at' => 'datetime',
 ];
 
 public function getRemainingQtyAttribute()
