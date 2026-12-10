@@ -701,12 +701,28 @@
                     <small class="text-muted">Invoice akan menjadi bagian dari pengumpulan periode 1 bulan sebelum digabung melalui proses SJS.</small>
                 </div>
                 <div class="card-body p-3">
+                    @php
+                        $defaultGenerateTaxType = old('tax_type');
+                        if (!$defaultGenerateTaxType) {
+                            if ($order->sales_type === 'nearby_store') {
+                                $defaultGenerateTaxType = ((float) ($order->tax_amount ?? 0) > 0) ? 'nearby_pajak' : 'nearby_non_pajak';
+                            } elseif ((float) ($order->tax_amount ?? 0) > 0) {
+                                $defaultGenerateTaxType = 'sjb_pajak';
+                            } elseif ($order->sales_type === 'sjb') {
+                                $defaultGenerateTaxType = 'sjb_non_pajak';
+                            } else {
+                                $defaultGenerateTaxType = 'js';
+                            }
+                        }
+                    @endphp
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Jenis Faktur</label>
                         <select name="tax_type" class="form-select form-select-sm" required>
-                            <option value="js">JS</option>
-                            <option value="sjb_non_pajak">SJB Non Pajak</option>
-                            <option value="sjb_pajak">SJB Pajak</option>
+                            <option value="js" @selected($defaultGenerateTaxType === 'js')>JS</option>
+                            <option value="sjb_non_pajak" @selected($defaultGenerateTaxType === 'sjb_non_pajak')>SJB Non Pajak</option>
+                            <option value="sjb_pajak" @selected($defaultGenerateTaxType === 'sjb_pajak')>SJB Pajak</option>
+                            <option value="nearby_non_pajak" @selected($defaultGenerateTaxType === 'nearby_non_pajak')>Nearby Non Pajak (TT Nearby)</option>
+                            <option value="nearby_pajak" @selected($defaultGenerateTaxType === 'nearby_pajak')>Nearby Pajak (TT Nearby - PPN 11%)</option>
                         </select>
                     </div>
                     <div class="mb-3">
@@ -714,7 +730,7 @@
                         <input type="date" name="invoice_date" class="form-control form-control-sm" value="{{ $order->order_date ? $order->order_date->format('Y-m-d') : now()->toDateString() }}" required>
                     </div>
                     <div class="mb-3">
-                        <label class="form-label small fw-semibold">No. Seri Faktur Pajak (Opsional, khusus SJB Pajak)</label>
+                        <label class="form-label small fw-semibold">No. Seri Faktur Pajak (Opsional, khusus SJB Pajak / Nearby Pajak)</label>
                         <input type="text" name="faktur_number" class="form-control form-control-sm" value="{{ old('faktur_number', $order->faktur_number ?? '') }}" placeholder="Contoh: 04.0026.00.48098.8182">
                     </div>
                     <div class="mb-3">

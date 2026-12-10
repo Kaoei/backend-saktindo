@@ -1369,7 +1369,7 @@ class SalesFinanceController extends Controller
         $data = $request->validate([
             'tax_type' => [
                 'required',
-                'in:js,sjb_non_pajak,sjb_pajak',
+                'in:js,sjb_non_pajak,sjb_pajak,nearby,nearby_non_pajak,nearby_pajak',
             ],
 
             'invoice_date' => [
@@ -1452,8 +1452,16 @@ class SalesFinanceController extends Controller
                     $salesOrder
                 ) {
 
+                    $requestedTaxType = (string) $data['tax_type'];
+                    $isNearby = in_array($requestedTaxType, ['nearby', 'nearby_non_pajak', 'nearby_pajak'], true);
+                    $resolvedTaxType = match ($requestedTaxType) {
+                        'nearby_pajak' => 'sjb_pajak',
+                        'nearby', 'nearby_non_pajak' => 'sjb_non_pajak',
+                        default => $requestedTaxType,
+                    };
+
                     $taxAmount =
-                        $data['tax_type'] === 'sjb_pajak'
+                        $resolvedTaxType === 'sjb_pajak'
                             ? round((float) $salesOrder->subtotal * 0.11, 2)
                             : 0.0;
 
@@ -1462,23 +1470,22 @@ class SalesFinanceController extends Controller
                         2
                     );
 
-                    $isNearby = ($salesOrder->sales_type === 'nearby_store');
                     $manualFaktur = trim((string) ($data['faktur_number'] ?? $salesOrder->faktur_number ?? ''));
-                    $resolvedFaktur = $data['tax_type'] === 'sjb_pajak'
-                        ? ($manualFaktur !== '' ? $manualFaktur : $this->nextFakturNumber($data['tax_type'], $data['invoice_date']))
+                    $resolvedFaktur = $resolvedTaxType === 'sjb_pajak'
+                        ? ($manualFaktur !== '' ? $manualFaktur : $this->nextFakturNumber($resolvedTaxType, $data['invoice_date']))
                         : null;
 
                     $invoice = Invoice::query()->create([
                         'sales_order_id' => $salesOrder->id,
                         'invoice_number' =>
                             $this->nextInvoiceNumberByTaxType(
-                                $data['tax_type'],
+                                $resolvedTaxType,
                                 $data['invoice_date'],
                                 $isNearby
                             ),
                         'invoice_type' => 'normal',
                         'tax_type' =>
-                            $data['tax_type'],
+                            $resolvedTaxType,
                         'faktur_number' => $resolvedFaktur,
                         'invoice_date' =>
                             $data['invoice_date'],
@@ -1502,9 +1509,12 @@ class SalesFinanceController extends Controller
                         'grand_total' => $grandTotal,
                         'faktur_number' => $resolvedFaktur,
                     ];
-                    if (!$isNearby) {
-                        $soUpdateData['sales_type'] = $data['tax_type'] === 'js' ? 'js' : 'sjb';
-                        $soUpdateData['toko'] = $data['tax_type'] === 'js' ? 'js' : 'sjb';
+                    if ($isNearby) {
+                        $soUpdateData['sales_type'] = 'nearby_store';
+                        $soUpdateData['toko'] = 'nearby';
+                    } else {
+                        $soUpdateData['sales_type'] = $resolvedTaxType === 'js' ? 'js' : 'sjb';
+                        $soUpdateData['toko'] = $resolvedTaxType === 'js' ? 'js' : 'sjb';
                     }
                     $salesOrder->update($soUpdateData);
 

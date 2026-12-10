@@ -265,6 +265,75 @@ class BugsSaktindoRevisiTest extends TestCase
             ->assertSee('NEARBY NON PAJAK');
     }
 
+    public function test_generate_invoice_dropdown_includes_nearby_options_and_generates_tt_nearby_invoice(): void
+    {
+        $draftNonPajak = SalesOrder::create([
+            'customer_id' => $this->customer->id,
+            'customer_name' => $this->customer->nama_customer,
+            'customer_po_number' => 'PO-GEN-NEARBY-1',
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'js',
+            'order_status' => 'draft',
+            'stock_status' => 'available',
+            'subtotal' => 200000,
+            'tax_amount' => 0,
+            'grand_total' => 200000,
+        ]);
+
+        // Show page dropdown must display Nearby Non Pajak & Nearby Pajak choices
+        $this->actingAs($this->superAdmin)
+            ->get(route('sales-finance.show', $draftNonPajak))
+            ->assertOk()
+            ->assertSee('Nearby Non Pajak (TT Nearby)')
+            ->assertSee('Nearby Pajak (TT Nearby - PPN 11%)');
+
+        // Generate Nearby Non Pajak invoice -> TT-YYMMXXXX, sales_type=nearby_store, tax=0
+        $this->actingAs($this->superAdmin)
+            ->post(route('sales-finance.invoice.generate', $draftNonPajak), [
+                'tax_type' => 'nearby_non_pajak',
+                'invoice_date' => now()->toDateString(),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $draftNonPajak->refresh();
+        $inv1 = Invoice::findOrFail($draftNonPajak->invoice_id);
+        $this->assertEquals('nearby_store', $draftNonPajak->sales_type);
+        $this->assertStringStartsWith('TT-', $inv1->invoice_number);
+        $this->assertEquals('sjb_non_pajak', $inv1->tax_type);
+        $this->assertEquals(0.0, (float) $inv1->tax_amount);
+
+        // Generate Nearby Pajak invoice -> TT-YYMMXXXX, sales_type=nearby_store, tax=11%, faktur_number populated
+        $draftPajak = SalesOrder::create([
+            'customer_id' => $this->customer->id,
+            'customer_name' => $this->customer->nama_customer,
+            'customer_po_number' => 'PO-GEN-NEARBY-2',
+            'order_date' => now()->toDateString(),
+            'sales_type' => 'nearby_store',
+            'order_status' => 'draft',
+            'stock_status' => 'available',
+            'subtotal' => 100000,
+            'tax_amount' => 11000,
+            'grand_total' => 111000,
+        ]);
+
+        $this->actingAs($this->superAdmin)
+            ->post(route('sales-finance.invoice.generate', $draftPajak), [
+                'tax_type' => 'nearby_pajak',
+                'invoice_date' => now()->toDateString(),
+            ])
+            ->assertSessionHasNoErrors()
+            ->assertRedirect();
+
+        $draftPajak->refresh();
+        $inv2 = Invoice::findOrFail($draftPajak->invoice_id);
+        $this->assertEquals('nearby_store', $draftPajak->sales_type);
+        $this->assertStringStartsWith('TT-', $inv2->invoice_number);
+        $this->assertEquals('sjb_pajak', $inv2->tax_type);
+        $this->assertEquals(11000.0, (float) $inv2->tax_amount);
+        $this->assertNotEmpty($inv2->faktur_number);
+    }
+
     public function test_item5_and_item6_dashboard_due_ar_shows_customer_name_and_sidebar_shows_persediaan(): void
     {
         $so = SalesOrder::create([
