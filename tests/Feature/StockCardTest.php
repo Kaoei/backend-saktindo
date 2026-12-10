@@ -571,7 +571,7 @@ class StockCardTest extends TestCase
         $this->authenticateSuperAdmin();
 
         $supplier = Supplier::create(['name' => 'Supplier CHINT Test', 'status' => 'active']);
-        $rack = Rak::firstOrCreate(['rak_kode' => 'NEARBY'], ['location' => 'Gudang NEARBY', 'gudang' => 'NEARBY']);
+        $rack = Rak::firstOrCreate(['rak_kode' => 'NEARBY'], ['location' => 'Gudang NEARBY', 'gudang' => 'js']);
 
         $product = SupplierProduct::create([
             'supplier_id' => $supplier->id,
