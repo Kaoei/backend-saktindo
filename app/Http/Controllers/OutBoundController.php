@@ -15,7 +15,8 @@ class OutBoundController extends Controller
     public function index()
     {
         $outBounds = OutBound::with([
-            'warehouseTask',
+            'warehouseTask.salesOrder.creator',
+            'warehouseTask.invoice.salesOrders.creator',
             'gudangProduct.supplierProduct',
             'gudangProduct.rack'
         ])->latest()->get();
@@ -24,7 +25,9 @@ class OutBoundController extends Controller
 
         $taskOutbounds = WarehouseTask::with([
             'salesOrder.items',
+            'salesOrder.creator',
             'invoice.salesOrders.items',
+            'invoice.salesOrders.creator',
             'invoice.deliveryNote',
         ])
             ->whereIn('status', ['process', 'completed'])
@@ -148,6 +151,8 @@ class OutBoundController extends Controller
     public function print(OutBound $outBound)
     {
         $outBound->load([
+            'warehouseTask.salesOrder.creator',
+            'warehouseTask.invoice.salesOrders.creator',
             'warehouseTask.invoice.deliveryNote',
             'gudangProduct.supplierProduct',
             'gudangProduct.rack',

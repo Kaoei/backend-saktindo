@@ -63,12 +63,17 @@
             <td>: {{ $outBound->warehouseTask?->invoice?->invoice_number ?? '-' }}</td>
         </tr>
 
+        @php
+            $soCreatorName = $outBound->warehouseTask?->so_creator_name;
+            $picSalesName = $outBound->warehouseTask?->invoice?->deliveryNote?->pic_sales ?: $soCreatorName;
+        @endphp
+
         <tr>
             <td><strong>PIC Gudang</strong></td>
             <td>: {{ $outBound->warehouseTask?->assigned_to ?? '-' }}</td>
 
-            <td><strong>PIC Sales</strong></td>
-            <td>: {{ $outBound->warehouseTask?->invoice?->deliveryNote?->pic_sales ?? '-' }}</td>
+            <td><strong>Pembuat SO / PIC Sales</strong></td>
+            <td>: {{ $picSalesName ?: '-' }}</td>
         </tr>
 
         <tr>

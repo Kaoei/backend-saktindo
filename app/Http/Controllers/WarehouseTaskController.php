@@ -14,7 +14,12 @@ class WarehouseTaskController extends Controller
 {
     public function index()
     {
-        $warehouseTasks = WarehouseTask::with(['salesOrder.items', 'invoice.salesOrders.items'])
+        $warehouseTasks = WarehouseTask::with([
+            'salesOrder.items',
+            'salesOrder.creator',
+            'invoice.salesOrders.items',
+            'invoice.salesOrders.creator',
+        ])
             ->latest()
             ->get();
 
@@ -124,7 +129,12 @@ class WarehouseTaskController extends Controller
 
     public function edit(WarehouseTask $warehouseTask)
     {
-        $warehouseTask->load(['salesOrder.items', 'invoice.salesOrders.items']);
+        $warehouseTask->load([
+            'salesOrder.items',
+            'salesOrder.creator',
+            'invoice.salesOrders.items',
+            'invoice.salesOrders.creator',
+        ]);
         $salesOrders = SalesOrder::with('items')->latest()->get();
         $invoices = Invoice::latest()->get();
         $racks = \App\Models\Rak::orderBy('rak_kode')->get();
@@ -258,7 +268,11 @@ class WarehouseTaskController extends Controller
 
     public function print(WarehouseTask $warehouseTask)
     {
-        $warehouseTask->load(['salesOrder.items', 'invoice']);
+        $warehouseTask->load([
+            'salesOrder.items',
+            'salesOrder.creator',
+            'invoice.salesOrders.creator',
+        ]);
 
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView(
             'warehouse-task.print',

@@ -54,12 +54,14 @@
         <tr>
             <td><strong>Status</strong></td>
             <td>: {{ strtoupper($warehouseTask->status) }}</td>
-            <td><strong>Tipe Toko</strong></td>
-            <td>: {{ strtoupper($warehouseTask->toko ?: 'JS') }}</td>
+            <td><strong>Pembuat SO</strong></td>
+            <td>: {{ $warehouseTask->so_creator_name ?: '-' }}</td>
         </tr>
         <tr>
+            <td><strong>Tipe Toko</strong></td>
+            <td>: {{ strtoupper($warehouseTask->toko ?: 'JS') }}</td>
             <td><strong>Catatan</strong></td>
-            <td colspan="3">: {{ $warehouseTask->note ?: '-' }}</td>
+            <td>: {{ $warehouseTask->note ?: '-' }}</td>
         </tr>
     </table>
 
@@ -96,9 +98,14 @@
     <table class="signature-table">
         <tr>
             <td>
+                Pembuat SO
+                <br><br><br>
+                ( {{ $warehouseTask->so_creator_name ?: '____________________' }} )
+            </td>
+            <td>
                 Disiapkan Oleh
                 <br><br><br>
-                ( ____________________ )
+                ( {{ $warehouseTask->assigned_to ?: '____________________' }} )
             </td>
             <td>
                 Dicek Oleh Supervisor

@@ -201,6 +201,7 @@ class SalesFinanceController extends Controller
             $items = $data['items'];
 
             unset($data['items']);
+            $data['created_by'] = auth()->id();
 
             $order = SalesOrder::query()->create(
                 $this->calculateOrderTotals($data, $items)

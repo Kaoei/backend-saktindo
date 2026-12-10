@@ -52,7 +52,12 @@
                                 <tr>
                                     <td>{{ $outBound->id }}</td>
 
-                                    <td>{{ $outBound->warehouseTask->id ?? '-' }}</td>
+                                    <td>
+                                        <div>{{ $outBound->warehouseTask->id ?? '-' }}</div>
+                                        @if($outBound->warehouseTask?->so_creator_name)
+                                            <small class="text-muted d-block">Pembuat SO: <span class="fw-medium text-dark">{{ $outBound->warehouseTask->so_creator_name }}</span></small>
+                                        @endif
+                                    </td>
 
                                     <td>
                                         {{ $outBound->gudangProduct->supplierProduct->item_name ?? '-' }}
@@ -129,7 +134,7 @@
                                             <span class="badge bg-light text-primary border ms-1">+{{ $items->count() - 1 }} item</span>
                                         @endif
                                         <br>
-                                        <small class="text-muted">SO: {{ $task->sales_order_id ?? '-' }} | Inv: {{ $task->invoice->invoice_number ?? '-' }}</small>
+                                        <small class="text-muted">SO: {{ $task->sales_order_id ?? '-' }} | Inv: {{ $task->invoice->invoice_number ?? '-' }}@if($task->so_creator_name) | Pembuat SO: <strong class="text-dark">{{ $task->so_creator_name }}</strong>@endif</small>
                                     </td>
                                     <td>{{ $rackList ?: '-' }}</td>
                                     <td>{{ number_format((float) $totalQty, 0, ',', '.') }}</td>

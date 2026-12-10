@@ -120,7 +120,12 @@
                                         @endif
                                     </td>
 
-                                    <td>{{ $task->sales_order_id }}</td>
+                                    <td>
+                                        <div class="fw-semibold text-dark">{{ $task->sales_order_id ?: '-' }}</div>
+                                        @if($task->so_creator_name)
+                                            <small class="text-muted d-block">Pembuat SO: <span class="fw-medium text-dark">{{ $task->so_creator_name }}</span></small>
+                                        @endif
+                                    </td>
 
                                     <td>
                                         <span class="fw-semibold text-dark">

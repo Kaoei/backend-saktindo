@@ -21,6 +21,7 @@ class SalesOrder extends Model
 
     protected $fillable = [
         'customer_id',
+        'created_by',
         'invoice_id',
         'customer_name',
         'customer_po_number',
@@ -71,6 +72,11 @@ class SalesOrder extends Model
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Master_customer::class, 'customer_id');
+    }
+
+    public function creator(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 
     public function invoice(): BelongsTo

@@ -78,4 +78,21 @@ class WarehouseTask extends Model
 
         return collect();
     }
+
+    public function getSoCreatorNameAttribute(): ?string
+    {
+        if ($this->salesOrder && $this->salesOrder->creator) {
+            return $this->salesOrder->creator->name;
+        }
+
+        if ($this->invoice && $this->invoice->salesOrders) {
+            foreach ($this->invoice->salesOrders as $so) {
+                if ($so->creator) {
+                    return $so->creator->name;
+                }
+            }
+        }
+
+        return null;
+    }
 }

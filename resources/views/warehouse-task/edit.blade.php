@@ -112,14 +112,21 @@
                     </div>
 
                     <div class="row">
-                        <div class="col-md-6 mb-3">
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label">Pembuat SO</label>
+                            <input type="text"
+                                   class="form-control bg-light fw-semibold"
+                                   value="{{ $warehouseTask->so_creator_name ?: '-' }}"
+                                   readonly>
+                        </div>
+                        <div class="col-md-4 mb-3">
                             <label class="form-label">Tanggal Order / Invoice</label>
                             <input type="text"
                                    class="form-control bg-light"
                                    value="{{ $warehouseTask->salesOrder?->order_date ? $warehouseTask->salesOrder->order_date->format('d/m/Y') : ($warehouseTask->invoice?->invoice_date ? \Carbon\Carbon::parse($warehouseTask->invoice->invoice_date)->format('d/m/Y') : '-') }}"
                                    readonly>
                         </div>
-                        <div class="col-md-6 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label">Tanggal Dibuat Task</label>
                             <input type="text"
                                    class="form-control bg-light"
