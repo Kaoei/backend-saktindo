@@ -274,7 +274,7 @@ test('payment numbers are unified and sequential across Sales, Finance AR, Finan
         'paid_amount' => 0,
         'outstanding_amount' => 1000000,
         'payment_status' => 'unpaid',
-        'status' => 'approved',
+        'status' => 'received',
     ]);
 
     $this->actingAs($user)->post(route('finance.payment.store'), [
