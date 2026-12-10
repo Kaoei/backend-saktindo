@@ -428,7 +428,23 @@
                 </div>
                 <div class="mb-3">
                     <label class="form-label">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
-                    <input type="number" name="amount" id="modal-payment-amount" class="form-control" min="0.01" step="0.01" required>
+                    <input type="number" name="amount" id="modal-payment-amount" class="form-control" min="0" step="any" required>
+                </div>
+                <div class="card bg-light border p-2 mb-3">
+                    <div class="fw-semibold small text-dark mb-1">Penghapusan Selisih / Pembulatan (Opsional)</div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <select name="rounding_type" id="ar-modal-rounding-type" class="form-select form-select-sm">
+                                <option value="none">Tidak Ada Selisih</option>
+                                <option value="underpayment">Hapus Sisa Selisih (Write-off)</option>
+                                <option value="overpayment">Kelebihan Bayar</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <input type="number" name="rounding_amount" id="ar-modal-rounding-amount" class="form-control form-control-sm" min="0" step="any" value="0" placeholder="Nominal selisih">
+                        </div>
+                    </div>
+                    <small class="text-muted mt-1 d-block" style="font-size: 11px;">Contoh: jika sisa Rp 100,01 atau Rp 0,06, isi nominal selisih &amp; pilih <strong>Hapus Sisa Selisih</strong> agar status langsung Lunas.</small>
                 </div>
                 <div class="mb-3">
                     <label class="form-label">Catatan (Opsional)</label>
@@ -737,7 +753,9 @@
                 $('#modal-customer-name').val(customer);
                 $('#modal-due-date').val(dueDate);
                 $('#modal-invoice-outstanding').val('Rp ' + new Intl.NumberFormat('id-ID').format(outstanding));
-                $('#modal-payment-amount').val(outstanding).attr('max', outstanding);
+                $('#modal-payment-amount').val(outstanding).removeAttr('max');
+                $('#ar-modal-rounding-type').val('none');
+                $('#ar-modal-rounding-amount').val(0);
 
                 $('#ar-modal-payment-method').val('');
                 $('#ar-modal-receiving-account').val('');

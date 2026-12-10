@@ -84,6 +84,18 @@
                             <td>
                                 @if($po->status === 'received')
                                     <span class="badge bg-success">Received</span>
+                                    @php
+                                        $picNames = $po->inbounds
+                                            ->map(fn ($inb) => $inb->pic_display_name)
+                                            ->filter(fn ($n) => $n !== '-')
+                                            ->unique()
+                                            ->values();
+                                    @endphp
+                                    @if($picNames->isNotEmpty())
+                                        <div class="small text-muted mt-1" title="PIC Gudang penerima barang">
+                                            <i class="feather icon-user me-1"></i>{{ $picNames->implode(', ') }}
+                                        </div>
+                                    @endif
                                 @elseif($po->status === 'cancelled')
                                     <span class="badge bg-danger">Cancelled</span>
                                 @else

@@ -90,7 +90,7 @@
                     </div>
 
                     <div class="row mb-4">
-                        <div class="col-md-6 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label fw-semibold">
                                 Nomor Invoice (Input Manual)
                             </label>
@@ -102,7 +102,7 @@
                             <small class="text-muted">Nomor Invoice pengiriman dari supplier jika ada.</small>
                         </div>
 
-                        <div class="col-md-6 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label fw-semibold">
                                 Tanggal Masuk / Terima <span class="text-danger">*</span>
                             </label>
@@ -111,6 +111,18 @@
                                    class="form-control"
                                    value="{{ old('received_date', date('Y-m-d')) }}"
                                    required>
+                        </div>
+
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label fw-semibold">
+                                PIC Gudang (Penginput)
+                            </label>
+                            <input type="text"
+                                   name="pic_name"
+                                   class="form-control"
+                                   value="{{ old('pic_name', auth()->user()?->name ?? '') }}"
+                                   placeholder="Nama PIC Gudang penerima barang">
+                            <small class="text-muted">Otomatis terisi nama akun login, dapat disesuaikan jika perlu.</small>
                         </div>
                     </div>
 

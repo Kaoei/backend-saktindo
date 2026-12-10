@@ -123,7 +123,7 @@
                                class="form-control @error('amount') is-invalid @enderror"
                                value="{{ old('amount', $invoice->outstanding_amount) }}"
                                min="0"
-                               step="0.01">
+                               step="any">
                         @error('amount')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
@@ -138,9 +138,9 @@
                             <span class="fw-semibold small text-dark">
                                 <i class="feather icon-sliders me-1 text-primary"></i>Penghapusan Selisih / Pembulatan (Opsional)
                             </span>
-                            @if((float) $invoice->outstanding_amount > 0 && (float) $invoice->outstanding_amount <= 1000)
+                            @if((float) $invoice->outstanding_amount > 0 && (float) $invoice->outstanding_amount <= 50000)
                                 <button type="button" id="btn-writeoff-rounding" class="btn btn-xs btn-outline-warning fw-semibold">
-                                    Hapus Sisa Pembulatan (Rp {{ number_format($invoice->outstanding_amount, 2, ',', '.') }})
+                                    Hapus Sisa Selisih (Rp {{ number_format($invoice->outstanding_amount, 2, ',', '.') }})
                                 </button>
                             @endif
                         </div>
@@ -161,7 +161,7 @@
                                        class="form-control form-control-sm"
                                        value="{{ old('rounding_amount', 0) }}"
                                        min="0"
-                                       step="0.01"
+                                       step="any"
                                        placeholder="0.00">
                             </div>
                         </div>

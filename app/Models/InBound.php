@@ -28,6 +28,8 @@ protected $fillable = [
     'is_checked',
     'checked_at',
     'checked_by',
+    'created_by',
+    'pic_name',
     'notes',
 ]; 
 
@@ -62,6 +64,16 @@ public function getRemainingQtyAttribute()
 public function supplier()
 {
     return $this->belongsTo(Supplier::class);
+}
+
+public function creator()
+{
+    return $this->belongsTo(User::class, 'created_by');
+}
+
+public function getPicDisplayNameAttribute(): string
+{
+    return trim((string) ($this->pic_name ?: ($this->creator?->name ?: ''))) ?: '-';
 }
 
 public function supplierProduct()

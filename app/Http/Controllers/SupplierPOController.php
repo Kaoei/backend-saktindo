@@ -46,7 +46,7 @@ class SupplierPOController extends Controller
 
     public function index()
     {
-        $supplierPos = SupplierPO::with('supplier')->latest()->paginate(15);
+        $supplierPos = SupplierPO::with(['supplier', 'inbounds.creator'])->latest()->paginate(15);
         $canEditPo = self::userCanEdit(auth()->user());
         return view('supplier_po.index', compact('supplierPos', 'canEditPo'));
     }
@@ -185,7 +185,7 @@ class SupplierPOController extends Controller
 
     public function show(SupplierPO $supplierPo)
     {
-        $supplierPo->load(['supplier', 'items.supplierProduct']);
+        $supplierPo->load(['supplier', 'items.supplierProduct', 'inbounds.supplierProduct', 'inbounds.creator']);
         $canEditPo = self::userCanEdit(auth()->user());
         return view('supplier_po.show', compact('supplierPo', 'canEditPo'));
     }

@@ -232,6 +232,14 @@
             <td class="info-separator">:</td>
             <td class="info-right-value">{{ $inbound->invoice_number ?? '-' }}</td>
         </tr>
+        <tr>
+            <td class="info-label">PIC Gudang</td>
+            <td class="info-separator">:</td>
+            <td class="info-value">{{ $inbound->pic_display_name }}</td>
+            <td class="info-right-label">Diperiksa</td>
+            <td class="info-separator">:</td>
+            <td class="info-right-value">{{ $inbound->is_checked ? ('Sudah (' . ($inbound->checked_by ?: '-') . ')') : 'Belum' }}</td>
+        </tr>
     </table>
 
     {{-- ITEMS --}}

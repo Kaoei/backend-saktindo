@@ -766,8 +766,11 @@ class FinanceController extends Controller
                 return back()->withInput()->with('error', 'Jumlah pembayaran melebihi sisa piutang (Rp ' . number_format((float) $invoice->outstanding_amount, 2, ',', '.') . ').');
             }
         } else {
-            if ($amount < 0.01 && round((float) ($request->input('additional_discount') ?? 0), 2) <= 0) {
-                return back()->withInput()->with('error', 'Nominal pembayaran harus lebih dari 0.');
+            $apEffectiveSettlement = $roundingType === 'underpayment'
+                ? round($amount + $roundingAmount, 2)
+                : $amount;
+            if ($apEffectiveSettlement <= 0 && round((float) ($request->input('additional_discount') ?? 0), 2) <= 0) {
+                return back()->withInput()->with('error', 'Nominal pembayaran atau penghapusan selisih harus lebih dari 0.');
             }
             $po = SupplierPO::find($id);
             $extraDiscount = round((float) ($request->input('additional_discount') ?? 0), 2);
@@ -788,8 +791,11 @@ class FinanceController extends Controller
                 }
 
                 $netOutstandingAfterDiscount = max(0, round($currentOutstanding - $extraDiscount, 2));
-                if ($amount > ($netOutstandingAfterDiscount + 0.01)) {
-                    return back()->with('error', 'Jumlah pembayaran (Rp ' . number_format($amount, 0, ',', '.') . ') melebihi sisa hutang setelah diskon tambahan (Rp ' . number_format($netOutstandingAfterDiscount, 0, ',', '.') . ').');
+                $maxAllowedAp = $roundingType === 'overpayment'
+                    ? round($netOutstandingAfterDiscount + $roundingAmount, 2)
+                    : $netOutstandingAfterDiscount;
+                if ($apEffectiveSettlement > ($maxAllowedAp + 0.05)) {
+                    return back()->with('error', 'Jumlah pembayaran (Rp ' . number_format($apEffectiveSettlement, 2, ',', '.') . ') melebihi sisa hutang setelah diskon tambahan (Rp ' . number_format($netOutstandingAfterDiscount, 2, ',', '.') . ').');
                 }
             } else {
                 $purchase = SupplierPurchaseHistory::findOrFail($id);
@@ -881,9 +887,17 @@ class FinanceController extends Controller
                     $updatedAdditionalDiscount = round((float) ($lockedPo->additional_discount ?? 0) + $extraDiscount, 2);
                     $updatedTotalAmount = max(0, round((float) $lockedPo->total_amount - $extraDiscount, 2));
 
-                    $newPaid = round((float) ($lockedPo->paid_amount ?? 0) + $amount, 2);
+                    $apSettledDelta = $roundingType === 'underpayment'
+                        ? round($amount + $roundingAmount, 2)
+                        : min($amount, max(0, round($updatedTotalAmount - (float) ($lockedPo->paid_amount ?? 0), 2)));
+
+                    $newPaid = round(min($updatedTotalAmount, (float) ($lockedPo->paid_amount ?? 0) + $apSettledDelta), 2);
                     $newOutstanding = max(0, round($updatedTotalAmount - $newPaid, 2));
-                    $paymentStatus = $newOutstanding <= 0.01 ? 'paid' : 'partial';
+                    if ($newOutstanding <= 0.05) {
+                        $newOutstanding = 0.0;
+                        $newPaid = $updatedTotalAmount;
+                    }
+                    $paymentStatus = $newOutstanding <= 0 ? 'paid' : 'partial';
 
                     $lockedPo->update([
                         'additional_discount' => $updatedAdditionalDiscount,
@@ -899,6 +913,15 @@ class FinanceController extends Controller
                     if ($method === 'cheque') $method = 'giro';
                     if ($method === 'cash') $method = 'cash';
 
+                    $apNotes = trim((string) ($request->notes ?? ''));
+                    if ($roundingType === 'underpayment' && $roundingAmount > 0) {
+                        $tag = '[Penghapusan Selisih / Pembulatan Kekurangan: Rp ' . number_format($roundingAmount, 2, ',', '.') . ']';
+                        $apNotes = $apNotes !== '' ? ($apNotes . ' ' . $tag) : $tag;
+                    } elseif ($roundingType === 'overpayment' && $roundingAmount > 0) {
+                        $tag = '[Kelebihan Bayar / Pembulatan: Rp ' . number_format($roundingAmount, 2, ',', '.') . ']';
+                        $apNotes = $apNotes !== '' ? ($apNotes . ' ' . $tag) : $tag;
+                    }
+
                     $paymentData = [
                         'supplier_po_id' => $po->id,
                         'payment_number' => SupplierPoPayment::generatePaymentNumber(),
@@ -908,7 +931,7 @@ class FinanceController extends Controller
                         'bank_name' => $request->bank_name,
                         'bank_account_number' => $request->bank_account_number,
                         'reference_number' => $request->reference_number ?: $request->giro_number,
-                        'notes' => $request->notes,
+                        'notes' => $apNotes !== '' ? $apNotes : null,
                         'created_by' => auth()->id(),
                     ];
 

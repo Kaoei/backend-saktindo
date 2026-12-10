@@ -139,7 +139,14 @@
                                     $currentGudangStock = $inbound->supplierProduct ? $inbound->supplierProduct->gudangProducts->sum('qty') : 0;
                                 @endphp
                                 <tr>
-                                    <td><span class="font-monospace fw-bold">{{ $inbound->id }}</span></td>
+                                    <td>
+                                        <span class="font-monospace fw-bold">{{ $inbound->id }}</span>
+                                        @if($inbound->pic_display_name !== '-')
+                                            <div class="small text-muted mt-1" title="PIC Gudang (Penginput)">
+                                                <i class="feather icon-user me-1"></i>{{ $inbound->pic_display_name }}
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td>
                                         <span class="text-dark fw-semibold">
                                             <i class="feather icon-calendar me-1 text-muted"></i>{{ $inbound->received_date ? \Carbon\Carbon::parse($inbound->received_date)->format('d/m/Y') : '-' }}

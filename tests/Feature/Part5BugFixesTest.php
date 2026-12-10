@@ -196,4 +196,143 @@ class Part5BugFixesTest extends TestCase
         $resp->assertOk();
         $resp->assertSee('NEARBY');
     }
+
+    public function test_ap_payment_writeoff_settles_decimal_residual_like_100_009(): void
+    {
+        $finance = $this->makeUser(User::ROLE_FINANCE);
+        $supplier = Supplier::create(['id' => 'SUP-AP-RND', 'name' => 'Supplier Selisih']);
+        $po = \App\Models\SupplierPO::create([
+            'id' => 'SPO-RND-001',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/9901',
+            'order_date' => '2026-12-01',
+            'total_amount' => 1000100.01,
+            'paid_amount' => 1000000.00,
+            'outstanding_amount' => 100.01,
+            'payment_status' => 'partial',
+            'status' => 'received',
+        ]);
+
+        $resp = $this->actingAs($finance)->post(route('finance.payment.store'), [
+            'type' => 'ap',
+            'id' => $po->id,
+            'payment_date' => '2026-12-10',
+            'payment_method' => 'transfer',
+            'amount' => 0,
+            'rounding_type' => 'underpayment',
+            'rounding_amount' => 100.009,
+            'notes' => 'Hapus selisih 100,009',
+        ]);
+
+        $resp->assertRedirect();
+        $po->refresh();
+        $this->assertSame('paid', $po->payment_status);
+        $this->assertEquals(0.0, (float) $po->outstanding_amount);
+    }
+
+    public function test_inbound_saves_pic_gudang_and_displays_on_supplier_po_show(): void
+    {
+        $picGudang = User::factory()->create([
+            'name' => 'Budi PIC Gudang',
+            'role' => User::ROLE_GUDANG,
+        ]);
+        $supplier = Supplier::create(['id' => 'SUP-PIC-001', 'name' => 'Supplier PIC']);
+        $product = SupplierProduct::create([
+            'id' => 'SPR-PIC-001',
+            'supplier_id' => $supplier->id,
+            'item_name' => 'Kabel NYM 2x1.5',
+            'sku' => 'SKU-PIC-001',
+            'unit' => 'roll',
+            'status' => 'active',
+        ]);
+        $po = \App\Models\SupplierPO::create([
+            'id' => 'SPO-PIC-001',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/9902',
+            'order_date' => '2026-12-10',
+            'total_amount' => 500000,
+            'outstanding_amount' => 500000,
+            'payment_status' => 'unpaid',
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($picGudang)->post(route('inbound.store'), [
+            'supplier_id' => $supplier->id,
+            'supplier_po_id' => $po->id,
+            'received_date' => '2026-12-10',
+            'pic_name' => 'Budi PIC Gudang',
+            'items' => [
+                [
+                    'is_checked' => '1',
+                    'supplier_product_id' => $product->id,
+                    'qty_received' => 5,
+                    'qty_damaged' => 0,
+                    'qty_missing' => 0,
+                    'hpp' => 100000,
+                ],
+            ],
+        ])->assertRedirect(route('inbound.index'));
+
+        $this->assertDatabaseHas('in_bounds', [
+            'supplier_po_id' => $po->id,
+            'created_by' => $picGudang->id,
+            'pic_name' => 'Budi PIC Gudang',
+        ]);
+
+        $superAdmin = $this->makeUser(User::ROLE_SUPER_ADMIN);
+        $this->actingAs($superAdmin)
+            ->get(route('supplier-po.show', $po->id))
+            ->assertOk()
+            ->assertSee('Budi PIC Gudang')
+            ->assertSee('Riwayat Barang Masuk Gudang');
+    }
+
+    public function test_finance_report_shows_edit_buttons_only_for_super_admin(): void
+    {
+        $superAdmin = $this->makeUser(User::ROLE_SUPER_ADMIN);
+        $finance = $this->makeUser(User::ROLE_FINANCE);
+
+        $so = SalesOrder::create([
+            'id' => 'SO-REP-001',
+            'customer_name' => 'PT Laporan',
+            'customer_po_number' => 'PO-REP-001',
+            'order_date' => '2026-12-10',
+            'order_status' => 'invoiced',
+            'sales_type' => 'sjb',
+            'subtotal' => 100000,
+            'tax_amount' => 0,
+            'grand_total' => 100000,
+        ]);
+        $invoice = Invoice::create([
+            'sales_order_id' => $so->id,
+            'invoice_number' => 'C-2026-12-9910',
+            'invoice_type' => 'normal',
+            'tax_type' => 'sjb_non_pajak',
+            'invoice_date' => '2026-12-10',
+            'status' => 'paid',
+            'subtotal' => 100000,
+            'tax_amount' => 0,
+            'grand_total' => 100000,
+            'paid_amount' => 100000,
+            'outstanding_amount' => 0,
+        ]);
+        $pay = \App\Models\InvoicePayment::create([
+            'invoice_id' => $invoice->id,
+            'payment_number' => 'PAY-202612-9910',
+            'payment_date' => '2026-12-10',
+            'method' => 'cash',
+            'receiving_account' => 'sjb',
+            'amount' => 100000,
+        ]);
+
+        $this->actingAs($superAdmin)
+            ->get(route('finance.report'))
+            ->assertOk()
+            ->assertSee('editReportArPayment-' . $pay->id);
+
+        $this->actingAs($finance)
+            ->get(route('finance.report'))
+            ->assertOk()
+            ->assertDontSee('editReportArPayment-' . $pay->id);
+    }
 }

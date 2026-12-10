@@ -1412,7 +1412,22 @@
 
                 <div class="mb-3">
                     <label for="sf-modal-payment-amount" class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
-                    <input type="number" name="amount" id="sf-modal-payment-amount" class="form-control" min="0.01" step="0.01" required>
+                    <input type="number" name="amount" id="sf-modal-payment-amount" class="form-control" min="0" step="any" required>
+                </div>
+                <div class="card bg-light border p-2 mb-3">
+                    <div class="fw-semibold small text-dark mb-1">Penghapusan Selisih / Pembulatan (Opsional)</div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <select name="rounding_type" id="sf-modal-rounding-type" class="form-select form-select-sm">
+                                <option value="none">Tidak Ada Selisih</option>
+                                <option value="underpayment">Hapus Sisa Selisih (Write-off)</option>
+                                <option value="overpayment">Kelebihan Bayar</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <input type="number" name="rounding_amount" id="sf-modal-rounding-amount" class="form-control form-control-sm" min="0" step="any" value="0" placeholder="Nominal selisih">
+                        </div>
+                    </div>
                 </div>
 
                 <div class="mb-3">
@@ -1654,7 +1669,9 @@
             $('#sf-modal-invoice-number').text(number);
             $('#sf-modal-customer-name').text(customer);
             $('#sf-modal-outstanding-display').text(formatRupiah(outstanding));
-            $('#sf-modal-payment-amount').val(outstanding).attr('max', outstanding);
+            $('#sf-modal-payment-amount').val(outstanding).removeAttr('max');
+            $('#sf-modal-rounding-type').val('none');
+            $('#sf-modal-rounding-amount').val(0);
             $('#sf-modal-payment-method').val('');
             $('#sf-modal-receiving-account').val('');
             $('#sf-modal-reference').val('');

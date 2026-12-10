@@ -11,7 +11,21 @@
         'end_date' => $endDate ?? null,
         'payment_group' => $paymentGroup ?? null,
     ]);
+    $isSuperAdmin = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
 @endphp
+
+@if(session('status'))
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        {{ session('status') }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+@endif
+@if(session('error'))
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        {{ session('error') }}
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+@endif
 
 <div class="card border-0 shadow-sm mb-4">
     <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-end gap-3">
@@ -206,10 +220,19 @@
                                             <span class="text-muted">-</span>
                                         @endif
                                     </td>
-                                    <td class="text-center">
-                                        <a href="{{ route('finance.payments.receipt', $pay->id) }}" target="_blank" class="btn btn-sm btn-outline-dark">
+                                    <td class="text-center text-nowrap">
+                                        <a href="{{ route('finance.payments.receipt', $pay->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Cetak Kwitansi">
                                             <i class="feather icon-printer"></i>
                                         </a>
+                                        @if($isSuperAdmin && $pay->invoice_id)
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-warning ms-1"
+                                                    data-bs-toggle="modal"
+                                                    data-bs-target="#editReportArPayment-{{ $pay->id }}"
+                                                    title="Edit Pelunasan Piutang (Super Admin)">
+                                                <i class="feather icon-edit-2"></i>
+                                            </button>
+                                        @endif
                                     </td>
                                 </tr>
                             @empty
@@ -254,11 +277,20 @@
                                     <td>{{ ucfirst(str_replace('_', ' ', (string) ($pay->payment_method ?? '-'))) }}</td>
                                     <td>{{ $pay->reference_number ?: '-' }}</td>
                                     <td class="text-end fw-bold text-danger">Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</td>
-                                    <td class="text-center">
+                                    <td class="text-center text-nowrap">
                                         @if($pay->supplier_po_id)
-                                            <a href="{{ route('finance.ap.receipt', $pay->supplier_po_id) }}" target="_blank" class="btn btn-sm btn-outline-dark">
+                                            <a href="{{ route('finance.ap.receipt', $pay->supplier_po_id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Cetak Bukti">
                                                 <i class="feather icon-printer"></i>
                                             </a>
+                                            @if($isSuperAdmin)
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-warning ms-1"
+                                                        data-bs-toggle="modal"
+                                                        data-bs-target="#editReportApPayment-{{ $pay->id }}"
+                                                        title="Edit Pelunasan Hutang (Super Admin)">
+                                                    <i class="feather icon-edit-2"></i>
+                                                </button>
+                                            @endif
                                         @else
                                             -
                                         @endif
@@ -274,4 +306,117 @@
         </div>
     </div>
 </div>
+
+@if($isSuperAdmin)
+    @foreach($arPayments ?? [] as $pay)
+        @if($pay->invoice_id)
+            <div class="modal fade" id="editReportArPayment-{{ $pay->id }}" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog">
+                    <form action="{{ route('finance.ar.payments.update', [$pay->invoice_id, $pay->id]) }}" method="POST" class="modal-content">
+                        @csrf
+                        @method('PUT')
+                        <div class="modal-header">
+                            <h6 class="modal-title fw-bold">Edit Pelunasan Piutang {{ $pay->payment_number ?: '#' . $pay->id }}</h6>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Tanggal Bayar</label>
+                                <input type="date" name="payment_date" class="form-control form-control-sm" value="{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('Y-m-d') : date('Y-m-d') }}" required>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Nominal (Rp)</label>
+                                <input type="number" name="amount" step="any" min="0.01" class="form-control form-control-sm" value="{{ (float) $pay->amount }}" required>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Metode</label>
+                                <select name="method" class="form-select form-select-sm" required>
+                                    <option value="cash" @selected($pay->method === 'cash')>Cash</option>
+                                    <option value="transfer" @selected(in_array($pay->method, ['transfer', 'transfer_bank', 'bank_transfer'], true))>Transfer Bank</option>
+                                    <option value="qris" @selected($pay->method === 'qris')>QRIS</option>
+                                    <option value="giro" @selected(in_array($pay->method, ['giro', 'cheque'], true))>Giro / Cek</option>
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Kas / Rekening Penerimaan</label>
+                                <select name="receiving_account" class="form-select form-select-sm" required>
+                                    <option value="js" @selected($pay->receiving_account === 'js')>Kas / Tunai JS</option>
+                                    <option value="sjb" @selected($pay->receiving_account === 'sjb')>Kas / Tunai SJB</option>
+                                    <option value="bca_sjb" @selected($pay->receiving_account === 'bca_sjb')>BCA SJB</option>
+                                    <option value="mandiri_sjb" @selected($pay->receiving_account === 'mandiri_sjb')>Mandiri SJB</option>
+                                    <option value="bca_js" @selected($pay->receiving_account === 'bca_js')>BCA JS</option>
+                                    <option value="mandiri_js" @selected($pay->receiving_account === 'mandiri_js')>Mandiri JS</option>
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">No. Referensi</label>
+                                <input type="text" name="reference_number" class="form-control form-control-sm" value="{{ $pay->reference_number }}">
+                            </div>
+                            <div class="mb-0">
+                                <label class="form-label small fw-semibold">Catatan</label>
+                                <textarea name="notes" rows="2" class="form-control form-control-sm">{{ $pay->notes }}</textarea>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Batal</button>
+                            <button type="submit" class="btn btn-sm btn-warning fw-semibold">Simpan Perubahan</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endif
+    @endforeach
+
+    @foreach($apPayments ?? [] as $pay)
+        @if($pay->supplier_po_id)
+            <div class="modal fade" id="editReportApPayment-{{ $pay->id }}" tabindex="-1" aria-hidden="true">
+                <div class="modal-dialog">
+                    <form action="{{ route('finance.ap.payments.update', [$pay->supplier_po_id, $pay->id]) }}" method="POST" class="modal-content">
+                        @csrf
+                        @method('PUT')
+                        <div class="modal-header">
+                            <h6 class="modal-title fw-bold">Edit Pelunasan Hutang {{ $pay->payment_number ?: '#' . $pay->id }}</h6>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                        </div>
+                        <div class="modal-body">
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Tanggal Bayar</label>
+                                <input type="date" name="payment_date" class="form-control form-control-sm" value="{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('Y-m-d') : date('Y-m-d') }}" required>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Nominal (Rp)</label>
+                                <input type="number" name="amount" step="any" min="0.01" class="form-control form-control-sm" value="{{ (float) $pay->amount }}" required>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Metode</label>
+                                <select name="payment_method" class="form-select form-select-sm" required>
+                                    <option value="cash" @selected($pay->payment_method === 'cash')>Cash</option>
+                                    <option value="transfer" @selected(in_array($pay->payment_method, ['transfer', 'transfer_bank', 'bank_transfer'], true))>Transfer Bank</option>
+                                    <option value="qris" @selected($pay->payment_method === 'qris')>QRIS</option>
+                                    <option value="cheque" @selected(in_array($pay->payment_method, ['giro', 'cheque'], true))>Giro / Cek</option>
+                                </select>
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">Bank / Rekening Pengirim</label>
+                                <input type="text" name="bank_name" class="form-control form-control-sm" value="{{ $pay->bank_name }}">
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label small fw-semibold">No. Referensi</label>
+                                <input type="text" name="reference_number" class="form-control form-control-sm" value="{{ $pay->reference_number }}">
+                            </div>
+                            <div class="mb-0">
+                                <label class="form-label small fw-semibold">Catatan</label>
+                                <textarea name="notes" rows="2" class="form-control form-control-sm">{{ $pay->notes }}</textarea>
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">Batal</button>
+                            <button type="submit" class="btn btn-sm btn-warning fw-semibold">Simpan Perubahan</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        @endif
+    @endforeach
+@endif
 @endsection

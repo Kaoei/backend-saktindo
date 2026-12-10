@@ -18,7 +18,7 @@ class InBoundController extends Controller
     {
         $showSaldoAwal = $request->boolean('show_saldo_awal', false);
 
-        $query = InBound::with(['supplier', 'supplierProduct.gudangProducts.rack', 'supplierPo'])
+        $query = InBound::with(['supplier', 'supplierProduct.gudangProducts.rack', 'supplierPo', 'creator'])
             ->orderBy('received_date', 'desc')
             ->orderBy('created_at', 'desc')
             ->orderBy('id', 'desc');
@@ -65,6 +65,7 @@ class InBoundController extends Controller
                 'supplier_po_id' => 'nullable|exists:supplier_pos,id',
                 'invoice_number' => 'nullable|string|max:255',
                 'received_date' => 'required|date',
+                'pic_name' => 'nullable|string|max:150',
                 'direct_rack_id' => 'nullable|exists:raks,rak_kode',
                 'items' => 'required|array|min:1',
                 'items.*.supplier_product_id' => 'required|exists:supplier_products,id',
@@ -103,6 +104,8 @@ class InBoundController extends Controller
                         'invoice_number' => $request->invoice_number,
                         'received_date' => $request->received_date,
                         'status' => 'pending',
+                        'created_by' => auth()->id(),
+                        'pic_name' => trim((string) $request->input('pic_name', '')) ?: (auth()->user()?->name ?? null),
                         'notes' => $item['notes'] ?? null,
                     ]);
 
@@ -134,6 +137,7 @@ class InBoundController extends Controller
             'supplier_po_id' => 'nullable|exists:supplier_pos,id',
             'invoice_number' => 'nullable|string|max:255',
             'received_date' => 'required|date',
+            'pic_name' => 'nullable|string|max:150',
             'rack_id' => 'nullable|exists:raks,rak_kode',
             'notes' => 'nullable|string',
         ]);
@@ -151,6 +155,8 @@ class InBoundController extends Controller
                 'invoice_number' => $request->invoice_number,
                 'received_date' => $request->received_date,
                 'status' => 'pending',
+                'created_by' => auth()->id(),
+                'pic_name' => trim((string) $request->input('pic_name', '')) ?: (auth()->user()?->name ?? null),
                 'notes' => $request->notes,
             ]);
 

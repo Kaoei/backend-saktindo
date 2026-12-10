@@ -389,8 +389,24 @@
                 </div>
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
-                    <input type="number" name="amount" id="detail-ap-payment-amount" class="form-control" min="0.01" max="{{ $supplierPo->effective_outstanding_amount }}" step="0.01" value="{{ $supplierPo->effective_outstanding_amount }}" required>
+                    <input type="number" name="amount" id="detail-ap-payment-amount" class="form-control" min="0" step="any" value="{{ $supplierPo->effective_outstanding_amount }}" required>
                     <small class="text-muted">Nominal default terisi sisa hutang. Dapat diubah jika membayar sebagian.</small>
+                </div>
+                <div class="card bg-light border p-2 mb-3">
+                    <div class="fw-semibold small text-dark mb-1">Penghapusan Selisih / Pembulatan (Opsional)</div>
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <select name="rounding_type" class="form-select form-select-sm">
+                                <option value="none">Tidak Ada Selisih</option>
+                                <option value="underpayment">Hapus Sisa Selisih (Write-off)</option>
+                                <option value="overpayment">Kelebihan Bayar</option>
+                            </select>
+                        </div>
+                        <div class="col-6">
+                            <input type="number" name="rounding_amount" class="form-control form-control-sm" min="0" step="any" value="0" placeholder="Nominal selisih">
+                        </div>
+                    </div>
+                    <small class="text-muted mt-1 d-block" style="font-size: 11px;">Gunakan <strong>Hapus Sisa Selisih</strong> jika terdapat sisa koma/pembulatan agar tagihan langsung Lunas.</small>
                 </div>
                 <div class="mb-3">
                     <label class="form-label fw-semibold">Tanggal Pembayaran <span class="text-danger">*</span></label>

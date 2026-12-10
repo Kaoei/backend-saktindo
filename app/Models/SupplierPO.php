@@ -89,6 +89,11 @@ class SupplierPO extends Model
         return $this->hasMany(SupplierPOItem::class, 'supplier_po_id', 'id');
     }
 
+    public function inbounds(): HasMany
+    {
+        return $this->hasMany(InBound::class, 'supplier_po_id', 'id');
+    }
+
     public function payments(): HasMany
     {
         return $this->hasMany(SupplierPoPayment::class, 'supplier_po_id', 'id');
