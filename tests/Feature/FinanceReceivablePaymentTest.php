@@ -191,6 +191,12 @@ test('payment numbers are unified and sequential across Sales, Finance AR, Finan
         'outstanding_amount' => 200000,
         'status' => 'outstanding',
     ]);
+    \App\Models\WarehouseTask::create([
+        'id' => 'WTASK-UNIF-001',
+        'sales_order_id' => 'SO-UNIF-001',
+        'invoice_id' => $inv1->id,
+        'status' => 'completed',
+    ]);
     $inv2 = Invoice::create([
         'id' => 'INV-UNIF-002',
         'invoice_number' => 'J-2026-12-9002',
