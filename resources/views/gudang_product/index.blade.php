@@ -668,10 +668,11 @@
                     <div class="row g-2">
                         <div class="col-md-5 mb-3">
                             <label class="form-label fw-semibold">Gudang Tujuan <span class="text-danger">*</span></label>
-                            <select name="target_gudang_type" id="split_target_gudang" class="form-select" required>
+                            <select name="target_gudang_type" id="split_target_gudang" class="form-select no-select2" required>
                                 <option value="JS">Gudang JS</option>
                                 <option value="SJB">Gudang SJB</option>
                                 <option value="RK">Gudang RK</option>
+                                <option value="NEARBY">Gudang NEARBY</option>
                             </select>
                         </div>
                         <div class="col-md-7 mb-3">
@@ -680,10 +681,11 @@
                                 <option value="">-- Pilih Rak Tujuan --</option>
                                 @foreach($racks ?? [] as $rack)
                                     <option value="{{ $rack->rak_kode }}" data-gudang="{{ strtoupper($rack->gudang ?? '') }}">
-                                        {{ $rack->rak_kode }} - {{ $rack->location }}
+                                        {{ $rack->rak_kode }} - {{ $rack->location }} [{{ strtoupper($rack->gudang ?? '-') }}]
                                     </option>
                                 @endforeach
                             </select>
+                            <small class="text-muted" id="split_rack_count_hint">Menampilkan rak sesuai Gudang Tujuan yang dipilih.</small>
                         </div>
                     </div>
                 </div>
@@ -756,32 +758,82 @@ $(function () {
     });
 
     // Modal Split / Pindah Rak
+    let splitCurrentRackCode = '';
+
+    function populateSplitTargetRacks(selectedGudang) {
+        const targetGudang = String(selectedGudang || '').toUpperCase().trim();
+        const $rackSelect = $('#split_target_rack');
+        const prevVal = $rackSelect.val();
+
+        if ($rackSelect.hasClass('select2-hidden-accessible')) {
+            $rackSelect.select2('destroy');
+        }
+
+        $rackSelect.empty().append('<option value="">-- Pilih Rak Tujuan --</option>');
+
+        let matchedCount = 0;
+        racksData.forEach(function (rack) {
+            const rackGudang = String(rack.gudang || '').toUpperCase().trim();
+            if (targetGudang && rackGudang !== targetGudang) {
+                return;
+            }
+            const code = String(rack.rak_kode || '');
+            const loc = rack.location ? (' - ' + rack.location) : '';
+            const disabledAttr = (splitCurrentRackCode && code === splitCurrentRackCode) ? 'disabled' : '';
+            const $opt = $('<option>', {
+                value: code,
+                text: code + loc + ' [' + (rackGudang || '-') + ']',
+                disabled: !!disabledAttr
+            }).attr('data-gudang', rackGudang);
+            $rackSelect.append($opt);
+            matchedCount++;
+        });
+
+        if (prevVal && $rackSelect.find('option[value="' + prevVal.replace(/"/g, '\\"') + '"]:not(:disabled)').length > 0) {
+            $rackSelect.val(prevVal);
+        } else {
+            $rackSelect.val('');
+        }
+
+        $('#split_rack_count_hint').text(
+            matchedCount > 0
+                ? 'Tersedia ' + matchedCount + ' rak di Gudang ' + (targetGudang || 'Semua') + '.'
+                : 'Belum ada rak terdaftar pada Gudang ' + targetGudang + '.'
+        );
+
+        if ($.fn.select2) {
+            $rackSelect.select2({
+                theme: 'bootstrap-5',
+                width: '100%',
+                dropdownParent: $('#splitRackModal'),
+                placeholder: '-- Pilih Rak Tujuan --'
+            });
+        }
+    }
+
     $(document).on('click', '.btn-split-rack', function () {
         const id = $(this).data('id');
         const itemName = $(this).data('item-name');
         const sku = $(this).data('sku');
-        const currentRack = $(this).data('current-rack');
-        const currentGudang = $(this).data('current-gudang') || 'JS';
+        const currentRack = String($(this).data('current-rack') || '').trim();
+        const currentGudang = String($(this).data('current-gudang') || 'JS').toUpperCase().trim();
         const currentQty = parseInt($(this).data('current-qty')) || 0;
+
+        splitCurrentRackCode = (currentRack === '-' ? '' : currentRack);
 
         $('#split_source_id').val(id);
         $('#split_item_name').text(itemName);
         $('#split_sku').text('SKU: ' + sku);
-        $('#split_current_rack').text(currentRack);
+        $('#split_current_rack').text(currentRack || '-');
         $('#split_current_gudang').text('Gudang ' + currentGudang);
         $('#split_current_qty').text(currentQty + ' pcs');
         $('#split_qty').attr('max', currentQty).val('');
-        $('#split_target_rack').val('');
-        $('#split_target_gudang').val(currentGudang);
 
-        // Filter out current rack from target selection
-        $('#split_target_rack option').each(function() {
-            if ($(this).val() === currentRack) {
-                $(this).prop('disabled', true);
-            } else {
-                $(this).prop('disabled', false);
-            }
-        });
+        if ($('#split_target_gudang option[value="' + currentGudang + '"]').length === 0) {
+            $('#split_target_gudang').append($('<option>', { value: currentGudang, text: 'Gudang ' + currentGudang }));
+        }
+        $('#split_target_gudang').val(currentGudang);
+        populateSplitTargetRacks(currentGudang);
 
         const el = document.getElementById('splitRackModal');
         if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
@@ -792,10 +844,15 @@ $(function () {
         }
     });
 
+    // Filter Rak Tujuan saat Gudang Tujuan diganti (JS / SJB / RK / NEARBY)
+    $('#split_target_gudang').on('change', function() {
+        populateSplitTargetRacks($(this).val());
+    });
+
     // Match gudang on target rack change
     $('#split_target_rack').on('change', function() {
-        const selectedGudang = $(this).find('option:selected').attr('data-gudang');
-        if (selectedGudang && (selectedGudang === 'JS' || selectedGudang === 'SJB')) {
+        const selectedGudang = String($(this).find('option:selected').attr('data-gudang') || '').toUpperCase().trim();
+        if (selectedGudang && $('#split_target_gudang option[value="' + selectedGudang + '"]').length > 0) {
             $('#split_target_gudang').val(selectedGudang);
         }
     });

@@ -536,8 +536,8 @@ class GudangProductController extends Controller
                 ]);
             }
 
-            $targetGudangType = $request->target_gudang_type;
-            if (!$targetGudangType) {
+            $targetGudangType = strtoupper(trim((string) ($request->target_gudang_type ?? '')));
+            if ($targetGudangType === '') {
                 $targetRack = Rak::where('rak_kode', $request->target_rack_id)->first();
                 $targetGudangType = strtoupper($targetRack->gudang ?? $sourceProduct->gudang_type ?? 'JS');
             }
@@ -545,6 +545,7 @@ class GudangProductController extends Controller
             // 1. Check if product already exists on target rack
             $targetProduct = GudangProduct::where('supplier_product_id', $sourceProduct->supplier_product_id)
                 ->where('rack_id', $request->target_rack_id)
+                ->lockForUpdate()
                 ->first();
 
             if ($targetProduct) {
@@ -554,7 +555,7 @@ class GudangProductController extends Controller
                 ]);
             } else {
                 $sku = $sourceProduct->supplierProduct->sku ?? null;
-                GudangProduct::create([
+                $targetProduct = GudangProduct::create([
                     'id' => GudangProduct::generateId($sku),
                     'supplier_product_id' => $sourceProduct->supplier_product_id,
                     'rack_id' => $request->target_rack_id,
