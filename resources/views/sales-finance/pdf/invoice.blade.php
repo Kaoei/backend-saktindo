@@ -580,8 +580,8 @@
             <tr>
                 <td style="width: 42%;">
                     @if(!empty($logoBase64))
-                        <div style="margin-bottom: 2px;">
-                            <img src="{{ $logoBase64 }}" style="max-height: 26px; max-width: 170px; object-fit: contain;">
+                        <div style="margin-bottom: 4px;">
+                            <img src="{{ $logoBase64 }}" style="height: auto; width: auto; max-height: 46px; max-width: 280px; object-fit: contain; display: block;">
                         </div>
                     @endif
                     <div class="company-name">{{ $companyName }}</div>
