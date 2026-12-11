@@ -48,11 +48,16 @@
                             @foreach($inbounds as $inbound)
                                 @php
                                     $existingRacks = [];
+                                    $rackQtyMap = [];
                                     if ($inbound->supplierProduct && $inbound->supplierProduct->gudangProducts) {
                                         foreach ($inbound->supplierProduct->gudangProducts as $gp) {
-                                            if ($gp->qty > 0) {
-                                                $existingRacks[] = ($gp->rack->rak_kode ?? $gp->rack_id ?? '-') . ' (' . $gp->qty . ' pcs)';
+                                            $rakCode = (string) ($gp->rack->rak_kode ?? $gp->rack_id ?? '');
+                                            if ($rakCode !== '' && (int) $gp->qty > 0) {
+                                                $rackQtyMap[$rakCode] = ($rackQtyMap[$rakCode] ?? 0) + (int) $gp->qty;
                                             }
+                                        }
+                                        foreach ($rackQtyMap as $rCode => $rQty) {
+                                            $existingRacks[] = $rCode . ' (' . $rQty . ' pcs)';
                                         }
                                     }
                                     $existingRacksStr = count($existingRacks) > 0 ? implode(', ', $existingRacks) : 'Belum ada di rak';
@@ -75,8 +80,9 @@
                                     data-po="{{ $poNum }}"
                                     data-manual="{{ $manualNum }}"
                                     data-existing-racks="{{ $existingRacksStr }}"
+                                    data-rack-qty-map='@json($rackQtyMap)'
                                     {{ old('in_bound_id', $selectedInbound) == $inbound->id ? 'selected' : '' }}>
-                                    {{ $inbound->id }} [Tgl: {{ $formattedDate }} | PO: {{ $poNum }}{{ $manualNum !== '-' ? ' | No: ' . $manualNum : '' }}] - {{ $inbound->supplierProduct->item_name ?? '-' }} ({{ $qtyLabel }})
+                                    {{ $inbound->id }} [Tgl: {{ $formattedDate }} | PO: {{ $poNum }}{{ $manualNum !== '-' ? ' | No: ' . $manualNum : '' }}] - {{ $inbound->supplierProduct->item_name ?? '-' }} ({{ $qtyLabel }} | Rak: {{ $existingRacksStr }})
                                 </option>
                             @endforeach
                         </select>
@@ -205,6 +211,7 @@ $(document).ready(function() {
 
     let rowIndex = 0;
     let currentTotalQty = 0;
+    let currentRackQtyMap = {};
 
     function buildRackOptions(selectedGudang = '', selectedRack = '') {
         let html = '<option value="">-- Pilih Rak --</option>';
@@ -213,9 +220,11 @@ $(document).ready(function() {
             const isSelected = (selectedRack && String(r.rak_kode) === String(selectedRack)) ? 'selected' : '';
             const locationText = r.location ? ` - ${r.location}` : '';
             const gudangBadge = gudangLabel ? ` [${gudangLabel}]` : '';
+            const currentQtyOnRack = currentRackQtyMap[String(r.rak_kode)] || 0;
+            const qtyInfo = currentQtyOnRack > 0 ? ` • Stok: ${currentQtyOnRack} pcs` : ' • Stok: 0 pcs';
             
             html += `<option value="${r.rak_kode}" data-gudang="${gudangLabel}" ${isSelected}>
-                ${r.rak_kode}${gudangBadge}${locationText}
+                ${r.rak_kode}${gudangBadge}${locationText}${qtyInfo}
             </option>`;
         });
         return html;
@@ -324,9 +333,16 @@ $(document).ready(function() {
         if (!val) {
             $inboundInfoCard.slideUp(200);
             currentTotalQty = 0;
+            currentRackQtyMap = {};
             $allocationBody.empty();
             recalculateAllocations();
             return;
+        }
+
+        try {
+            currentRackQtyMap = JSON.parse($selected.attr('data-rack-qty-map') || '{}') || {};
+        } catch (e) {
+            currentRackQtyMap = {};
         }
 
         const itemName = $selected.attr('data-item-name') || '-';
