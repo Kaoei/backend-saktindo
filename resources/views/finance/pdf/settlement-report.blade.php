@@ -127,9 +127,26 @@
             color: #64748b;
             text-align: right;
         }
+        .watermark-copy {
+            position: fixed;
+            top: 40%;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            font-size: 96px;
+            font-weight: bold;
+            letter-spacing: 18px;
+            color: #94a3b8;
+            opacity: 0.22;
+            transform: rotate(-35deg);
+            z-index: -1000;
+        }
     </style>
 </head>
 <body>
+@if(($type ?? 'all') === 'ap')
+    <div class="watermark-copy">COPY</div>
+@endif
 @php
     $titleText = match ($type ?? 'all') {
         'ar' => 'Laporan Pelunasan Piutang (AR)',

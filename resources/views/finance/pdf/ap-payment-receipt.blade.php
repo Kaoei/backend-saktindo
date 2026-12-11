@@ -84,9 +84,24 @@
             color: #64748b;
             text-align: right;
         }
+        .watermark-copy {
+            position: fixed;
+            top: 40%;
+            left: 0;
+            width: 100%;
+            text-align: center;
+            font-size: 96px;
+            font-weight: bold;
+            letter-spacing: 18px;
+            color: #94a3b8;
+            opacity: 0.22;
+            transform: rotate(-35deg);
+            z-index: -1000;
+        }
     </style>
 </head>
 <body>
+<div class="watermark-copy">COPY</div>
 @php
     $paidAmount = (float) ($supplierPo->paid_amount ?? 0);
     $totalAmount = (float) ($supplierPo->total_amount ?? 0);
