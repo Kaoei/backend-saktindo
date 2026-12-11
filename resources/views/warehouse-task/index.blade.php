@@ -346,6 +346,7 @@
 $(function () {
     $('#warehouse-task-table').DataTable({
         pageLength: 25,
+        order: [], // Pertahankan urutan dari server (task paling baru ke paling lama)
         language: {
             emptyTable: 'Belum ada data warehouse task.'
         },

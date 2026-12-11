@@ -41,7 +41,7 @@ class WarehouseTaskController extends Controller
             $query->whereDate('created_at', '<=', $request->date_to);
         }
 
-        $warehouseTasks = $query->latest()->get();
+        $warehouseTasks = $query->orderByDesc('created_at')->orderByDesc('id')->get();
 
         $totalTask = $warehouseTasks->count();
         $waitingTask = $warehouseTasks->where('status', 'waiting')->count();
