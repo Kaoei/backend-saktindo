@@ -79,6 +79,7 @@
                     <select name="status" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
                         <option value="">Aktif (Belum &amp; Lunas)</option>
                         <option value="outstanding" @selected(request('status') === 'outstanding')>Outstanding</option>
+                        <option value="partial" @selected(request('status') === 'partial')>Sebagian (Partial)</option>
                         <option value="paid" @selected(request('status') === 'paid')>Lunas</option>
                         <option value="cancelled" @selected(request('status') === 'cancelled')>Dibatalkan / Dialihkan</option>
                     </select>
@@ -196,6 +197,8 @@
                                     <td>
                                         @if($invoice->status === 'paid')
                                             <span class="badge bg-success">Lunas</span>
+                                        @elseif($invoice->status === 'partial')
+                                            <span class="badge bg-info text-dark">Sebagian</span>
                                         @elseif($invoice->status === 'outstanding')
                                             <span class="badge bg-warning text-dark">Outstanding</span>
                                         @else
@@ -232,18 +235,14 @@
                                             @endif
                                             @if($invoice->status !== 'paid' && $invoice->status !== 'cancelled' && $invoice->outstanding_amount > 0)
                                                 @if($canConfirm)
-                                                    <button type="button" class="btn btn-sm btn-success btn-pay text-white" 
-                                                            data-id="{{ $invoice->id }}" 
-                                                            data-number="{{ $invoice->invoice_number }}" 
+                                                    <button type="button" class="btn btn-sm btn-success btn-pay text-white"
+                                                            data-id="{{ $invoice->id }}"
+                                                            data-number="{{ $invoice->invoice_number }}"
                                                             data-customer="{{ $invoice->salesOrder->customer_name ?? '-' }}"
                                                             data-tax-type="{{ $invoice->tax_type }}"
                                                             data-due-date="{{ $invoice->due_date ? \Carbon\Carbon::parse($invoice->due_date)->format('d/m/Y') : '-' }}"
                                                             data-outstanding="{{ $invoice->outstanding_amount }}"
-                                                            data-action="{{ route('finance.payment.store', $invoice->id) }}"
-                                                            data-toggle="modal"
-                                                            data-target="#paymentModal"
-                                                            data-bs-toggle="modal" 
-                                                            data-bs-target="#paymentModal">
+                                                            data-action="{{ route('finance.payment.store', $invoice->id) }}">
                                                         Konfirmasi Pelunasan
                                                     </button>
                                                 @endif
@@ -636,8 +635,9 @@
         $(function () {
             if ($('#ar-table').length) {
                 $('#ar-table').DataTable({
-                    pageLength: 10,
-                    order: [[4, 'desc']],
+                    paging: false,
+                    info: false,
+                    order: [],
                     language: { emptyTable: 'Tidak ada data piutang ditemukan.' },
                     columnDefs: [
                         { orderable: false, searchable: false, targets: [0, 10] }
@@ -727,7 +727,7 @@
 
                 // Bantu otomatis arahkan ke Kas JS/SJB jika memilih Cash & belum memilih rekening
                 if (method === 'cash' && !$('#ar-modal-receiving-account').val()) {
-                    $('#ar-modal-receiving-account').val(activeModalTaxType === 'js' ? 'js' : 'sjb');
+                    $('#ar-modal-receiving-account').val(activeModalTaxType === 'js' ? 'js' : 'sjb').trigger('change');
                 }
             }
 
@@ -754,18 +754,19 @@
                 $('#modal-due-date').val(dueDate);
                 $('#modal-invoice-outstanding').val('Rp ' + new Intl.NumberFormat('id-ID').format(outstanding));
                 $('#modal-payment-amount').val(outstanding).removeAttr('max');
-                $('#ar-modal-rounding-type').val('none');
+                $('#ar-modal-rounding-type').val('none').trigger('change');
                 $('#ar-modal-rounding-amount').val(0);
 
-                $('#ar-modal-payment-method').val('');
-                $('#ar-modal-receiving-account').val('');
+                $('#ar-modal-payment-method').val('').trigger('change');
+                $('#ar-modal-receiving-account').val('').trigger('change');
                 $('#btn-submit-ar-payment').prop('disabled', false).text('Konfirmasi & Simpan Pelunasan');
                 toggleArGiro();
 
-                if (typeof $.fn.modal !== 'undefined') {
+                const modalEl = document.getElementById('paymentModal');
+                if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                } else if (typeof $.fn.modal !== 'undefined') {
                     $('#paymentModal').modal('show');
-                } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
-                    new bootstrap.Modal(document.getElementById('paymentModal')).show();
                 }
             });
 
