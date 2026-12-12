@@ -33,6 +33,21 @@
 
             <div class="card-body">
 
+                @if (session('error'))
+                    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+                        <strong class="d-block mb-1">Gagal memproses barang masuk:</strong>
+                        {{ session('error') }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                @endif
+
+                @if (session('status') || session('success'))
+                    <div class="alert alert-success alert-dismissible fade show" role="alert">
+                        {{ session('status') ?? session('success') }}
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                @endif
+
                 @if ($errors->any())
                     <div class="alert alert-danger alert-dismissible fade show" role="alert">
                         <strong class="d-block mb-1">Gagal menyimpan data:</strong>
@@ -381,6 +396,7 @@
                 const trHtml = `
                     <tr class="item-row">
                         <td class="text-center align-middle">
+                            <input type="hidden" name="items[${index}][is_checked]" value="0">
                             <input type="checkbox" name="items[${index}][is_checked]" value="1" class="form-check-input item-checkbox" checked>
                             <input type="hidden" name="items[${index}][supplier_product_id]" value="${item.supplier_product_id}">
                         </td>
