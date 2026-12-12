@@ -574,6 +574,20 @@
 
                 </tr>
 
+                @if(!empty($supplierPo->faktur_pajak_number))
+                <tr>
+                    <td class="info-label-left">
+                        No. Faktur Pajak
+                    </td>
+                    <td class="info-colon-left">
+                        :
+                    </td>
+                    <td class="info-value-left" colspan="4">
+                        {{ $supplierPo->faktur_pajak_number }}
+                    </td>
+                </tr>
+                @endif
+
 
                 {{-- =================================================
                      BARIS 4

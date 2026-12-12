@@ -77,6 +77,12 @@
                         <th class="bg-light">Tanggal Pemesanan</th>
                         <td>{{ $supplierPo->order_date ? $supplierPo->order_date->format('d M Y') : '-' }}</td>
                     </tr>
+                    @if($supplierPo->faktur_pajak_number)
+                    <tr>
+                        <th class="bg-light">No. Faktur Pajak</th>
+                        <td><span class="badge bg-light-primary text-primary border font-monospace">{{ $supplierPo->faktur_pajak_number }}</span></td>
+                    </tr>
+                    @endif
                     <tr>
                         <th class="bg-light">Jatuh Tempo</th>
                         <td>

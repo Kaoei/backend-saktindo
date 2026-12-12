@@ -43,6 +43,77 @@
             Buat PO Supplier
         </a>
     </div>
+
+    {{-- Filter Bar --}}
+    <div class="card-body border-bottom bg-light py-3">
+        <form method="GET" action="{{ route('supplier-po.index') }}" id="supplier-po-filter-form">
+            <div class="row g-2 align-items-end">
+                <div class="col-12 col-md-4 col-lg-3">
+                    <label for="filter-search" class="form-label small fw-semibold text-dark mb-1">Cari PO / Ref / Faktur Pajak</label>
+                    <input type="text"
+                           id="filter-search"
+                           name="search"
+                           class="form-control form-control-sm bg-white"
+                           value="{{ $search ?? '' }}"
+                           placeholder="No. PO, Ref, Faktur Pajak, Supplier...">
+                </div>
+                <div class="col-12 col-sm-6 col-md-4 col-lg-2">
+                    <label for="filter-supplier" class="form-label small fw-semibold text-dark mb-1">Supplier</label>
+                    <select id="filter-supplier" name="supplier_id" class="form-select form-select-sm bg-white">
+                        <option value="">Semua Supplier</option>
+                        @foreach($suppliers ?? [] as $sup)
+                            <option value="{{ $sup->id }}" @selected(($supplierId ?? '') === (string) $sup->id)>{{ $sup->name }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="col-6 col-sm-3 col-md-2 col-lg-2">
+                    <label for="filter-status" class="form-label small fw-semibold text-dark mb-1">Status PO</label>
+                    <select id="filter-status" name="status" class="form-select form-select-sm bg-white">
+                        <option value="">Semua Status</option>
+                        <option value="pending" @selected(($status ?? '') === 'pending')>Pending</option>
+                        <option value="received" @selected(($status ?? '') === 'received')>Received</option>
+                        <option value="cancelled" @selected(($status ?? '') === 'cancelled')>Cancelled</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-3 col-md-2 col-lg-1">
+                    <label for="filter-tax" class="form-label small fw-semibold text-dark mb-1">Pajak</label>
+                    <select id="filter-tax" name="tax_type" class="form-select form-select-sm bg-white">
+                        <option value="">Semua</option>
+                        <option value="pajak" @selected(($taxType ?? '') === 'pajak')>PPN</option>
+                        <option value="non_pajak" @selected(($taxType ?? '') === 'non_pajak')>Non Pajak</option>
+                    </select>
+                </div>
+                <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+                    <label for="filter-start-date" class="form-label small fw-semibold text-dark mb-1">Dari Tanggal</label>
+                    <input type="date" id="filter-start-date" name="start_date" class="form-control form-control-sm bg-white" value="{{ $startDate ?? '' }}">
+                </div>
+                <div class="col-6 col-sm-4 col-md-3 col-lg-2">
+                    <label for="filter-end-date" class="form-label small fw-semibold text-dark mb-1">Sampai Tanggal</label>
+                    <input type="date" id="filter-end-date" name="end_date" class="form-control form-control-sm bg-white" value="{{ $endDate ?? '' }}">
+                </div>
+            </div>
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 pt-2 border-top">
+                <div class="small text-muted">
+                    Menampilkan <strong>{{ $supplierPos->total() }}</strong> PO
+                    @if($hasActiveFilters ?? false)
+                        <span class="badge bg-primary text-white ms-1">Filter Aktif</span>
+                    @endif
+                    &bull; Total Nominal: <strong class="text-success">Rp {{ number_format((float) ($filteredTotalAmount ?? 0), 0, ',', '.') }}</strong>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="submit" class="btn btn-sm btn-primary fw-semibold">
+                        <i class="feather icon-filter me-1"></i> Terapkan Filter
+                    </button>
+                    @if($hasActiveFilters ?? false)
+                        <a href="{{ route('supplier-po.index') }}" class="btn btn-sm btn-outline-secondary fw-semibold">
+                            <i class="feather icon-rotate-ccw me-1"></i> Reset
+                        </a>
+                    @endif
+                </div>
+            </div>
+        </form>
+    </div>
+
     <div class="card-body p-0">
         <div class="table-responsive">
             <table class="table table-hover align-middle mb-0">
@@ -53,6 +124,7 @@
                         </th>
                         <th>No. PO</th>
                         <th>No. Referensi</th>
+                        <th>No. Faktur Pajak</th>
                         <th>Supplier</th>
                         <th>Tgl Order</th>
                         <th class="text-end">Total Amount</th>
@@ -74,6 +146,13 @@
                             <td>
                                 @if($po->reference_number)
                                     <span class="badge bg-light text-dark border">{{ $po->reference_number }}</span>
+                                @else
+                                    <span class="text-muted">-</span>
+                                @endif
+                            </td>
+                            <td>
+                                @if($po->faktur_pajak_number)
+                                    <span class="badge bg-light-primary text-primary border font-monospace">{{ $po->faktur_pajak_number }}</span>
                                 @else
                                     <span class="text-muted">-</span>
                                 @endif
@@ -153,7 +232,9 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="8" class="text-center text-muted py-4">Belum ada Purchase Order Supplier.</td>
+                            <td colspan="9" class="text-center text-muted py-4">
+                                {{ ($hasActiveFilters ?? false) ? 'Tidak ada Purchase Order Supplier yang sesuai dengan filter.' : 'Belum ada Purchase Order Supplier.' }}
+                            </td>
                         </tr>
                     @endforelse
                 </tbody>

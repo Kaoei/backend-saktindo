@@ -21,6 +21,7 @@ class SupplierPO extends Model
         'supplier_id',
         'po_number',
         'reference_number',
+        'faktur_pajak_number',
         'order_date',
         'due_date',
         'subtotal',

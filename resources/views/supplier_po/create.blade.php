@@ -226,7 +226,13 @@
 
                     <div class="mb-3">
                         <label class="form-label fw-medium text-dark">No. Referensi / Surat Jalan</label>
-                        <input type="text" name="reference_number" class="form-control" placeholder="Contoh: REF/2026/08/012">
+                        <input type="text" name="reference_number" class="form-control" value="{{ old('reference_number') }}" placeholder="Contoh: REF/2026/08/012">
+                    </div>
+
+                    <div class="mb-3">
+                        <label for="faktur_pajak_number" class="form-label fw-medium text-dark">No. Faktur Pajak</label>
+                        <input type="text" id="faktur_pajak_number" name="faktur_pajak_number" class="form-control" value="{{ old('faktur_pajak_number') }}" maxlength="100" placeholder="Contoh: 010.000-26.00000001">
+                        <small class="text-muted">Opsional — nomor seri faktur pajak masukan dari supplier</small>
                     </div>
 
                     <div class="mb-3">

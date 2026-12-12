@@ -44,11 +44,94 @@ class SupplierPOController extends Controller
         }
     }
 
-    public function index()
+    public function index(Request $request)
     {
-        $supplierPos = SupplierPO::with(['supplier', 'inbounds.creator'])->latest()->paginate(15);
+        $search = trim((string) $request->input('search', ''));
+        $supplierId = trim((string) $request->input('supplier_id', ''));
+        $status = trim((string) $request->input('status', ''));
+        $taxType = trim((string) $request->input('tax_type', ''));
+        $startDate = trim((string) $request->input('start_date', ''));
+        $endDate = trim((string) $request->input('end_date', ''));
+
+        $query = SupplierPO::with(['supplier', 'inbounds.creator']);
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('po_number', 'like', "%{$search}%")
+                    ->orWhere('reference_number', 'like', "%{$search}%")
+                    ->orWhere('faktur_pajak_number', 'like', "%{$search}%")
+                    ->orWhere('notes', 'like', "%{$search}%")
+                    ->orWhereHas('supplier', function ($sq) use ($search) {
+                        $sq->where('name', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        if ($supplierId !== '') {
+            $query->where('supplier_id', $supplierId);
+        }
+
+        if (in_array($status, ['pending', 'received', 'cancelled'], true)) {
+            $query->where('status', $status);
+        } else {
+            $status = '';
+        }
+
+        if (in_array($taxType, ['pajak', 'non_pajak'], true)) {
+            if ($taxType === 'pajak') {
+                $query->where(function ($q) {
+                    $q->where('tax_type', 'pajak')->orWhere('tax_amount', '>', 0);
+                });
+            } else {
+                $query->where(function ($q) {
+                    $q->where('tax_type', 'non_pajak')->orWhereNull('tax_type');
+                })->where(function ($q) {
+                    $q->where('tax_amount', '<=', 0)->orWhereNull('tax_amount');
+                });
+            }
+        } else {
+            $taxType = '';
+        }
+
+        if ($startDate !== '') {
+            try {
+                $parsedStart = Carbon::parse($startDate)->toDateString();
+                $query->whereDate('order_date', '>=', $parsedStart);
+                $startDate = $parsedStart;
+            } catch (\Throwable $e) {
+                $startDate = '';
+            }
+        }
+
+        if ($endDate !== '') {
+            try {
+                $parsedEnd = Carbon::parse($endDate)->toDateString();
+                $query->whereDate('order_date', '<=', $parsedEnd);
+                $endDate = $parsedEnd;
+            } catch (\Throwable $e) {
+                $endDate = '';
+            }
+        }
+
+        $filteredTotalAmount = (float) (clone $query)->sum('total_amount');
+        $supplierPos = $query->latest()->paginate(15)->withQueryString();
+        $suppliers = Supplier::orderBy('name')->get(['id', 'name']);
         $canEditPo = self::userCanEdit(auth()->user());
-        return view('supplier_po.index', compact('supplierPos', 'canEditPo'));
+        $hasActiveFilters = ($search !== '' || $supplierId !== '' || $status !== '' || $taxType !== '' || $startDate !== '' || $endDate !== '');
+
+        return view('supplier_po.index', compact(
+            'supplierPos',
+            'suppliers',
+            'canEditPo',
+            'search',
+            'supplierId',
+            'status',
+            'taxType',
+            'startDate',
+            'endDate',
+            'hasActiveFilters',
+            'filteredTotalAmount'
+        ));
     }
 
     private function getProductsWithVariations()
@@ -83,6 +166,7 @@ class SupplierPOController extends Controller
             'supplier_id' => 'required|exists:suppliers,id',
             'order_date' => 'required|date',
             'reference_number' => 'nullable|string|max:255',
+            'faktur_pajak_number' => 'nullable|string|max:100',
             'notes' => 'nullable|string',
             'additional_discount' => 'nullable|numeric|min:0',
             'tax_type' => 'nullable|in:non_pajak,pajak',
@@ -153,11 +237,14 @@ class SupplierPOController extends Controller
             $dueDays = (int) ($supplier?->payment_due_days ?? 0);
             $dueDate = $dueDays > 0 ? \Carbon\Carbon::parse($request->order_date)->addDays($dueDays)->toDateString() : null;
 
+            $fakturPajakNumber = trim((string) ($request->faktur_pajak_number ?? ''));
+
             $supplierPo = SupplierPO::create([
                 'id' => $poId,
                 'supplier_id' => $request->supplier_id,
                 'po_number' => $poNumber,
                 'reference_number' => $request->reference_number,
+                'faktur_pajak_number' => $fakturPajakNumber !== '' ? $fakturPajakNumber : null,
                 'order_date' => $request->order_date,
                 'due_date' => $dueDate,
                 'subtotal' => $subtotal,
@@ -221,6 +308,7 @@ class SupplierPOController extends Controller
             'supplier_id' => 'required|exists:suppliers,id',
             'order_date' => 'required|date',
             'reference_number' => 'nullable|string|max:255',
+            'faktur_pajak_number' => 'nullable|string|max:100',
             'notes' => 'nullable|string',
             'status' => 'nullable|in:pending,received,cancelled',
             'additional_discount' => 'nullable|numeric|min:0',
@@ -288,9 +376,12 @@ class SupplierPOController extends Controller
                 ? Carbon::parse($validated['order_date'])->addDays($dueDays)->toDateString()
                 : $lockedPo->due_date;
 
+            $fakturPajakNumber = trim((string) ($validated['faktur_pajak_number'] ?? ''));
+
             $updateData = [
                 'supplier_id' => $validated['supplier_id'],
                 'reference_number' => $validated['reference_number'] ?? null,
+                'faktur_pajak_number' => $fakturPajakNumber !== '' ? $fakturPajakNumber : null,
                 'order_date' => $validated['order_date'],
                 'due_date' => $dueDate,
                 'subtotal' => $subtotal,

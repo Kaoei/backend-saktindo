@@ -30,6 +30,16 @@
                     </tr>
                     @endif
                     <tr>
+                        <td class="text-muted">No. Faktur Pajak</td>
+                        <td>
+                            @if($supplierPo->faktur_pajak_number)
+                                <span class="badge bg-light-primary text-primary border font-monospace">{{ $supplierPo->faktur_pajak_number }}</span>
+                            @else
+                                <span class="text-muted">-</span>
+                            @endif
+                        </td>
+                    </tr>
+                    <tr>
                         <td class="text-muted">Supplier</td>
                         <td>{{ $supplierPo->supplier->name ?? 'N/A' }}</td>
                     </tr>
