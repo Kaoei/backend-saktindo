@@ -534,10 +534,23 @@
                         </div>
                     @endif
 
+                    @php $isSuperAdminPayment = auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN) ?? false; @endphp
                     <h6>Riwayat Pembayaran</h6>
                     <div class="table-responsive">
                         <table class="table table-sm align-middle">
-                            <thead><tr><th>No.</th><th>Tanggal</th><th>Metode</th><th>Detail Pembayaran / Giro</th><th>Rekening</th><th class="text-end">Nominal</th></tr></thead>
+                            <thead>
+                                <tr>
+                                    <th>No.</th>
+                                    <th>Tanggal</th>
+                                    <th>Metode</th>
+                                    <th>Detail Pembayaran / Giro</th>
+                                    <th>Rekening</th>
+                                    <th class="text-end">Nominal</th>
+                                    @if($isSuperAdminPayment)
+                                        <th class="text-center">Aksi</th>
+                                    @endif
+                                </tr>
+                            </thead>
                             <tbody>
                                 @forelse($invoice->payments as $payment)
                                     <tr>
@@ -564,9 +577,26 @@
                                         </td>
                                         <td>{{ strtoupper($payment->receiving_account) }}</td>
                                         <td class="text-end fw-bold text-success">Rp {{ number_format((float) $payment->amount, 0, ',', '.') }}</td>
+                                        @if($isSuperAdminPayment)
+                                            <td class="text-center text-nowrap">
+                                                <form action="{{ route('finance.ar.payments.destroy', [$invoice->id, $payment->id]) }}"
+                                                      method="POST"
+                                                      class="d-inline"
+                                                      onsubmit="if (!confirm('Hapus pelunasan {{ $payment->payment_number }} (Rp {{ number_format((float) $payment->amount, 0, ',', '.') }})? Sisa piutang invoice akan dihitung ulang.')) { return false; } this.querySelector('button[type=submit]').disabled = true;">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit"
+                                                            class="btn btn-sm btn-outline-danger"
+                                                            title="Hapus Pelunasan (Khusus Super Admin)"
+                                                            aria-label="Hapus Pelunasan {{ $payment->payment_number }}">
+                                                        <i class="feather icon-trash-2"></i> Hapus
+                                                    </button>
+                                                </form>
+                                            </td>
+                                        @endif
                                     </tr>
                                 @empty
-                                    <tr><td colspan="6" class="text-center text-muted">Belum ada pembayaran.</td></tr>
+                                    <tr><td colspan="{{ $isSuperAdminPayment ? 7 : 6 }}" class="text-center text-muted">Belum ada pembayaran.</td></tr>
                                 @endforelse
                             </tbody>
                         </table>

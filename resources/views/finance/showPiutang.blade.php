@@ -229,6 +229,19 @@
                                                         data-notes="{{ $payment->notes ?? '' }}">
                                                     <i class="feather icon-edit"></i> Edit
                                                 </button>
+                                                <form action="{{ route('finance.ar.payments.destroy', [$invoice->id, $payment->id]) }}"
+                                                      method="POST"
+                                                      class="d-inline"
+                                                      onsubmit="if (!confirm('Hapus pelunasan {{ $payment->payment_number }} (Rp {{ number_format((float) $payment->amount, 0, ',', '.') }})? Sisa piutang invoice akan dihitung ulang.')) { return false; } this.querySelector('button[type=submit]').disabled = true;">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit"
+                                                            class="btn btn-sm btn-outline-danger"
+                                                            title="Hapus Pelunasan (Khusus Super Admin)"
+                                                            aria-label="Hapus Pelunasan {{ $payment->payment_number }}">
+                                                        <i class="feather icon-trash-2"></i> Hapus
+                                                    </button>
+                                                </form>
                                             @endif
                                         </div>
                                     </td>

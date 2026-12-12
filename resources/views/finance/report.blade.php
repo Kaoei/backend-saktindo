@@ -232,6 +232,19 @@
                                                     title="Edit Pelunasan Piutang (Super Admin)">
                                                 <i class="feather icon-edit-2"></i>
                                             </button>
+                                            <form action="{{ route('finance.ar.payments.destroy', [$pay->invoice_id, $pay->id]) }}"
+                                                  method="POST"
+                                                  class="d-inline"
+                                                  onsubmit="if (!confirm('Hapus pelunasan piutang {{ $pay->payment_number }} (Rp {{ number_format((float) $pay->amount, 0, ',', '.') }})? Sisa piutang invoice akan dihitung ulang.')) { return false; } this.querySelector('button[type=submit]').disabled = true;">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit"
+                                                        class="btn btn-sm btn-outline-danger ms-1"
+                                                        title="Hapus Pelunasan Piutang (Super Admin)"
+                                                        aria-label="Hapus Pelunasan Piutang {{ $pay->payment_number }}">
+                                                    <i class="feather icon-trash-2"></i>
+                                                </button>
+                                            </form>
                                         @endif
                                     </td>
                                 </tr>
@@ -290,6 +303,19 @@
                                                         title="Edit Pelunasan Hutang (Super Admin)">
                                                     <i class="feather icon-edit-2"></i>
                                                 </button>
+                                                <form action="{{ route('finance.ap.payments.destroy', [$pay->supplier_po_id, $pay->id]) }}"
+                                                      method="POST"
+                                                      class="d-inline"
+                                                      onsubmit="if (!confirm('Hapus pelunasan hutang {{ $pay->payment_number ?? '#' . $pay->id }} (Rp {{ number_format((float) $pay->amount, 0, ',', '.') }})? Sisa hutang akan dihitung ulang.')) { return false; } this.querySelector('button[type=submit]').disabled = true;">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit"
+                                                            class="btn btn-sm btn-outline-danger ms-1"
+                                                            title="Hapus Pelunasan Hutang (Super Admin)"
+                                                            aria-label="Hapus Pelunasan Hutang {{ $pay->payment_number ?? '#' . $pay->id }}">
+                                                        <i class="feather icon-trash-2"></i>
+                                                    </button>
+                                                </form>
                                             @endif
                                         @else
                                             -

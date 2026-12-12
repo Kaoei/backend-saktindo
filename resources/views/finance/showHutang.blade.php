@@ -255,19 +255,34 @@
                                     </td>
                                     @if($canEditAp ?? false)
                                         <td class="text-center">
-                                            <button type="button"
-                                                    class="btn btn-sm btn-outline-warning btn-edit-ap-payment"
-                                                    title="Edit Pembayaran (Khusus Super Admin)"
-                                                    data-action="{{ route('finance.ap.payments.update', [$supplierPo->id, $payment->id]) }}"
-                                                    data-number="{{ $payment->payment_number }}"
-                                                    data-amount="{{ (float) $payment->amount }}"
-                                                    data-date="{{ $payment->payment_date ? $payment->payment_date->format('Y-m-d') : date('Y-m-d') }}"
-                                                    data-method="{{ $payment->payment_method }}"
-                                                    data-bank="{{ $payment->bank_name ?? '' }}"
-                                                    data-reference="{{ $payment->reference_number ?? '' }}"
-                                                    data-notes="{{ $payment->notes ?? '' }}">
-                                                <i class="feather icon-edit"></i> Edit
-                                            </button>
+                                            <div class="d-flex justify-content-center flex-wrap gap-1">
+                                                <button type="button"
+                                                        class="btn btn-sm btn-outline-warning btn-edit-ap-payment"
+                                                        title="Edit Pembayaran (Khusus Super Admin)"
+                                                        data-action="{{ route('finance.ap.payments.update', [$supplierPo->id, $payment->id]) }}"
+                                                        data-number="{{ $payment->payment_number }}"
+                                                        data-amount="{{ (float) $payment->amount }}"
+                                                        data-date="{{ $payment->payment_date ? $payment->payment_date->format('Y-m-d') : date('Y-m-d') }}"
+                                                        data-method="{{ $payment->payment_method }}"
+                                                        data-bank="{{ $payment->bank_name ?? '' }}"
+                                                        data-reference="{{ $payment->reference_number ?? '' }}"
+                                                        data-notes="{{ $payment->notes ?? '' }}">
+                                                    <i class="feather icon-edit"></i> Edit
+                                                </button>
+                                                <form action="{{ route('finance.ap.payments.destroy', [$supplierPo->id, $payment->id]) }}"
+                                                      method="POST"
+                                                      class="d-inline"
+                                                      onsubmit="if (!confirm('Hapus pelunasan hutang {{ $payment->payment_number }} (Rp {{ number_format((float) $payment->amount, 0, ',', '.') }})? Sisa hutang akan dihitung ulang.')) { return false; } this.querySelector('button[type=submit]').disabled = true;">
+                                                    @csrf
+                                                    @method('DELETE')
+                                                    <button type="submit"
+                                                            class="btn btn-sm btn-outline-danger"
+                                                            title="Hapus Pelunasan Hutang (Khusus Super Admin)"
+                                                            aria-label="Hapus Pelunasan Hutang {{ $payment->payment_number }}">
+                                                        <i class="feather icon-trash-2"></i> Hapus
+                                                    </button>
+                                                </form>
+                                            </div>
                                         </td>
                                     @endif
                                 </tr>

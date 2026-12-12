@@ -159,6 +159,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/ar', [FinanceController::class, 'ar'])->name('ar');
         Route::put('/ar/{invoice}', [FinanceController::class, 'updatePiutang'])->name('ar.update');
         Route::put('/ar/{invoice}/payments/{payment}', [FinanceController::class, 'updatePiutangPayment'])->name('ar.payments.update');
+        Route::delete('/ar/{invoice}/payments/{payment}', [FinanceController::class, 'destroyPiutangPayment'])->name('ar.payments.destroy');
         Route::get('/receivables', [FinanceController::class, 'receivables'])->name('receivables');
         Route::get('/receivables/{invoice}', [FinanceController::class, 'showPiutang'])->name('showPiutang');
         Route::get('/invoices/{invoice}', [FinanceController::class, 'showPiutang'])->name('show');
@@ -171,6 +172,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/ap/{supplierPo}', [FinanceController::class, 'showHutang'])->name('ap.show');
         Route::put('/ap/{supplierPo}', [FinanceController::class, 'updateHutang'])->name('ap.update');
         Route::put('/ap/{supplierPo}/payments/{payment}', [FinanceController::class, 'updateHutangPayment'])->name('ap.payments.update');
+        Route::delete('/ap/{supplierPo}/payments/{payment}', [FinanceController::class, 'destroyHutangPayment'])->name('ap.payments.destroy');
         Route::get('/ap/{supplierPo}/receipt', [FinanceController::class, 'printApReceipt'])->name('ap.receipt');
         Route::post('/payment-batch', [FinanceController::class, 'storeBatchPayment'])->name('payment.batch');
         Route::post('/payment/{invoice?}', [FinanceController::class, 'storePayment'])->name('payment.store');

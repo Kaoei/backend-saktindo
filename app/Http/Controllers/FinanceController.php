@@ -543,6 +543,74 @@ class FinanceController extends Controller
     }
 
     /**
+     * Delete a specific AR payment record and recalculate invoice balances — strictly Super Admin only.
+     */
+    public function destroyPiutangPayment(Invoice $invoice, InvoicePayment $payment): RedirectResponse
+    {
+        $this->authorizeSuperAdmin();
+
+        if ($payment->invoice_id !== $invoice->id) {
+            abort(404, 'Data pembayaran tidak ditemukan pada invoice ini.');
+        }
+
+        try {
+            $deletedNumber = $payment->payment_number ?: $payment->id;
+
+            DB::transaction(function () use ($invoice, $payment, $deletedNumber) {
+                $lockedInvoice = Invoice::where('id', $invoice->id)->lockForUpdate()->firstOrFail();
+                $lockedPayment = InvoicePayment::where('id', $payment->id)
+                    ->where('invoice_id', $lockedInvoice->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $deletedAmount = round((float) $lockedPayment->amount, 2);
+                $deletedMethod = $lockedPayment->method;
+                $deletedDate = $lockedPayment->payment_date ? $lockedPayment->payment_date->format('Y-m-d') : null;
+
+                $lockedPayment->delete();
+
+                $newPaidTotal = round((float) InvoicePayment::where('invoice_id', $lockedInvoice->id)->sum('amount'), 2);
+                $invTotal = round((float) $lockedInvoice->grand_total, 2);
+                $outstandingAmount = max(0, round($invTotal - $newPaidTotal, 2));
+                $newStatus = $lockedInvoice->status === 'cancelled'
+                    ? 'cancelled'
+                    : ($outstandingAmount <= 0.01 ? 'paid' : 'outstanding');
+
+                $lockedInvoice->update([
+                    'paid_amount' => $newPaidTotal,
+                    'outstanding_amount' => $outstandingAmount,
+                    'status' => $newStatus,
+                ]);
+
+                // If invoice is no longer fully paid, revert linked completed Sales Order(s) back to invoiced
+                if ($newStatus !== 'paid') {
+                    if ($lockedInvoice->salesOrder && $lockedInvoice->salesOrder->order_status === 'completed') {
+                        $lockedInvoice->salesOrder->update(['order_status' => 'invoiced']);
+                    }
+                    $lockedInvoice->salesOrders()
+                        ->where('order_status', 'completed')
+                        ->update(['order_status' => 'invoiced']);
+                }
+
+                ActivityLogger::log('delete_payment', 'finance', $lockedInvoice, [
+                    'payment_number' => $deletedNumber,
+                    'deleted_amount' => $deletedAmount,
+                    'method' => $deletedMethod,
+                    'payment_date' => $deletedDate,
+                    'new_paid_amount' => $newPaidTotal,
+                    'new_outstanding_amount' => $outstandingAmount,
+                    'new_status' => $newStatus,
+                    'deleted_by' => auth()->user()?->name ?? 'Super Admin',
+                ]);
+            });
+
+            return back()->with('status', 'Pelunasan piutang ' . $deletedNumber . ' berhasil dihapus dan sisa piutang telah dihitung ulang.');
+        } catch (\Exception $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal menghapus pelunasan piutang'));
+        }
+    }
+
+    /**
      * Update Accounts Payable (Hutang) — strictly Super Admin only.
      */
     public function updateHutang(Request $request, SupplierPO $supplierPo): RedirectResponse
@@ -669,6 +737,64 @@ class FinanceController extends Controller
             return back()->with('status', 'Riwayat pembayaran ' . $payment->payment_number . ' berhasil diperbarui.');
         } catch (\Exception $e) {
             return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui pembayaran hutang'));
+        }
+    }
+
+    /**
+     * Delete a specific AP payment record and recalculate PO balances — strictly Super Admin only.
+     */
+    public function destroyHutangPayment(SupplierPO $supplierPo, SupplierPoPayment $payment): RedirectResponse
+    {
+        $this->authorizeSuperAdmin();
+
+        if ($payment->supplier_po_id !== $supplierPo->id) {
+            abort(404, 'Data pembayaran tidak ditemukan pada hutang ini.');
+        }
+
+        try {
+            $deletedNumber = $payment->payment_number ?: ('AP-' . $payment->id);
+
+            DB::transaction(function () use ($supplierPo, $payment, $deletedNumber) {
+                $lockedPo = SupplierPO::where('id', $supplierPo->id)->lockForUpdate()->firstOrFail();
+                $lockedPayment = SupplierPoPayment::where('id', $payment->id)
+                    ->where('supplier_po_id', $lockedPo->id)
+                    ->lockForUpdate()
+                    ->firstOrFail();
+
+                $deletedAmount = round((float) $lockedPayment->amount, 2);
+                $deletedMethod = $lockedPayment->payment_method;
+                $deletedDate = $lockedPayment->payment_date ? $lockedPayment->payment_date->format('Y-m-d') : null;
+
+                $lockedPayment->delete();
+
+                $newPaidTotal = round((float) SupplierPoPayment::where('supplier_po_id', $lockedPo->id)->sum('amount'), 2);
+                $poTotal = round((float) $lockedPo->total_amount, 2);
+                $outstandingAmount = max(0, round($poTotal - $newPaidTotal, 2));
+                $paymentStatus = $outstandingAmount <= 0.01
+                    ? 'paid'
+                    : ($newPaidTotal > 0 ? 'partial' : 'unpaid');
+
+                $lockedPo->update([
+                    'paid_amount' => $newPaidTotal,
+                    'outstanding_amount' => $outstandingAmount,
+                    'payment_status' => $paymentStatus,
+                ]);
+
+                ActivityLogger::log('delete_payment', 'supplier_po', $lockedPo, [
+                    'payment_number' => $deletedNumber,
+                    'deleted_amount' => $deletedAmount,
+                    'payment_method' => $deletedMethod,
+                    'payment_date' => $deletedDate,
+                    'new_paid_amount' => $newPaidTotal,
+                    'new_outstanding_amount' => $outstandingAmount,
+                    'payment_status' => $paymentStatus,
+                    'deleted_by' => auth()->user()?->name ?? 'Super Admin',
+                ]);
+            });
+
+            return back()->with('status', 'Pelunasan hutang ' . $deletedNumber . ' berhasil dihapus dan sisa hutang telah dihitung ulang.');
+        } catch (\Exception $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal menghapus pelunasan hutang'));
         }
     }
 
