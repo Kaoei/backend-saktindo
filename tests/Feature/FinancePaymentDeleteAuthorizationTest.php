@@ -176,6 +176,12 @@ class FinancePaymentDeleteAuthorizationTest extends TestCase
         [$so, $invoice, $arPayment] = $this->createArFixture();
         [$po, $apPay1] = $this->createApFixture();
 
+        \App\Models\Role::create([
+            'name' => 'Sales',
+            'slug' => User::ROLE_SALES,
+            'permissions' => ['sales_finance.view', 'sales_finance.create', 'sales_finance.edit'],
+        ]);
+
         $arDeleteUrl = route('finance.ar.payments.destroy', [$invoice->id, $arPayment->id]);
         $apDeleteUrl = route('finance.ap.payments.destroy', [$po->id, $apPay1->id]);
 
