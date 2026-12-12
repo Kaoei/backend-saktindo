@@ -211,13 +211,15 @@ class InBoundController extends Controller
             'notes' => 'nullable|string',
         ]);
 
+        $oldProductId = (string) $inbound->supplier_product_id;
+        $newProductId = (string) $request->supplier_product_id;
         $oldQty = (int) $inbound->qty_received;
         $newQty = (int) $request->qty_received;
 
-        DB::transaction(function () use ($request, $inbound, $oldQty, $newQty) {
+        DB::transaction(function () use ($request, $inbound, $oldProductId, $newProductId, $oldQty, $newQty) {
             $inbound->update([
                 'supplier_id' => $request->supplier_id,
-                'supplier_product_id' => $request->supplier_product_id,
+                'supplier_product_id' => $newProductId,
                 'qty_received' => $newQty,
                 'qty_damaged' => $request->qty_damaged ?? 0,
                 'qty_missing' => $request->qty_missing ?? 0,
@@ -235,7 +237,18 @@ class InBoundController extends Controller
                     'reference_number' => \App\Services\StockMutationService::resolveInboundReference($inbound),
                 ]);
 
-            StockSyncService::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
+            if ($oldProductId !== $newProductId && in_array($inbound->status, ['stored', 'partial'], true)) {
+                StockSyncService::handleInboundProductChange(
+                    $inbound,
+                    $oldProductId,
+                    $oldQty,
+                    $newProductId,
+                    $newQty,
+                    $request->direct_rack_id ?: null
+                );
+            } else {
+                StockSyncService::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
+            }
 
             if (!empty($request->direct_rack_id) && $inbound->status !== 'stored') {
                 StockSyncService::storeInboundToRack($inbound, $request->direct_rack_id);

@@ -12,6 +12,7 @@ use App\Models\SalesOrder;
 use App\Models\StockMutation;
 use App\Models\SubCategory;
 use App\Models\Supplier;
+use App\Models\SupplierPO;
 use App\Models\SupplierProduct;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -321,6 +322,234 @@ class StockSyncService
 
         if ($inbound->supplierProduct) {
             self::syncProductCatalog($inbound->supplierProduct);
+        }
+    }
+
+    /**
+     * Reconcile GudangProduct stock and Kartu Stok when a stored/partial InBound
+     * changes its supplier_product_id (e.g. edited from Product A to Product B).
+     */
+    public static function handleInboundProductChange(
+        InBound $inbound,
+        string $oldProductId,
+        int $oldQty,
+        string $newProductId,
+        int $newQty,
+        ?string $preferredRackId = null
+    ): void {
+        if (!in_array($inbound->status, ['stored', 'partial'], true) || $oldProductId === $newProductId) {
+            return;
+        }
+
+        $inbound->loadMissing('supplierPo');
+        $resolvedRef = StockMutationService::resolveInboundReference($inbound);
+
+        $origMut = StockMutation::where('reference_type', 'inbound')
+            ->where('reference_id', $inbound->id)
+            ->where('supplier_product_id', $oldProductId)
+            ->orderByDesc('id')
+            ->first();
+
+        $origRackId = $origMut?->rack_id;
+        $origGudangType = $origMut?->gudang_type;
+
+        $qtyToRemove = $inbound->status === 'partial'
+            ? (int) $inbound->qty_allocated
+            : (int) ($inbound->qty_allocated > 0 ? $inbound->qty_allocated : $oldQty);
+
+        $oldSupplierProduct = SupplierProduct::find($oldProductId);
+        $unitCostOld = (float) $inbound->hpp > 0
+            ? (float) $inbound->hpp
+            : (float) ($oldSupplierProduct?->last_purchase_price ?? 0);
+
+        if ($qtyToRemove > 0) {
+            $oldGudangProducts = collect();
+            if ($origMut?->gudang_product_id) {
+                $primaryGp = GudangProduct::where('id', $origMut->gudang_product_id)->lockForUpdate()->first();
+                if ($primaryGp) {
+                    $oldGudangProducts->push($primaryGp);
+                }
+            }
+            $otherGps = GudangProduct::where('supplier_product_id', $oldProductId)
+                ->when($oldGudangProducts->isNotEmpty(), fn ($q) => $q->whereNotIn('id', $oldGudangProducts->pluck('id')))
+                ->orderByDesc('qty')
+                ->lockForUpdate()
+                ->get();
+            $oldGudangProducts = $oldGudangProducts->concat($otherGps);
+
+            $remaining = $qtyToRemove;
+            foreach ($oldGudangProducts as $gp) {
+                if ($remaining <= 0) {
+                    break;
+                }
+                if (!$origRackId && $gp->rack_id) {
+                    $origRackId = $gp->rack_id;
+                    $origGudangType = $gp->gudang_type;
+                }
+                $available = (int) $gp->qty;
+                if ($available <= 0) {
+                    continue;
+                }
+                $deduct = min($available, $remaining);
+                $gp->update(['qty' => $available - $deduct]);
+                $remaining -= $deduct;
+
+                try {
+                    StockMutationService::recordMutation([
+                        'supplier_product_id' => $oldProductId,
+                        'gudang_product_id'   => $gp->id,
+                        'rack_id'             => $gp->rack_id,
+                        'gudang_type'         => $gp->gudang_type,
+                        'transaction_date'    => now(),
+                        'mutation_type'       => 'adjustment',
+                        'reference_type'      => 'inbound_adjustment',
+                        'reference_id'        => $inbound->id,
+                        'reference_number'    => $resolvedRef,
+                        'qty_in'              => 0,
+                        'qty_out'             => $deduct,
+                        'unit_cost'           => $unitCostOld,
+                        'notes'               => 'Koreksi Ganti Produk Barang Masuk ' . $resolvedRef . ' (Produk Lama)',
+                    ]);
+                } catch (\Throwable $e) {
+                    Log::error('StockSyncService: Failed to record old-product reversal in handleInboundProductChange: ' . $e->getMessage());
+                }
+            }
+
+            if ($oldSupplierProduct) {
+                self::syncProductCatalog($oldSupplierProduct);
+            }
+        }
+
+        $inbound->unsetRelation('supplierProduct');
+        $targetRackId = $preferredRackId ?: $origRackId;
+
+        if (!empty($targetRackId)) {
+            $inbound->update(['qty_allocated' => 0]);
+            self::storeInboundToRack($inbound, $targetRackId, $origGudangType, max(0, $newQty));
+        } else {
+            $inbound->update([
+                'status' => 'pending',
+                'qty_allocated' => 0,
+            ]);
+            if ($newProduct = SupplierProduct::find($newProductId)) {
+                self::syncProductCatalog($newProduct);
+            }
+        }
+    }
+
+    /**
+     * Synchronize active InBound records when a received SupplierPO is edited.
+     *
+     * @param  array<int, array{supplier_product_id: string, qty: int, hpp: float}>  $poItems
+     */
+    public static function syncSupplierPoInbounds(SupplierPO $po, array $poItems): void
+    {
+        if ($po->status !== 'received') {
+            return;
+        }
+
+        $activeInbounds = InBound::where('supplier_po_id', $po->id)
+            ->where('status', '!=', 'cancelled')
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get();
+
+        if ($activeInbounds->isEmpty()) {
+            return;
+        }
+
+        $defaultReceivedDate = $activeInbounds->first()?->received_date ?: ($po->order_date?->toDateString() ?? now()->toDateString());
+        $defaultInvoiceNumber = $activeInbounds->first()?->invoice_number;
+        $defaultPicName = $activeInbounds->first()?->pic_name ?: (auth()->user()?->name ?? null);
+
+        $unmatchedInbounds = $activeInbounds->values()->all();
+        $unmatchedItems = [];
+
+        // Pass 1: Match by exact supplier_product_id
+        foreach ($poItems as $item) {
+            $matchedIdx = null;
+            foreach ($unmatchedInbounds as $idx => $inb) {
+                if ((string) $inb->supplier_product_id === (string) $item['supplier_product_id']) {
+                    $matchedIdx = $idx;
+                    break;
+                }
+            }
+
+            if ($matchedIdx !== null) {
+                /** @var InBound $inbound */
+                $inbound = $unmatchedInbounds[$matchedIdx];
+                unset($unmatchedInbounds[$matchedIdx]);
+
+                $oldQty = (int) $inbound->qty_received;
+                $newQty = (int) $item['qty'];
+
+                $inbound->update([
+                    'supplier_id' => $po->supplier_id,
+                    'qty_received' => $newQty,
+                    'hpp' => (float) $item['hpp'],
+                ]);
+
+                if ($oldQty !== $newQty) {
+                    self::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
+                }
+            } else {
+                $unmatchedItems[] = $item;
+            }
+        }
+
+        $remainingInbounds = array_values($unmatchedInbounds);
+
+        // Pass 2: Pair remaining items with remaining inbounds (product replacement)
+        $pairCount = min(count($unmatchedItems), count($remainingInbounds));
+        for ($i = 0; $i < $pairCount; $i++) {
+            /** @var InBound $inbound */
+            $inbound = $remainingInbounds[$i];
+            $item = $unmatchedItems[$i];
+
+            $oldProductId = (string) $inbound->supplier_product_id;
+            $oldQty = (int) $inbound->qty_received;
+            $newProductId = (string) $item['supplier_product_id'];
+            $newQty = (int) $item['qty'];
+
+            $inbound->update([
+                'supplier_id' => $po->supplier_id,
+                'supplier_product_id' => $newProductId,
+                'qty_received' => $newQty,
+                'hpp' => (float) $item['hpp'],
+            ]);
+
+            if (in_array($inbound->status, ['stored', 'partial'], true)) {
+                self::handleInboundProductChange($inbound, $oldProductId, $oldQty, $newProductId, $newQty);
+            }
+        }
+
+        // Pass 3: Remove extra old inbounds whose items were deleted from PO
+        for ($i = $pairCount; $i < count($remainingInbounds); $i++) {
+            /** @var InBound $orphanInbound */
+            $orphanInbound = $remainingInbounds[$i];
+            self::handleInboundCancelOrDelete($orphanInbound);
+            $orphanInbound->delete();
+        }
+
+        // Pass 4: Create pending inbounds for newly added PO items
+        for ($i = $pairCount; $i < count($unmatchedItems); $i++) {
+            $item = $unmatchedItems[$i];
+            InBound::create([
+                'id' => InBound::generateId(),
+                'supplier_id' => $po->supplier_id,
+                'supplier_product_id' => $item['supplier_product_id'],
+                'qty_received' => (int) $item['qty'],
+                'qty_damaged' => 0,
+                'qty_missing' => 0,
+                'hpp' => (float) $item['hpp'],
+                'supplier_po_id' => $po->id,
+                'invoice_number' => $defaultInvoiceNumber,
+                'received_date' => $defaultReceivedDate,
+                'status' => 'pending',
+                'created_by' => auth()->id(),
+                'pic_name' => $defaultPicName,
+                'notes' => 'Ditambahkan otomatis dari Edit PO ' . $po->po_number,
+            ]);
         }
     }
 

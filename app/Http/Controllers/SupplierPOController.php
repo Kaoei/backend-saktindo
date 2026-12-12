@@ -8,6 +8,7 @@ use App\Models\SupplierPOItem;
 use App\Models\SupplierProduct;
 use App\Models\Product;
 use App\Models\User;
+use App\Services\StockSyncService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -332,6 +333,7 @@ class SupplierPOController extends Controller
 
             $subtotal = 0;
             $itemsToInsert = [];
+            $poItemsForInboundSync = [];
 
             foreach ($validated['items'] as $item) {
                 $d1 = (float) ($item['discount_1'] ?? $item['discount'] ?? 0);
@@ -344,6 +346,12 @@ class SupplierPOController extends Controller
                 $lineNetUnitPrice = $price * (1 - $d1 / 100) * (1 - $d2 / 100) * (1 - $d3 / 100) * (1 - $d4 / 100);
                 $lineTotal = $lineNetUnitPrice * $qty;
                 $subtotal += $lineTotal;
+
+                $poItemsForInboundSync[] = [
+                    'supplier_product_id' => (string) $item['product_id'],
+                    'qty' => $qty,
+                    'hpp' => round($lineNetUnitPrice, 2),
+                ];
 
                 $itemsToInsert[] = [
                     'supplier_po_id' => $lockedPo->id,
@@ -403,6 +411,9 @@ class SupplierPOController extends Controller
             // Sinkronkan ulang items
             $lockedPo->items()->delete();
             SupplierPOItem::insert($itemsToInsert);
+
+            // Sinkronkan perubahan item ke daftar Barang Masuk (InBound) & stok gudang jika PO sudah Received
+            StockSyncService::syncSupplierPoInbounds($lockedPo->fresh(), $poItemsForInboundSync);
 
             DB::commit();
             return redirect()->route('supplier-po.index')

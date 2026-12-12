@@ -62,7 +62,7 @@
     <div class="alert alert-info border-0 shadow-sm mt-3 mb-0 d-flex align-items-start gap-2" role="alert">
         <i class="feather icon-info mt-1 flex-shrink-0"></i>
         <div>
-            <strong>PO Berstatus Received:</strong> Perubahan item, harga, diskon, atau pajak akan otomatis menghitung ulang <em>Grand Total</em> dan <em>Sisa Hutang (AP)</em> terhadap pembayaran yang sudah tercatat.
+            <strong>PO Berstatus Received:</strong> Perubahan item/produk, qty, harga, diskon, atau pajak akan otomatis menghitung ulang <em>Grand Total</em> &amp; <em>Sisa Hutang (AP)</em> serta menyinkronkan data <em>Barang Masuk</em> dan stok rak gudang terkait.
         </div>
     </div>
 @endif
