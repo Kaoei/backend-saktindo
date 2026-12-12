@@ -224,6 +224,66 @@ class ProductController extends Controller
     }
 
     /**
+     * Inline update for product unit price directly from Master Produk list.
+     */
+    public function updatePrice(Request $request, $id)
+    {
+        $validated = $request->validate([
+            'price' => 'required|numeric|min:0|max:999999999999',
+        ], [
+            'price.required' => 'Harga unit wajib diisi.',
+            'price.numeric' => 'Harga unit harus berupa angka.',
+            'price.min' => 'Harga unit tidak boleh negatif.',
+        ]);
+
+        $newPrice = round((float) $validated['price'], 2);
+
+        try {
+            $product = DB::transaction(function () use ($id, $newPrice) {
+                $lockedProduct = SupplierProduct::where('id', $id)->lockForUpdate()->firstOrFail();
+
+                $lockedProduct->update([
+                    'last_purchase_price' => $newPrice,
+                ]);
+
+                GudangProduct::where('supplier_product_id', $lockedProduct->id)
+                    ->update(['price' => $newPrice]);
+
+                StockSyncService::syncProductCatalog($lockedProduct);
+
+                return $lockedProduct;
+            });
+
+            $formatted = 'Rp ' . number_format($newPrice, 0, ',', '.');
+
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Harga unit ' . $product->item_name . ' berhasil diperbarui.',
+                    'data' => [
+                        'id' => $product->id,
+                        'price' => $newPrice,
+                        'formatted_price' => $formatted,
+                    ],
+                ]);
+            }
+
+            return back()->with('success', 'Harga unit ' . $product->item_name . ' berhasil diperbarui menjadi ' . $formatted . '.');
+        } catch (\Throwable $e) {
+            $msg = \App\Support\FriendlyError::message($e, 'Gagal memperbarui harga unit');
+
+            if ($request->expectsJson() || $request->ajax()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $msg,
+                ], 500);
+            }
+
+            return back()->with('error', $msg);
+        }
+    }
+
+    /**
      * Show edit form.
      */
     public function edit($id)

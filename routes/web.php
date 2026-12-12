@@ -234,6 +234,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/products/import', [App\Http\Controllers\ProductController::class, 'import'])->name('products.import');
     Route::get('/products/export', [App\Http\Controllers\ProductController::class, 'export'])->name('products.export');
     Route::post('/products/sync', [App\Http\Controllers\ProductController::class, 'sync'])->name('products.sync');
+    Route::patch('/products/{product}/price', [App\Http\Controllers\ProductController::class, 'updatePrice'])->name('products.update-price');
     Route::resource('/products', App\Http\Controllers\ProductController::class);
 
     Route::prefix('master-customer')->name('master-customer.')->middleware('role:' . User::ROLE_SUPER_ADMIN . ',' . User::ROLE_SALES)->group(function () {

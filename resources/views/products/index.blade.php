@@ -6,6 +6,22 @@
 
 @push('styles')
     <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/dataTables.bootstrap5.min.css">
+    <style>
+        .inline-price-trigger {
+            cursor: pointer;
+            border-radius: 6px;
+            padding: 3px 6px;
+            margin: -3px -6px;
+            transition: background-color 150ms ease-out;
+        }
+        .inline-price-trigger:hover {
+            background-color: #ecfdf5;
+        }
+        .inline-price-editor {
+            min-width: 195px;
+            max-width: 230px;
+        }
+    </style>
 @endpush
 
 @section('content')
@@ -154,8 +170,38 @@
                                             <span class="text-muted small">-</span>
                                         @endif
                                     </td>
-                                    <td class="fw-bold text-success">
-                                        Rp {{ number_format($effectivePrice, 0, ',', '.') }}
+                                    <td class="align-middle" style="min-width: 170px;">
+                                        <div class="inline-price-cell"
+                                             data-product-id="{{ $product->id }}"
+                                             data-update-url="{{ route('products.update-price', $product->id) }}"
+                                             data-price="{{ (float) $effectivePrice }}">
+                                            <button type="button"
+                                                    class="btn btn-link p-0 text-decoration-none fw-bold text-success d-inline-flex align-items-center gap-1 inline-price-trigger"
+                                                    title="Klik untuk ubah harga unit langsung"
+                                                    aria-label="Ubah harga unit {{ $product->item_name }}">
+                                                <span class="inline-price-display">Rp {{ number_format($effectivePrice, 0, ',', '.') }}</span>
+                                                <i class="feather icon-edit-2 text-muted" style="font-size: 12px;"></i>
+                                            </button>
+                                            <div class="inline-price-editor d-none">
+                                                <div class="input-group input-group-sm">
+                                                    <span class="input-group-text bg-light text-muted fw-semibold">Rp</span>
+                                                    <input type="number"
+                                                           class="form-control inline-price-input"
+                                                           value="{{ (float) $effectivePrice }}"
+                                                           min="0"
+                                                           step="any"
+                                                           aria-label="Harga unit baru untuk {{ $product->item_name }}">
+                                                    <button type="button" class="btn btn-success inline-price-save" title="Simpan harga (Enter)" aria-label="Simpan harga">
+                                                        <i class="feather icon-check"></i>
+                                                    </button>
+                                                    <button type="button" class="btn btn-outline-secondary inline-price-cancel" title="Batal (Esc)" aria-label="Batal">
+                                                        <i class="feather icon-x"></i>
+                                                    </button>
+                                                </div>
+                                                <div class="inline-price-feedback small mt-1 d-none"></div>
+                                            </div>
+                                            <div class="inline-price-saved small text-success fw-semibold mt-1 d-none">Tersimpan</div>
+                                        </div>
                                     </td>
                                     <td>
                                         @if($totalQty > 20)
@@ -361,6 +407,114 @@ $(function() {
                 }
             }
             modalEl.modal('hide');
+        }
+    });
+
+    // Inline Edit Harga Unit langsung dari daftar Master Produk
+    const csrfToken = $('meta[name="csrf-token"]').attr('content') || '{{ csrf_token() }}';
+
+    function closeInlinePriceEditor($cell) {
+        const currentPrice = $cell.data('price');
+        $cell.find('.inline-price-input').val(currentPrice);
+        $cell.find('.inline-price-feedback').addClass('d-none').text('');
+        $cell.find('.inline-price-editor').addClass('d-none');
+        $cell.find('.inline-price-trigger').removeClass('d-none');
+    }
+
+    function saveInlinePrice($cell) {
+        const $saveBtn = $cell.find('.inline-price-save');
+        if ($saveBtn.prop('disabled')) return;
+
+        const $input = $cell.find('.inline-price-input');
+        const $feedback = $cell.find('.inline-price-feedback');
+        const rawVal = String($input.val() ?? '').trim();
+        const parsed = parseFloat(rawVal);
+
+        if (rawVal === '' || isNaN(parsed) || parsed < 0) {
+            $feedback.removeClass('d-none text-success').addClass('text-danger').text('Masukkan angka harga yang valid (>= 0).');
+            $input.focus();
+            return;
+        }
+
+        const url = $cell.data('update-url');
+        const origHtml = $saveBtn.html();
+        $saveBtn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>');
+        $cell.find('.inline-price-cancel, .inline-price-input').prop('disabled', true);
+        $feedback.addClass('d-none').text('');
+
+        fetch(url, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'X-CSRF-TOKEN': csrfToken,
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: JSON.stringify({ price: parsed })
+        })
+        .then(async (res) => {
+            const payload = await res.json().catch(() => ({}));
+            if (!res.ok || !payload.success) {
+                const errMsg = (payload.errors && payload.errors.price && payload.errors.price[0])
+                    || payload.message
+                    || 'Gagal menyimpan harga unit.';
+                throw new Error(errMsg);
+            }
+            return payload;
+        })
+        .then((payload) => {
+            const newPrice = payload.data.price;
+            const formatted = payload.data.formatted_price;
+            $cell.data('price', newPrice);
+            $cell.attr('data-price', newPrice);
+            $cell.find('.inline-price-display').text(formatted);
+            $cell.find('.inline-price-input').val(newPrice);
+            $cell.find('.inline-price-editor').addClass('d-none');
+            $cell.find('.inline-price-trigger').removeClass('d-none');
+
+            const $saved = $cell.find('.inline-price-saved');
+            $saved.removeClass('d-none');
+            clearTimeout($cell.data('saved-timer'));
+            $cell.data('saved-timer', setTimeout(() => $saved.addClass('d-none'), 2200));
+        })
+        .catch((err) => {
+            $feedback.removeClass('d-none text-success').addClass('text-danger').text(err.message || 'Gagal menyimpan harga unit.');
+        })
+        .finally(() => {
+            $saveBtn.prop('disabled', false).html(origHtml);
+            $cell.find('.inline-price-cancel, .inline-price-input').prop('disabled', false);
+        });
+    }
+
+    $(document).on('click', '.inline-price-trigger', function () {
+        const $cell = $(this).closest('.inline-price-cell');
+        $('.inline-price-cell').not($cell).each(function () {
+            if (!$(this).find('.inline-price-editor').hasClass('d-none')) {
+                closeInlinePriceEditor($(this));
+            }
+        });
+        $cell.find('.inline-price-saved').addClass('d-none');
+        $(this).addClass('d-none');
+        $cell.find('.inline-price-editor').removeClass('d-none');
+        const $input = $cell.find('.inline-price-input');
+        $input.val($cell.data('price')).trigger('focus').trigger('select');
+    });
+
+    $(document).on('click', '.inline-price-cancel', function () {
+        closeInlinePriceEditor($(this).closest('.inline-price-cell'));
+    });
+
+    $(document).on('click', '.inline-price-save', function () {
+        saveInlinePrice($(this).closest('.inline-price-cell'));
+    });
+
+    $(document).on('keydown', '.inline-price-input', function (e) {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            saveInlinePrice($(this).closest('.inline-price-cell'));
+        } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeInlinePriceEditor($(this).closest('.inline-price-cell'));
         }
     });
 });
