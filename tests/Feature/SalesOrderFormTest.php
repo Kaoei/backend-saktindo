@@ -375,9 +375,9 @@ test('sales order create with many old items renders compact html without duplic
     expect(property_exists($firstOpt, 'gudang_products'))->toBeFalse();
     expect(property_exists($firstOpt, 'racks_list'))->toBeTrue();
 
-    // Each of the 20 product-select dropdowns should only render its 1 selected <option> (+ placeholder), NOT 30 options x 20 rows = 600
+    // Each of the 20 rendered product-select dropdowns should only render its 1 selected <option> (+ placeholder), NOT 30 options x 20 rows = 600
     $html = $response->getContent();
-    preg_match_all('/<select[^>]*class="[^"]*product-select[^"]*"[^>]*>(.*?)<\/select>/s', $html, $selectMatches);
+    preg_match_all('/<select[^>]*name="items\[\d+\]\[product_code\]"[^>]*>(.*?)<\/select>/s', $html, $selectMatches);
     expect($selectMatches[1])->toHaveCount(20);
     foreach ($selectMatches[1] as $selectInnerHtml) {
         $optionCount = substr_count($selectInnerHtml, '<option ');
