@@ -332,6 +332,7 @@
 
                 @php
                     $discountPercentages = [0, 1, 2, 2.5, 3, 4, 5, 6, 7, 7.5, 8, 9, 10, 11, 12, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30, 32.5, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
+                    $productOptionsById = $productOptions->keyBy('id');
                 @endphp
 
                 <div class="table-responsive">
@@ -351,8 +352,8 @@
                         <tbody>
                             @foreach($items as $index => $item)
                                 @php
-                                    $selectedCode = $item['product_code'] ?? '';
-                                    $selectedProduct = $productOptions->firstWhere('id', $selectedCode);
+                                    $selectedCode = (string) ($item['product_code'] ?? '');
+                                    $selectedProduct = $selectedCode !== '' ? $productOptionsById->get($selectedCode) : null;
                                     $qty = (float) ($item['quantity'] ?? 1);
                                     $price = (float) ($item['unit_price'] ?? ($selectedProduct?->custom_price ?? $selectedProduct?->last_purchase_price ?? 0));
                                     $d1 = (float) ($item['discount_1'] ?? 0);
@@ -368,20 +369,24 @@
                                     <td>
                                         <select name="items[{{ $index }}][product_code]" class="form-select product-select no-select2" required>
                                             <option value="">-- Pilih Produk --</option>
-                                            @foreach($productOptions as $product)
-                                                <option value="{{ $product->id }}"
-                                                    data-name="{{ $product->item_name }}"
-                                                    data-sku="{{ $product->sku ?? '' }}"
-                                                    data-part="{{ $product->part_number ?? '' }}"
-                                                    data-unit="{{ $product->unit ?: 'pcs' }}"
-                                                    data-price="{{ (float) ($product->custom_price ?? $product->last_purchase_price ?? 0) }}"
-                                                    data-discount="{{ (float) ($product->discount_percent ?? 0) }}"
-                                                    data-stock="{{ (float) ($product->available_stock ?? 0) }}"
-                                                    data-location="{{ $product->warehouse_location ?? '-' }}"
-                                                    @selected($selectedCode === $product->id)>
-                                                    {{ $product->item_name }}{{ $product->sku ? ' ('.$product->sku.')' : '' }}
+                                            @if($selectedProduct)
+                                                <option value="{{ $selectedProduct->id }}"
+                                                    data-name="{{ $selectedProduct->item_name }}"
+                                                    data-sku="{{ $selectedProduct->sku ?? '' }}"
+                                                    data-part="{{ $selectedProduct->part_number ?? '' }}"
+                                                    data-unit="{{ $selectedProduct->unit ?: 'pcs' }}"
+                                                    data-price="{{ (float) ($selectedProduct->custom_price ?? $selectedProduct->last_purchase_price ?? 0) }}"
+                                                    data-discount="{{ (float) ($selectedProduct->discount_percent ?? 0) }}"
+                                                    data-stock="{{ (float) ($selectedProduct->available_stock ?? 0) }}"
+                                                    data-location="{{ $selectedProduct->warehouse_location ?? '-' }}"
+                                                    selected>
+                                                    {{ $selectedProduct->item_name }}{{ $selectedProduct->sku ? ' ('.$selectedProduct->sku.')' : '' }}
                                                 </option>
-                                            @endforeach
+                                            @elseif($selectedCode !== '')
+                                                <option value="{{ $selectedCode }}" selected>
+                                                    {{ $item['product_name'] ?? $selectedCode }}
+                                                </option>
+                                            @endif
                                         </select>
                                         <input type="hidden" name="items[{{ $index }}][product_name]" class="product-name-input" value="{{ $item['product_name'] ?? $selectedProduct?->item_name }}">
                                     </td>
@@ -635,6 +640,42 @@
     $(function () {
         let itemIndex = {{ count($items) }};
         const productOptions = @json($productOptions);
+        const productMap = {};
+        const select2ProductData = productOptions.map(function (p) {
+            const id = String(p.id);
+            productMap[id] = p;
+            const name = String(p.item_name || '');
+            const sku = String(p.sku || '');
+            const part = String(p.part_number || '');
+            const location = String(p.warehouse_location || '-');
+            const unit = p.unit || 'pcs';
+            const price = parseFloat(p.custom_price ?? p.last_purchase_price ?? 0) || 0;
+            const discount = parseFloat(p.discount_percent ?? 0) || 0;
+            const stock = parseFloat(p.available_stock ?? 0) || 0;
+
+            return {
+                id: id,
+                text: sku ? `${name} (${sku})` : name,
+                name: name,
+                sku: sku,
+                part: part,
+                unit: unit,
+                price: price,
+                discount: discount,
+                stock: stock,
+                location: location,
+                searchText: `${name} ${sku} ${part} ${location}`.toLowerCase(),
+            };
+        });
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
 
         function formatNumber(value) {
             return Number(value || 0).toLocaleString('id-ID', {
@@ -691,39 +732,49 @@
         $('#order_discount, #order_dp').on('input change', calculateSummary);
 
         function formatProductOption(data) {
+            if (data.loading) {
+                return $('<span class="text-muted small py-2 d-block">Memuat produk...</span>');
+            }
             if (!data.id) {
-                return $('<span class="text-muted">' + (data.text || '-- Pilih Produk --') + '</span>');
+                return $('<span class="text-muted">' + escapeHtml(data.text || '-- Pilih Produk --') + '</span>');
             }
 
-            const $el = $(data.element);
-            const name = $el.data('name') || data.text || '';
-            const sku = $el.data('sku') || '';
-            const partNumber = $el.data('part') || '';
-            const unit = $el.data('unit') || 'pcs';
-            const location = $el.data('location') || '-';
-            const stock = parseFloat($el.data('stock')) || 0;
-            const price = parseFloat($el.data('price')) || 0;
+            const prod = productMap[String(data.id)];
+            const $el = data.element ? $(data.element) : $();
+            const name = data.name || prod?.item_name || $el.data('name') || data.text || '';
+            const sku = data.sku ?? prod?.sku ?? $el.data('sku') ?? '';
+            const partNumber = data.part ?? prod?.part_number ?? $el.data('part') ?? '';
+            const unit = data.unit || prod?.unit || $el.data('unit') || 'pcs';
+            const location = data.location || prod?.warehouse_location || $el.data('location') || '-';
+            const stock = parseFloat(data.stock ?? prod?.available_stock ?? $el.data('stock') ?? 0) || 0;
+            const price = parseFloat(data.price ?? prod?.custom_price ?? prod?.last_purchase_price ?? $el.data('price') ?? 0) || 0;
+
+            const safeName = escapeHtml(name);
+            const safeSku = escapeHtml(sku);
+            const safePart = escapeHtml(partNumber);
+            const safeUnit = escapeHtml(unit);
+            const safeLocation = escapeHtml(location);
 
             let subMeta = [];
-            if (sku) subMeta.push(`<span class="badge bg-light text-secondary border me-1"><i class="feather icon-tag me-1"></i>${sku}</span>`);
-            if (partNumber) subMeta.push(`<span class="badge bg-light text-muted border me-1"><i class="feather icon-hash me-1"></i>${partNumber}</span>`);
+            if (sku) subMeta.push(`<span class="badge bg-light text-secondary border me-1"><i class="feather icon-tag me-1"></i>${safeSku}</span>`);
+            if (partNumber) subMeta.push(`<span class="badge bg-light text-muted border me-1"><i class="feather icon-hash me-1"></i>${safePart}</span>`);
             const metaHtml = subMeta.length > 0 ? `<div class="mt-1">${subMeta.join('')}</div>` : '';
 
             const stockBadge = stock > 0
-                ? `<span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">${formatNumber(stock)} ${unit}</span>`
-                : `<span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1">0 ${unit}</span>`;
+                ? `<span class="badge bg-success-subtle text-success border border-success-subtle px-2 py-1">${formatNumber(stock)} ${safeUnit}</span>`
+                : `<span class="badge bg-danger-subtle text-danger border border-danger-subtle px-2 py-1">0 ${safeUnit}</span>`;
 
             const priceFormatted = price > 0 ? 'Rp ' + formatNumber(price) : '<span class="text-muted">-</span>';
 
             return $(`
                 <div class="product-opt-row">
                     <div class="col-prod-name pe-2">
-                        <div class="fw-semibold text-dark text-truncate" title="${name}">${name}</div>
+                        <div class="fw-semibold text-dark text-truncate" title="${safeName}">${safeName}</div>
                         ${metaHtml}
                     </div>
                     <div class="col-prod-loc pe-2">
-                        <div class="small text-truncate text-secondary" title="${location}">
-                            <i class="feather icon-map-pin text-primary me-1"></i>${location}
+                        <div class="small text-truncate text-secondary" title="${safeLocation}">
+                            <i class="feather icon-map-pin text-primary me-1"></i>${safeLocation}
                         </div>
                     </div>
                     <div class="col-prod-stock pe-2">
@@ -740,32 +791,11 @@
             if (!data.id) {
                 return data.text || '-- Pilih Produk --';
             }
-            const $el = $(data.element);
-            const name = $el.data('name') || data.text || '';
-            const sku = $el.data('sku');
+            const prod = productMap[String(data.id)];
+            const $el = data.element ? $(data.element) : $();
+            const name = data.name || prod?.item_name || $el.data('name') || data.text || '';
+            const sku = data.sku ?? prod?.sku ?? $el.data('sku') ?? '';
             return sku ? `${name} (${sku})` : name;
-        }
-
-        function matchProduct(params, data) {
-            if ($.trim(params.term) === '') {
-                return data;
-            }
-            if (typeof data.text === 'undefined') {
-                return null;
-            }
-
-            const term = params.term.toLowerCase();
-            const $el = $(data.element);
-            const name = String($el.data('name') || data.text || '').toLowerCase();
-            const sku = String($el.data('sku') || '').toLowerCase();
-            const part = String($el.data('part') || '').toLowerCase();
-            const location = String($el.data('location') || '').toLowerCase();
-
-            if (name.indexOf(term) > -1 || sku.indexOf(term) > -1 || part.indexOf(term) > -1 || location.indexOf(term) > -1) {
-                return data;
-            }
-
-            return null;
         }
 
         function initProductSelect($elements) {
@@ -782,7 +812,44 @@
                     allowClear: false,
                     templateResult: formatProductOption,
                     templateSelection: formatProductSelection,
-                    matcher: matchProduct
+                    ajax: {
+                        delay: 60,
+                        cache: false,
+                        data: function (params) {
+                            return {
+                                q: params.term || '',
+                                page: params.page || 1,
+                            };
+                        },
+                        transport: function (params, success) {
+                            const term = String((params.data && params.data.q) || '').trim().toLowerCase();
+                            const page = Math.max(1, parseInt((params.data && params.data.page) || 1, 10));
+                            const perPage = 50;
+
+                            const filtered = term === ''
+                                ? select2ProductData
+                                : select2ProductData.filter(function (item) {
+                                    return item.searchText.indexOf(term) !== -1;
+                                });
+
+                            const start = (page - 1) * perPage;
+                            const end = start + perPage;
+
+                            success({
+                                results: filtered.slice(start, end),
+                                pagination: {
+                                    more: end < filtered.length,
+                                },
+                            });
+
+                            return {
+                                abort: function () {},
+                            };
+                        },
+                        processResults: function (data) {
+                            return data;
+                        },
+                    },
                 });
             });
         }
@@ -806,25 +873,46 @@
         // Initialize existing product selects
         initProductSelect($('.product-select'));
 
-        const productMap = {};
-        productOptions.forEach(p => {
-            productMap[p.id] = p;
-        });
-
-        function buildProductOptionsHtml(selectedId = '') {
+        function buildProductOptionsHtml(selectedId = '', fallbackLabel = '') {
             let options = '<option value="">-- Pilih Produk --</option>';
-            productOptions.forEach(p => {
-                const selected = p.id === selectedId ? 'selected' : '';
-                const skuText = p.sku ? ` (${p.sku})` : '';
-                const nameEsc = String(p.item_name || '').replace(/"/g, '&quot;');
-                const skuEsc = String(p.sku || '').replace(/"/g, '&quot;');
-                const partEsc = String(p.part_number || '').replace(/"/g, '&quot;');
-                const locationEsc = String(p.warehouse_location || '-').replace(/"/g, '&quot;');
-                const price = p.custom_price || p.last_purchase_price || 0;
-                const discount = p.discount_percent || 0;
-                options += `<option value="${p.id}" data-name="${nameEsc}" data-sku="${skuEsc}" data-part="${partEsc}" data-unit="${p.unit || 'pcs'}" data-price="${price}" data-discount="${discount}" data-stock="${p.available_stock || 0}" data-location="${locationEsc}" ${selected}>${nameEsc}${skuText}</option>`;
-            });
+            const selKey = String(selectedId || '');
+            if (selKey !== '') {
+                const p = productMap[selKey];
+                if (p) {
+                    const skuText = p.sku ? ` (${escapeHtml(p.sku)})` : '';
+                    const nameEsc = escapeHtml(p.item_name || '');
+                    const skuEsc = escapeHtml(p.sku || '');
+                    const partEsc = escapeHtml(p.part_number || '');
+                    const unitEsc = escapeHtml(p.unit || 'pcs');
+                    const locationEsc = escapeHtml(p.warehouse_location || '-');
+                    const price = p.custom_price ?? p.last_purchase_price ?? 0;
+                    const discount = p.discount_percent ?? 0;
+                    options += `<option value="${escapeHtml(p.id)}" data-name="${nameEsc}" data-sku="${skuEsc}" data-part="${partEsc}" data-unit="${unitEsc}" data-price="${price}" data-discount="${discount}" data-stock="${p.available_stock || 0}" data-location="${locationEsc}" selected>${nameEsc}${skuText}</option>`;
+                } else {
+                    options += `<option value="${escapeHtml(selKey)}" selected>${escapeHtml(fallbackLabel || selKey)}</option>`;
+                }
+            }
             return options;
+        }
+
+        function buildRackOptionsHtml(productId = '', selectedRackId = '') {
+            let html = '<option value="">-- Auto / Bebas --</option>';
+            const prod = productId ? productMap[String(productId)] : null;
+            let hasNearbyOption = false;
+            if (prod && Array.isArray(prod.racks_list) && prod.racks_list.length > 0) {
+                prod.racks_list.forEach(rk => {
+                    if (String(rk.rack_id || '').toUpperCase().includes('NEARBY')) {
+                        hasNearbyOption = true;
+                    }
+                    const sel = (String(selectedRackId) === String(rk.rack_id)) ? 'selected' : '';
+                    html += `<option value="${escapeHtml(rk.rack_id)}" ${sel}>${escapeHtml(rk.label)}</option>`;
+                });
+            }
+            if (!hasNearbyOption) {
+                const selNearby = (String(selectedRackId || '').toUpperCase() === 'NEARBY') ? 'selected' : '';
+                html += `<option value="NEARBY" ${selNearby}>Rak NEARBY (Toko / Cabang Terdekat)</option>`;
+            }
+            return html;
         }
 
         const discountPercentages = [0, 1, 2, 2.5, 3, 4, 5, 6, 7, 7.5, 8, 9, 10, 11, 12, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30, 32.5, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80];
@@ -934,21 +1022,7 @@
                 // Populate rack selection (selalu pastikan opsi NEARBY tersedia)
                 const $rackSelect = $row.find('.rack-select');
                 const currRackVal = $rackSelect.val();
-                $rackSelect.empty().append('<option value="">-- Auto / Bebas --</option>');
-                let hasNearbyOption = false;
-                if (prod && prod.racks_list && prod.racks_list.length > 0) {
-                    prod.racks_list.forEach(rk => {
-                        if (String(rk.rack_id || '').toUpperCase().includes('NEARBY')) {
-                            hasNearbyOption = true;
-                        }
-                        const sel = (currRackVal === rk.rack_id) ? 'selected' : '';
-                        $rackSelect.append(`<option value="${rk.rack_id}" ${sel}>${rk.label}</option>`);
-                    });
-                }
-                if (!hasNearbyOption) {
-                    const selNearby = (String(currRackVal || '').toUpperCase() === 'NEARBY') ? 'selected' : '';
-                    $rackSelect.append(`<option value="NEARBY" ${selNearby}>Rak NEARBY (Toko / Cabang Terdekat)</option>`);
-                }
+                $rackSelect.html(buildRackOptionsHtml(selectedVal, currRackVal));
                 
                 const $disc1 = $row.find('.disc1-input');
                 if (disc1 > 0 && (!$disc1.val() || parseFloat($disc1.val()) === 0)) {
@@ -1177,7 +1251,8 @@
 
             bundle.items.forEach(it => {
                 const totalItemQty = it.qty * pkgQty;
-                const optionsHtml = buildProductOptionsHtml();
+                const optionsHtml = buildProductOptionsHtml(it.product_id, it.product_name);
+                const rackOptionsHtml = buildRackOptionsHtml(it.product_id);
                 const d1Html = buildDiscountSelectHtml(`items[${itemIndex}][discount_1]`, 'disc1-input', 0);
                 const d2Html = buildDiscountSelectHtml(`items[${itemIndex}][discount_2]`, 'disc2-input', 0);
                 const d3Html = buildDiscountSelectHtml(`items[${itemIndex}][discount_3]`, 'disc3-input', 0);
@@ -1189,11 +1264,16 @@
                             <select name="items[${itemIndex}][product_code]" class="form-select product-select no-select2" required>
                                 ${optionsHtml}
                             </select>
-                            <input type="hidden" name="items[${itemIndex}][product_name]" class="product-name-input" value="${it.product_name}">
-                            <small class="text-success d-block mt-1"><i class="feather icon-gift me-1"></i>${bundle.name} (${pkgQty} paket)</small>
+                            <input type="hidden" name="items[${itemIndex}][product_name]" class="product-name-input" value="${escapeHtml(it.product_name)}">
+                            <small class="text-success d-block mt-1"><i class="feather icon-gift me-1"></i>${escapeHtml(bundle.name)} (${pkgQty} paket)</small>
                         </td>
                         <td>
-                            <input type="text" name="items[${itemIndex}][unit]" class="form-control unit-input text-center px-1" value="${it.unit}" required>
+                            <select name="items[${itemIndex}][rack_id]" class="form-select form-select-sm rack-select">
+                                ${rackOptionsHtml}
+                            </select>
+                        </td>
+                        <td>
+                            <input type="text" name="items[${itemIndex}][unit]" class="form-control unit-input text-center px-1" value="${escapeHtml(it.unit)}" required>
                         </td>
                         <td>
                             <div class="input-group input-group-sm" style="min-width: 105px;">

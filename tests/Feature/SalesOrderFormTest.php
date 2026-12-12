@@ -321,3 +321,119 @@ test('user can generate and print proforma invoice for pre-order', function () {
     $printResponse->assertSee('PT Customer Proforma');
 });
 
+test('sales order create with many old items renders compact html without duplicating all product options per row', function () {
+    $user = User::factory()->create([
+        'role' => User::ROLE_SUPER_ADMIN,
+    ]);
+
+    $supplier = Supplier::create([
+        'name' => 'PT Bulk Perf Supplier',
+        'status' => 'active',
+    ]);
+
+    $products = [];
+    for ($i = 1; $i <= 30; $i++) {
+        $products[] = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'item_name' => sprintf('Produk Perf %02d', $i),
+            'sku' => sprintf('SKU-PERF-%02d', $i),
+            'unit' => 'pcs',
+            'last_purchase_price' => 10000 * $i,
+            'status' => 'active',
+        ]);
+    }
+
+    // Simulate validation redirect carrying 20 old items
+    $oldItems = [];
+    for ($i = 0; $i < 20; $i++) {
+        $p = $products[$i];
+        $oldItems[] = [
+            'product_code' => $p->id,
+            'product_name' => $p->item_name,
+            'rack_id' => '',
+            'unit' => 'pcs',
+            'quantity' => 1,
+            'unit_price' => 10000,
+            'discount_1' => 0,
+            'discount_2' => 0,
+            'discount_3' => 0,
+            'discount_4' => 0,
+        ];
+    }
+
+    $response = $this->actingAs($user)
+        ->withSession(['_old_input' => ['items' => $oldItems]])
+        ->get(route('sales-finance.create'));
+
+    $response->assertOk();
+
+    $productOptions = $response->viewData('productOptions');
+    expect($productOptions)->toHaveCount(30);
+
+    // Ensure lightweight objects do NOT carry nested Eloquent relation trees
+    $firstOpt = $productOptions->first();
+    expect(property_exists($firstOpt, 'gudang_products'))->toBeFalse();
+    expect(property_exists($firstOpt, 'racks_list'))->toBeTrue();
+
+    // Each of the 20 product-select dropdowns should only render its 1 selected <option> (+ placeholder), NOT 30 options x 20 rows = 600
+    $html = $response->getContent();
+    preg_match_all('/<select[^>]*class="[^"]*product-select[^"]*"[^>]*>(.*?)<\/select>/s', $html, $selectMatches);
+    expect($selectMatches[1])->toHaveCount(20);
+    foreach ($selectMatches[1] as $selectInnerHtml) {
+        $optionCount = substr_count($selectInnerHtml, '<option ');
+        expect($optionCount)->toBe(2);
+    }
+});
+
+test('sales order productOptions resolves catalog fallback price without N+1 queries', function () {
+    $user = User::factory()->create([
+        'role' => User::ROLE_SUPER_ADMIN,
+    ]);
+
+    $supplier = Supplier::create([
+        'name' => 'PT Fallback Price Supplier',
+        'status' => 'active',
+    ]);
+
+    $zeroPriceProducts = [];
+    for ($i = 1; $i <= 15; $i++) {
+        $sku = sprintf('SKU-FB-%02d', $i);
+        $zeroPriceProducts[] = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'item_name' => sprintf('Barang Fallback %02d', $i),
+            'sku' => $sku,
+            'unit' => 'pcs',
+            'last_purchase_price' => 0,
+            'status' => 'active',
+        ]);
+
+        \App\Models\Product::create([
+            'product_id' => sprintf('CAT-FB-%02d', $i),
+            'product_name' => sprintf('Barang Fallback %02d', $i),
+            'seller_sku' => $sku,
+            'variation_value' => 'V' . $i,
+            'price' => 25000 + ($i * 1000),
+        ]);
+    }
+
+    \Illuminate\Support\Facades\DB::flushQueryLog();
+    \Illuminate\Support\Facades\DB::enableQueryLog();
+
+    $response = $this->actingAs($user)->get(route('sales-finance.create'));
+
+    $queries = \Illuminate\Support\Facades\DB::getQueryLog();
+    \Illuminate\Support\Facades\DB::disableQueryLog();
+
+    $response->assertOk();
+
+    // Must stay constant query count (well under 15 even with 15 zero-price products)
+    expect(count($queries))->toBeLessThan(15);
+
+    $productOptions = $response->viewData('productOptions');
+    $first = $productOptions->firstWhere('id', $zeroPriceProducts[0]->id);
+    expect($first)->not->toBeNull();
+    expect($first->custom_price)->toEqual(26000.0);
+    expect($first->item_name)->toContain('[Variasi: V1]');
+});
+
+

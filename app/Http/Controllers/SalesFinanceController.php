@@ -4423,9 +4423,8 @@ private function findActiveMergedInvoice(
 
     private function productOptions()
     {
-        $products = SupplierProduct::query()
+        $products = DB::table('supplier_products')
             ->where('status', 'active')
-            ->with(['gudangProducts.rack'])
             ->orderBy('item_name')
             ->get([
                 'id',
@@ -4436,256 +4435,201 @@ private function findActiveMergedInvoice(
                 'last_purchase_price',
             ]);
 
-        $skus = $products->pluck('sku')->filter()->unique()->values();
-        $catalogBySku = $skus->isNotEmpty()
-            ? Product::query()
-                ->whereIn('seller_sku', $skus)
-                ->get(['seller_sku', 'variation_value'])
-                ->keyBy('seller_sku')
-            : collect();
+        if ($products->isEmpty()) {
+            return collect();
+        }
 
-        $nearbyRacks = \App\Models\Rak::query()
-            ->whereRaw('UPPER(rak_kode) LIKE ?', ['%NEARBY%'])
+        $gudangProductsByProduct = DB::table('gudang_products')
+            ->whereNull('deleted_at')
+            ->get([
+                'supplier_product_id',
+                'rack_id',
+                'gudang_type',
+                'qty',
+                'price',
+                'discount',
+            ])
+            ->groupBy('supplier_product_id');
+
+        $allRacks = DB::table('raks')
+            ->whereNull('deleted_at')
             ->orderBy('rak_kode')
             ->get(['rak_kode', 'gudang']);
 
-        return $products->map(
-                function ($product) use ($catalogBySku, $nearbyRacks) {
+        $racksByCode = [];
+        $nearbyRacks = [];
+        foreach ($allRacks as $rk) {
+            $racksByCode[$rk->rak_kode] = $rk;
+            if (stripos((string) $rk->rak_kode, 'NEARBY') !== false) {
+                $nearbyRacks[] = $rk;
+            }
+        }
 
-                    $cat = $product->sku ? $catalogBySku->get($product->sku) : null;
-                    if ($cat && !empty($cat->variation_value)) {
-                        $vVal = trim($cat->variation_value);
-                        if ($vVal !== '' && !str_contains(strtolower($product->item_name), strtolower($vVal))) {
-                            $product->item_name .= " [Variasi: {$vVal}]";
-                        }
-                    }
+        $catalogBySku = [];
+        $catalogPriceBySku = [];
+        $catalogPriceByName = [];
 
-                    $gProducts =
-                        $product
-                            ->gudangProducts;
+        $catalogRows = DB::table('products')->get([
+            'seller_sku',
+            'product_name',
+            'variation_value',
+            'price',
+        ]);
 
-                    $availableStock =
-                        $gProducts->sum('qty');
-
-                    $locations = [];
-
-                    foreach (
-                        $gProducts
-                        as $gp
-                    ) {
-
-                        if (
-                            $gp->qty > 0
-                        ) {
-
-                            $gType =
-                                strtoupper(
-                                    $gp->gudang_type
-                                    ?: 'JS'
-                                );
-
-                            $rakKode =
-                                $gp->rack
-                                    ->rak_kode
-                                ?? $gp->rack_id
-                                ?? '-';
-
-                            $unitStr =
-                                $product->unit
-                                ?: 'pcs';
-
-                            $locations[] =
-                                "{$gType}: {$rakKode} ({$gp->qty} {$unitStr})";
-                        }
-                    }
-
-                    if (
-                        empty($locations)
-                    ) {
-
-                        $firstGp =
-                            $gProducts
-                                ->first();
-
-                        if ($firstGp) {
-
-                            $gType =
-                                strtoupper(
-                                    $firstGp
-                                        ->gudang_type
-                                    ?: 'JS'
-                                );
-
-                            $rakKode =
-                                $firstGp
-                                    ->rack
-                                    ->rak_kode
-                                ?? $firstGp
-                                    ->rack_id
-                                ?? '-';
-
-                            $unitStr =
-                                $product->unit
-                                ?: 'pcs';
-
-                            $locations[] =
-                                "{$gType}: {$rakKode} (0 {$unitStr})";
-
-                        } else {
-
-                            $locations[] =
-                                '- Belum di Rak -';
-                        }
-                    }
-
-                    $product->available_stock =
-                        $availableStock;
-
-                    $product->warehouse_location =
-                        implode(
-                            ' | ',
-                            $locations
-                        );
-
-                    $racksList = [];
-                    $seenRackCodes = [];
-                    foreach ($gProducts as $gp) {
-                        $rakKode = $gp->rack->rak_kode ?? $gp->rack_id;
-                        if ($rakKode && $gp->qty > 0) {
-                            $gt = strtoupper($gp->gudang_type ?: ($gp->rack->gudang ?? 'JS'));
-                            $racksList[] = [
-                                'rack_id' => $rakKode,
-                                'gudang_type' => $gt,
-                                'qty' => (float) $gp->qty,
-                                'label' => "Rak {$rakKode} [{$gt}] (Tersedia: {$gp->qty} " . ($product->unit ?: 'pcs') . ")",
-                            ];
-                            $seenRackCodes[strtoupper((string) $rakKode)] = true;
-                        }
-                    }
-
-                    // Selalu sediakan opsi rak NEARBY walaupun stok produk kosong (0)
-                    if ($nearbyRacks->isNotEmpty()) {
-                        foreach ($nearbyRacks as $nr) {
-                            $nrKey = strtoupper((string) $nr->rak_kode);
-                            if (!isset($seenRackCodes[$nrKey])) {
-                                $nrGudang = strtoupper((string) ($nr->gudang ?: 'NEARBY'));
-                                $racksList[] = [
-                                    'rack_id' => $nr->rak_kode,
-                                    'gudang_type' => $nrGudang,
-                                    'qty' => 0,
-                                    'label' => "Rak {$nr->rak_kode} [{$nrGudang}] (Nearby / Tanpa Stok)",
-                                ];
-                                $seenRackCodes[$nrKey] = true;
-                            }
-                        }
-                    } elseif (!isset($seenRackCodes['NEARBY'])) {
-                        $racksList[] = [
-                            'rack_id' => 'NEARBY',
-                            'gudang_type' => 'NEARBY',
-                            'qty' => 0,
-                            'label' => 'Rak NEARBY (Toko / Cabang Terdekat)',
-                        ];
-                    }
-                    $product->racks_list = $racksList;
-
-                    $gProduct =
-                        $gProducts
-                            ->where(
-                                'price',
-                                '>',
-                                0
-                            )
-                            ->sortByDesc(
-                                'qty'
-                            )
-                            ->first()
-                        ?: (
-                            $gProducts
-                                ->firstWhere(
-                                    'qty',
-                                    '>',
-                                    0
-                                )
-                            ?: $gProducts->first()
-                        );
-
-                    $price =
-                        $gProduct &&
-                        floatval(
-                            $gProduct->price
-                        ) > 0
-                            ? floatval(
-                                $gProduct->price
-                            )
-                            : floatval(
-                                $product
-                                    ->last_purchase_price
-                            );
-
-                    if (
-                        $price <= 0
-                    ) {
-
-                        $masterProd =
-                            \App\Models\Product::where(
-                                function ($q)
-                                use ($product) {
-
-                                    if (
-                                        $product->sku
-                                    ) {
-
-                                        $q->where(
-                                            'seller_sku',
-                                            $product->sku
-                                        );
-                                    }
-
-                                    if (
-                                        $product->item_name
-                                    ) {
-
-                                        $q->orWhere(
-                                            'product_name',
-                                            $product->item_name
-                                        );
-                                    }
-                                }
-                            )->first();
-
-                        if (
-                            $masterProd &&
-                            floatval(
-                                $masterProd->price
-                            ) > 0
-                        ) {
-
-                            $price =
-                                floatval(
-                                    $masterProd
-                                        ->price
-                                );
-                        }
-                    }
-
-                    $product->custom_price =
-                        $price;
-
-                    $product->discount_percent =
-                        $gProduct
-                            ? floatval(
-                                $gProduct
-                                    ->discount
-                            )
-                            : 0;
-
-                    $product->unit =
-                        $product->unit
-                        ?: 'pcs';
-
-                    return $product;
+        foreach ($catalogRows as $row) {
+            if (!empty($row->seller_sku)) {
+                $catalogBySku[$row->seller_sku] = $row;
+                if (!isset($catalogPriceBySku[$row->seller_sku]) && (float) $row->price > 0) {
+                    $catalogPriceBySku[$row->seller_sku] = (float) $row->price;
                 }
-            );
+            }
+            if (!empty($row->product_name)) {
+                $nameKey = mb_strtolower(trim((string) $row->product_name));
+                if (!isset($catalogPriceByName[$nameKey]) && (float) $row->price > 0) {
+                    $catalogPriceByName[$nameKey] = (float) $row->price;
+                }
+            }
+        }
+
+        return $products->map(function ($product) use (
+            $gudangProductsByProduct,
+            $racksByCode,
+            $nearbyRacks,
+            $catalogBySku,
+            $catalogPriceBySku,
+            $catalogPriceByName
+        ) {
+            $rawItemName = (string) ($product->item_name ?? '');
+            $itemName = $rawItemName;
+            $unitStr = $product->unit ?: 'pcs';
+
+            $cat = !empty($product->sku) ? ($catalogBySku[$product->sku] ?? null) : null;
+            if ($cat && !empty($cat->variation_value)) {
+                $vVal = trim((string) $cat->variation_value);
+                if ($vVal !== '' && !str_contains(strtolower($itemName), strtolower($vVal))) {
+                    $itemName .= " [Variasi: {$vVal}]";
+                }
+            }
+
+            $gProducts = $gudangProductsByProduct->get($product->id, collect());
+
+            $availableStock = 0;
+            $locations = [];
+            $racksList = [];
+            $seenRackCodes = [];
+
+            $bestPricedGp = null;
+            $firstPositiveQtyGp = null;
+            $firstGp = null;
+
+            foreach ($gProducts as $gp) {
+                if ($firstGp === null) {
+                    $firstGp = $gp;
+                }
+
+                $qty = (float) $gp->qty;
+                $availableStock += $qty;
+
+                $rackObj = $gp->rack_id !== null ? ($racksByCode[$gp->rack_id] ?? null) : null;
+                $rakKode = $rackObj->rak_kode ?? $gp->rack_id ?? '-';
+
+                if ($qty > 0) {
+                    if ($firstPositiveQtyGp === null) {
+                        $firstPositiveQtyGp = $gp;
+                    }
+
+                    $gType = strtoupper((string) ($gp->gudang_type ?: 'JS'));
+                    $locations[] = "{$gType}: {$rakKode} ({$gp->qty} {$unitStr})";
+
+                    $rackCodeVal = $rackObj->rak_kode ?? $gp->rack_id;
+                    if ($rackCodeVal) {
+                        $gt = strtoupper((string) ($gp->gudang_type ?: ($rackObj->gudang ?? 'JS')));
+                        $racksList[] = [
+                            'rack_id' => $rackCodeVal,
+                            'gudang_type' => $gt,
+                            'qty' => $qty,
+                            'label' => "Rak {$rackCodeVal} [{$gt}] (Tersedia: {$gp->qty} {$unitStr})",
+                        ];
+                        $seenRackCodes[strtoupper((string) $rackCodeVal)] = true;
+                    }
+                }
+
+                if ((float) $gp->price > 0) {
+                    if ($bestPricedGp === null || $qty > (float) $bestPricedGp->qty) {
+                        $bestPricedGp = $gp;
+                    }
+                }
+            }
+
+            if (empty($locations)) {
+                if ($firstGp !== null) {
+                    $gType = strtoupper((string) ($firstGp->gudang_type ?: 'JS'));
+                    $firstRackObj = $firstGp->rack_id !== null ? ($racksByCode[$firstGp->rack_id] ?? null) : null;
+                    $rakKode = $firstRackObj->rak_kode ?? $firstGp->rack_id ?? '-';
+                    $locations[] = "{$gType}: {$rakKode} (0 {$unitStr})";
+                } else {
+                    $locations[] = '- Belum di Rak -';
+                }
+            }
+
+            // Selalu sediakan opsi rak NEARBY walaupun stok produk kosong (0)
+            if (!empty($nearbyRacks)) {
+                foreach ($nearbyRacks as $nr) {
+                    $nrKey = strtoupper((string) $nr->rak_kode);
+                    if (!isset($seenRackCodes[$nrKey])) {
+                        $nrGudang = strtoupper((string) ($nr->gudang ?: 'NEARBY'));
+                        $racksList[] = [
+                            'rack_id' => $nr->rak_kode,
+                            'gudang_type' => $nrGudang,
+                            'qty' => 0,
+                            'label' => "Rak {$nr->rak_kode} [{$nrGudang}] (Nearby / Tanpa Stok)",
+                        ];
+                        $seenRackCodes[$nrKey] = true;
+                    }
+                }
+            } elseif (!isset($seenRackCodes['NEARBY'])) {
+                $racksList[] = [
+                    'rack_id' => 'NEARBY',
+                    'gudang_type' => 'NEARBY',
+                    'qty' => 0,
+                    'label' => 'Rak NEARBY (Toko / Cabang Terdekat)',
+                ];
+            }
+
+            $gProduct = $bestPricedGp ?: ($firstPositiveQtyGp ?: $firstGp);
+
+            $price = ($gProduct && (float) $gProduct->price > 0)
+                ? (float) $gProduct->price
+                : (float) ($product->last_purchase_price ?? 0);
+
+            if ($price <= 0) {
+                if (!empty($product->sku) && isset($catalogPriceBySku[$product->sku])) {
+                    $price = $catalogPriceBySku[$product->sku];
+                } else {
+                    $nameKey = mb_strtolower(trim($itemName));
+                    $rawNameKey = mb_strtolower(trim($rawItemName));
+                    if (isset($catalogPriceByName[$nameKey])) {
+                        $price = $catalogPriceByName[$nameKey];
+                    } elseif (isset($catalogPriceByName[$rawNameKey])) {
+                        $price = $catalogPriceByName[$rawNameKey];
+                    }
+                }
+            }
+
+            return (object) [
+                'id' => $product->id,
+                'sku' => $product->sku,
+                'part_number' => $product->part_number,
+                'item_name' => $itemName,
+                'unit' => $unitStr,
+                'last_purchase_price' => (float) ($product->last_purchase_price ?? 0),
+                'custom_price' => $price,
+                'discount_percent' => $gProduct ? (float) ($gProduct->discount ?? 0) : 0,
+                'available_stock' => $availableStock,
+                'warehouse_location' => implode(' | ', $locations),
+                'racks_list' => $racksList,
+            ];
+        });
     }
 
     /*
