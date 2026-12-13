@@ -381,4 +381,202 @@ class StockFullIntegrationTest extends TestCase
         $this->assertEquals(1, $reconcileStats['deduplicated']);
         $this->assertThreeWayStockSynced($spB, 48, 'after reconcileWithPhysicalStock removes dup auto-reconcile');
     }
+
+    public function test_deleting_stock_mutation_reverses_gudang_product_qty_and_keeps_three_way_sync(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier Mut Del', 'status' => 'active']);
+        $rack = Rak::firstOrCreate(['rak_kode' => 'TR DPN 20'], ['location' => 'RK Depan', 'gudang' => 'rk']);
+
+        $sp = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-MUTDEL-01',
+            'item_name' => 'PIPA TEST DELETE MUTASI',
+            'last_purchase_price' => 12000,
+            'unit' => 'BTG',
+            'status' => 'active',
+        ]);
+
+        // Add +800 via inbound and +292 via stock adjustment
+        $inb = InBound::create([
+            'id' => InBound::generateId(),
+            'supplier_id' => $supplier->id,
+            'supplier_product_id' => $sp->id,
+            'qty_received' => 800,
+            'qty_allocated' => 800,
+            'hpp' => 12000,
+            'received_date' => now()->toDateString(),
+            'status' => 'pending',
+        ]);
+        StockSyncService::storeInboundToRack($inb, $rack->rak_kode, 'RK', 800);
+        $this->assertThreeWayStockSynced($sp, 800, 'after inbound 800');
+
+        $this->post(route('stock-adjustments.store'), [
+            'supplier_product_id' => $sp->id,
+            'rack_id' => $rack->rak_kode,
+            'adjustment_mode' => 'add',
+            'qty' => 292,
+            'notes' => 'STOK AWAL',
+        ])->assertRedirect(route('stock-adjustments.index'));
+        $this->assertThreeWayStockSynced($sp, 1092, 'after adjust +292');
+
+        // Delete the +292 mutation from Kartu Stok -> gudang_products.qty & catalog MUST also drop back to 800!
+        $adjMut = StockMutation::where('supplier_product_id', $sp->id)
+            ->where('mutation_type', 'adjustment')
+            ->firstOrFail();
+
+        $this->delete(route('stock-cards.mutations.destroy', $adjMut->id))->assertRedirect();
+        $this->assertThreeWayStockSynced($sp, 800, 'after deleting +292 mutation from Kartu Stok');
+    }
+
+    public function test_sync_gudang_qty_from_mutations_repairs_clamping_and_multi_rack_drift(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier Drift Fix', 'status' => 'active']);
+        $rackA = Rak::firstOrCreate(['rak_kode' => 'DRIFT-R1'], ['location' => 'RK 1', 'gudang' => 'rk']);
+        $rackB = Rak::firstOrCreate(['rak_kode' => 'DRIFT-R2'], ['location' => 'RK 2', 'gudang' => 'rk']);
+
+        // Simulate PIPA 20MM PUTIH LEGRAND scenario: mutations net = 505, physical gp drifted to 1584
+        $sp1 = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-DRIFT-1',
+            'item_name' => 'Produk Drift Single Rak',
+            'last_purchase_price' => 12000,
+            'unit' => 'BTG',
+            'status' => 'active',
+        ]);
+        $gp1 = GudangProduct::create([
+            'id' => 'GP-DRIFT-1',
+            'supplier_product_id' => $sp1->id,
+            'rack_id' => $rackA->rak_kode,
+            'gudang_type' => 'RK',
+            'qty' => 1584,
+            'price' => 12000,
+            'status' => 'stored',
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $sp1->id,
+            'gudang_product_id' => $gp1->id,
+            'rack_id' => $rackA->rak_kode,
+            'mutation_type' => 'inbound',
+            'qty_in' => 1292,
+            'qty_out' => 0,
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $sp1->id,
+            'gudang_product_id' => $gp1->id,
+            'rack_id' => $rackA->rak_kode,
+            'mutation_type' => 'outbound',
+            'qty_in' => 0,
+            'qty_out' => 787,
+        ]);
+
+        $res = StockSyncService::syncGudangQtyFromMutations($sp1->id);
+        $this->assertTrue($res['adjusted']);
+        $this->assertSame(1584, $res['before']);
+        $this->assertSame(505, $res['after']);
+        $this->assertThreeWayStockSynced($sp1, 505, 'after single-rack drift sync');
+
+        // Multi-rack product with drift + unallocated outbound (-5)
+        $sp2 = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-DRIFT-2',
+            'item_name' => 'Produk Drift Multi Rak',
+            'last_purchase_price' => 10000,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+        $gp2a = GudangProduct::create([
+            'id' => 'GP-DRIFT-2A',
+            'supplier_product_id' => $sp2->id,
+            'rack_id' => $rackA->rak_kode,
+            'gudang_type' => 'RK',
+            'qty' => 50,
+            'price' => 10000,
+            'status' => 'stored',
+        ]);
+        $gp2b = GudangProduct::create([
+            'id' => 'GP-DRIFT-2B',
+            'supplier_product_id' => $sp2->id,
+            'rack_id' => $rackB->rak_kode,
+            'gudang_type' => 'RK',
+            'qty' => 30,
+            'price' => 10000,
+            'status' => 'stored',
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $sp2->id,
+            'gudang_product_id' => $gp2a->id,
+            'rack_id' => $rackA->rak_kode,
+            'mutation_type' => 'inbound',
+            'qty_in' => 50,
+            'qty_out' => 0,
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $sp2->id,
+            'gudang_product_id' => $gp2b->id,
+            'rack_id' => $rackB->rak_kode,
+            'mutation_type' => 'inbound',
+            'qty_in' => 30,
+            'qty_out' => 0,
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $sp2->id,
+            'gudang_product_id' => $gp2a->id,
+            'rack_id' => $rackA->rak_kode,
+            'mutation_type' => 'outbound',
+            'qty_in' => 0,
+            'qty_out' => 15,
+        ]);
+        StockMutationService::recordMutation([
+            'supplier_product_id' => $sp2->id,
+            'rack_id' => '-',
+            'mutation_type' => 'outbound',
+            'qty_in' => 0,
+            'qty_out' => 5,
+        ]);
+
+        // Net = 50 + 30 - 15 - 5 = 60 (rackA = 35 - 5 unallocated = 30, rackB = 30)
+        StockSyncService::syncAllGudangQtyFromMutations();
+        $this->assertThreeWayStockSynced($sp2, 60, 'after multi-rack drift sync');
+        $this->assertSame(30, (int) $gp2a->fresh()->qty);
+        $this->assertSame(30, (int) $gp2b->fresh()->qty);
+    }
+
+    public function test_stock_adjustment_subtract_allows_negative_and_stays_three_way_synced(): void
+    {
+        $this->actingAsSuperAdmin();
+
+        $supplier = Supplier::create(['name' => 'Supplier Neg Adj', 'status' => 'active']);
+        $rack = Rak::firstOrCreate(['rak_kode' => 'NEG-ADJ-1'], ['location' => 'Gudang', 'gudang' => 'js']);
+        $sp = SupplierProduct::create([
+            'supplier_id' => $supplier->id,
+            'sku' => 'SKU-NEG-ADJ',
+            'item_name' => 'Produk Adjust Minus',
+            'last_purchase_price' => 5000,
+            'unit' => 'pcs',
+            'status' => 'active',
+        ]);
+        GudangProduct::create([
+            'id' => 'GP-NEG-ADJ',
+            'supplier_product_id' => $sp->id,
+            'rack_id' => $rack->rak_kode,
+            'gudang_type' => 'JS',
+            'qty' => 0,
+            'price' => 5000,
+            'status' => 'stored',
+        ]);
+
+        $this->post(route('stock-adjustments.store'), [
+            'supplier_product_id' => $sp->id,
+            'rack_id' => $rack->rak_kode,
+            'adjustment_mode' => 'subtract',
+            'qty' => 5,
+            'notes' => 'Koreksi minus 5',
+        ])->assertRedirect(route('stock-adjustments.index'));
+
+        $this->assertThreeWayStockSynced($sp, -5, 'after subtract below zero');
+    }
 }

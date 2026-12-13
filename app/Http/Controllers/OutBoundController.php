@@ -69,8 +69,24 @@ class OutBoundController extends Controller
                             return;
                         }
 
-                        $gp->qty = max(0, (int) $gp->qty - $diff);
+                        $gp->qty = (int) $gp->qty - $diff;
                         $gp->save();
+
+                        \App\Services\StockMutationService::recordMutation([
+                            'supplier_product_id' => $gp->supplier_product_id,
+                            'gudang_product_id'   => $gp->id,
+                            'rack_id'             => $gp->rack_id,
+                            'gudang_type'         => $gp->gudang_type,
+                            'transaction_date'    => $validated['outbound_date'] . ' ' . now()->format('H:i:s'),
+                            'mutation_type'       => $diff > 0 ? 'outbound' : 'adjustment',
+                            'reference_type'      => 'outbound',
+                            'reference_id'        => $lockedOutbound->id,
+                            'reference_number'    => \App\Services\StockMutationService::resolveOutboundReference($lockedOutbound),
+                            'qty_in'              => $diff < 0 ? abs($diff) : 0,
+                            'qty_out'             => $diff > 0 ? $diff : 0,
+                            'unit_cost'           => (float) ($gp->supplierProduct?->last_purchase_price ?: $gp->price ?: 0),
+                            'notes'               => "Edit Barang Keluar {$lockedOutbound->id} ({$oldQty} → {$newQty})",
+                        ]);
 
                         if ($gp->supplierProduct) {
                             StockSyncService::syncProductCatalog($gp->supplierProduct);

@@ -200,11 +200,6 @@ class StockAdjustmentController extends Controller
                             'qty' => 'Jumlah pengurangan stok harus lebih dari 0.',
                         ]);
                     }
-                    if ($inputQty > $oldQty) {
-                        throw ValidationException::withMessages([
-                            'qty' => "Pengurangan ({$inputQty}) melebihi stok tersedia di rak {$rack->rak_kode} ({$oldQty}).",
-                        ]);
-                    }
                     $newQty = $oldQty - $inputQty;
                 } else {
                     $newQty = $inputQty;
@@ -260,6 +255,7 @@ class StockAdjustmentController extends Controller
                     'notes'               => trim($validated['notes']) . " (Rak {$rack->rak_kode}: {$oldQty} → {$newQty})",
                 ]);
 
+                StockMutationService::recalculateBalances($product->id);
                 StockSyncService::syncProductCatalog($product);
 
                 return "{$product->item_name} di Rak {$rack->rak_kode} berhasil di-adjust ({$oldQty} → {$newQty}, Ref: {$refNumber}).";

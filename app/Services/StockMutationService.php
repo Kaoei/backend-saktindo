@@ -135,7 +135,8 @@ class StockMutationService
                 ->orderBy('id', 'desc')
                 ->first();
 
-            $prevBalance = $lastMutation ? (int)$lastMutation->balance : (int)$supplierProduct->gudangProducts()->sum('qty');
+            // True ledger invariant: first mutation starts from 0 (matches recalculateBalances)
+            $prevBalance = $lastMutation ? (int) $lastMutation->balance : 0;
             $newBalance = $prevBalance + $qtyDiff;
             $balanceValue = $newBalance * $unitCost;
 
@@ -147,9 +148,9 @@ class StockMutationService
                     ->orderBy('transaction_date', 'desc')
                     ->orderBy('id', 'desc')
                     ->first();
-                $prevRackBal = $lastRackMutation && $lastRackMutation->rack_balance !== null
-                    ? (int)$lastRackMutation->rack_balance
-                    : (int)GudangProduct::where('supplier_product_id', $supplierProductId)->where('rack_id', $rackId)->sum('qty');
+                $prevRackBal = ($lastRackMutation && $lastRackMutation->rack_balance !== null)
+                    ? (int) $lastRackMutation->rack_balance
+                    : 0;
                 $rackBalance = $prevRackBal + $qtyDiff;
             }
 

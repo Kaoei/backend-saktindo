@@ -746,9 +746,164 @@ class StockSyncService
 
             // Ensure Kartu Stok is synchronized with any new records & deduplicated
             StockMutationService::backfillHistoricalMovements();
+            self::syncAllGudangQtyFromMutations();
         });
 
         return $report;
+    }
+
+    /**
+     * Synchronize physical rack stock (gudang_products.qty) and Master Produk (products.quantity)
+     * to match the authoritative chronological Kartu Stok (stock_mutations) net balance for a product.
+     * Products with zero mutations are left untouched.
+     */
+    public static function syncGudangQtyFromMutations(string $supplierProductId): array
+    {
+        return DB::transaction(function () use ($supplierProductId) {
+            $mutations = StockMutation::where('supplier_product_id', $supplierProductId)
+                ->orderBy('transaction_date', 'asc')
+                ->orderBy('id', 'asc')
+                ->get(['id', 'rack_id', 'gudang_product_id', 'qty_in', 'qty_out']);
+
+            if ($mutations->isEmpty()) {
+                $sp = SupplierProduct::find($supplierProductId);
+                if ($sp) {
+                    self::syncProductCatalog($sp);
+                }
+                return ['adjusted' => false, 'before' => 0, 'after' => 0];
+            }
+
+            $totalNet = 0;
+            $rackNets = [];
+            foreach ($mutations as $m) {
+                $delta = (int) $m->qty_in - (int) $m->qty_out;
+                $totalNet += $delta;
+                $rk = ($m->rack_id !== null && $m->rack_id !== '' && $m->rack_id !== '-') ? (string) $m->rack_id : '__UNALLOCATED__';
+                $rackNets[$rk] = ($rackNets[$rk] ?? 0) + $delta;
+            }
+
+            $gps = GudangProduct::where('supplier_product_id', $supplierProductId)
+                ->orderByDesc('qty')
+                ->orderBy('id', 'asc')
+                ->lockForUpdate()
+                ->get();
+
+            $beforeTotal = (int) $gps->sum('qty');
+            $adjusted = false;
+
+            if ($gps->isEmpty()) {
+                $sp = SupplierProduct::find($supplierProductId);
+                if ($sp) {
+                    $preferredRack = null;
+                    foreach ($rackNets as $rk => $net) {
+                        if ($rk !== '__UNALLOCATED__' && Rak::where('rak_kode', $rk)->exists()) {
+                            $preferredRack = Rak::where('rak_kode', $rk)->first();
+                            break;
+                        }
+                    }
+                    $targetRack = $preferredRack ?: Rak::first();
+                    if ($targetRack) {
+                        GudangProduct::create([
+                            'id' => GudangProduct::generateId($sp->sku ?: $sp->id),
+                            'supplier_product_id' => $sp->id,
+                            'rack_id' => $targetRack->rak_kode,
+                            'gudang_type' => strtoupper($targetRack->gudang ?? 'JS'),
+                            'qty' => $totalNet,
+                            'price' => $sp->last_purchase_price ?: 0,
+                            'discount' => 0,
+                            'status' => 'stored',
+                        ]);
+                        $adjusted = true;
+                    }
+                }
+            } elseif ($beforeTotal !== $totalNet) {
+                if ($gps->count() === 1) {
+                    $gp = $gps->first();
+                    $gp->qty = $totalNet;
+                    $gp->save();
+                    $adjusted = true;
+                } else {
+                    // Preserve per-rack net balances for existing racks (consuming each rack net once), then absorb any unallocated/deleted-rack remainder onto primary rack
+                    $assignedSum = 0;
+                    $assignedById = [];
+                    $remainingRackNets = $rackNets;
+                    foreach ($gps as $gp) {
+                        $rk = (string) ($gp->rack_id ?? '');
+                        $netForRack = isset($remainingRackNets[$rk]) ? (int) $remainingRackNets[$rk] : 0;
+                        unset($remainingRackNets[$rk]);
+                        $assignedById[$gp->id] = $netForRack;
+                        $assignedSum += $netForRack;
+                    }
+
+                    $remainder = $totalNet - $assignedSum;
+                    $primaryGp = $gps->first();
+                    $assignedById[$primaryGp->id] += $remainder;
+
+                    foreach ($gps as $gp) {
+                        $targetQty = (int) $assignedById[$gp->id];
+                        if ((int) $gp->qty !== $targetQty) {
+                            $gp->qty = $targetQty;
+                            $gp->save();
+                            $adjusted = true;
+                        }
+                    }
+                }
+            }
+
+            StockMutationService::recalculateBalances($supplierProductId);
+            $sp = SupplierProduct::find($supplierProductId);
+            if ($sp) {
+                self::syncProductCatalog($sp);
+            }
+
+            return [
+                'adjusted' => $adjusted,
+                'before' => $beforeTotal,
+                'after' => $totalNet,
+            ];
+        });
+    }
+
+    /**
+     * Synchronize physical rack stock (gudang_products.qty) and Master Produk from Kartu Stok
+     * for all products that have stock mutations and currently show a discrepancy.
+     */
+    public static function syncAllGudangQtyFromMutations(): array
+    {
+        $mutSums = DB::table('stock_mutations')
+            ->selectRaw('supplier_product_id, SUM(qty_in - qty_out) as net_mut')
+            ->groupBy('supplier_product_id')
+            ->pluck('net_mut', 'supplier_product_id');
+
+        $gpSums = DB::table('gudang_products')
+            ->whereNull('deleted_at')
+            ->selectRaw('supplier_product_id, SUM(qty) as tot_gp')
+            ->groupBy('supplier_product_id')
+            ->pluck('tot_gp', 'supplier_product_id');
+
+        $adjustedProducts = 0;
+        $details = [];
+
+        foreach ($mutSums as $spId => $netMut) {
+            $gpQty = (int) ($gpSums[$spId] ?? 0);
+            if ($gpQty !== (int) $netMut) {
+                $res = self::syncGudangQtyFromMutations((string) $spId);
+                if ($res['adjusted']) {
+                    $adjustedProducts++;
+                    $details[] = [
+                        'supplier_product_id' => (string) $spId,
+                        'before' => $res['before'],
+                        'after' => $res['after'],
+                    ];
+                }
+            }
+        }
+
+        return [
+            'checked_products' => $mutSums->count(),
+            'adjusted_products' => $adjustedProducts,
+            'details' => $details,
+        ];
     }
 
     /**

@@ -520,20 +520,19 @@ class StockCardController extends Controller
         if ($productId) {
             StockMutationService::deduplicateAutoReconcileInitialStock();
             StockMutationService::recalculateBalances($productId);
-            $prod = SupplierProduct::find($productId);
-            if ($prod) {
-                \App\Services\StockSyncService::syncProductCatalog($prod);
-            }
-            return redirect()->back()->with('status', 'Saldo berjalan kartu stok dan master barang berhasil dihitung ulang dan disinkronkan.');
+            \App\Services\StockSyncService::syncGudangQtyFromMutations($productId);
+            return redirect()->back()->with('status', 'Saldo berjalan kartu stok, stok gudang, dan master barang berhasil dihitung ulang dan disinkronkan.');
         }
 
         // Reconcile all
         $stats = StockMutationService::backfillHistoricalMovements();
-        return redirect()->back()->with('status', 'Sinkronisasi seluruh kartu stok berhasil diperbarui. Inbound: ' . $stats['inbound'] . ', Saldo Awal: ' . $stats['initial_stock'] . ', Duplikat dibersihkan: ' . ($stats['deduplicated'] ?? 0));
+        $reconciledGps = \App\Services\StockSyncService::syncAllGudangQtyFromMutations();
+        return redirect()->back()->with('status', 'Sinkronisasi seluruh kartu stok berhasil diperbarui. Inbound: ' . $stats['inbound'] . ', Saldo Awal: ' . $stats['initial_stock'] . ', Duplikat dibersihkan: ' . ($stats['deduplicated'] ?? 0) . ', Stok rak diselaraskan: ' . ($reconciledGps['adjusted_products'] ?? 0));
     }
 
     /**
      * Delete a single stock mutation row (e.g. Global Saldo Awal or old SYNC-RECONCILE) — strictly Super Admin only.
+     * Also reverses the qty impact on physical rack stock (gudang_products) and syncs Master Produk so 3-way stock stays aligned.
      */
     public function destroyMutation(StockMutation $mutation)
     {
@@ -545,13 +544,51 @@ class StockCardController extends Controller
         $refLabel = $mutation->reference_number ?: $mutation->mutation_code;
 
         DB::transaction(function () use ($mutation, $productId) {
-            $mutation->delete();
+            $lockedMut = StockMutation::where('id', $mutation->id)->lockForUpdate()->first();
+            if (!$lockedMut) {
+                return;
+            }
+
+            $netDelta = (int) $lockedMut->qty_in - (int) $lockedMut->qty_out;
+            $gpId = $lockedMut->gudang_product_id;
+            $rackId = $lockedMut->rack_id;
+
+            if ($netDelta !== 0 && $productId) {
+                $gp = null;
+                if ($gpId) {
+                    $gp = \App\Models\GudangProduct::where('id', $gpId)->lockForUpdate()->first();
+                }
+                if (!$gp && $rackId && $rackId !== '-') {
+                    $gp = \App\Models\GudangProduct::where('supplier_product_id', $productId)
+                        ->where('rack_id', $rackId)
+                        ->lockForUpdate()
+                        ->first();
+                }
+                if (!$gp && ($gpId || ($rackId && $rackId !== '-'))) {
+                    $gp = \App\Models\GudangProduct::where('supplier_product_id', $productId)
+                        ->orderByDesc('qty')
+                        ->lockForUpdate()
+                        ->first();
+                }
+
+                if ($gp) {
+                    $gp->qty = (int) $gp->qty - $netDelta;
+                    $gp->save();
+                }
+            }
+
+            $lockedMut->delete();
+
             if ($productId) {
                 StockMutationService::recalculateBalances($productId);
+                $prod = SupplierProduct::find($productId);
+                if ($prod) {
+                    \App\Services\StockSyncService::syncProductCatalog($prod);
+                }
             }
         });
 
-        return redirect()->back()->with('status', "Mutasi Kartu Stok ({$refLabel}) berhasil dihapus dan saldo berjalan telah dihitung ulang.");
+        return redirect()->back()->with('status', "Mutasi Kartu Stok ({$refLabel}) berhasil dihapus, stok gudang dan saldo berjalan telah disinkronkan ulang.");
     }
 
     /**
