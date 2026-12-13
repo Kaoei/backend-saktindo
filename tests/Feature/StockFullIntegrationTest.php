@@ -532,7 +532,7 @@ class StockFullIntegrationTest extends TestCase
         ]);
         StockMutationService::recordMutation([
             'supplier_product_id' => $sp2->id,
-            'rack_id' => '-',
+            'rack_id' => null,
             'mutation_type' => 'outbound',
             'qty_in' => 0,
             'qty_out' => 5,
