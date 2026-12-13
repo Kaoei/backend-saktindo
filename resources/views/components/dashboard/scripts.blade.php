@@ -9,6 +9,13 @@
 <script src="{{ asset($themeBase.'/js/pcoded.min.js') }}"></script>
 
 <script>
+    // Compatibility polyfill for Bootstrap 5.0.0-alpha3 (getOrCreateInstance was added in Bootstrap 5.0.2+)
+    if (typeof bootstrap !== 'undefined' && bootstrap.Modal && typeof bootstrap.Modal.getOrCreateInstance !== 'function') {
+        bootstrap.Modal.getOrCreateInstance = function (element, config) {
+            return bootstrap.Modal.getInstance(element) || new bootstrap.Modal(element, config);
+        };
+    }
+
     $(document).ready(function() {
         function initSelect2(elements) {
             $(elements || 'select:not(.no-select2)').each(function() {
@@ -43,7 +50,8 @@
                     if (typeof $.fn.modal !== 'undefined') {
                         $targetModal.modal('show');
                     } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
-                        bootstrap.Modal.getOrCreateInstance($targetModal[0]).show();
+                        const inst = bootstrap.Modal.getInstance($targetModal[0]) || new bootstrap.Modal($targetModal[0]);
+                        inst.show();
                     }
                 }
             }

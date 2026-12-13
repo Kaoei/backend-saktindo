@@ -73,11 +73,12 @@ class FinanceArPartialPaymentStatusTest extends TestCase
         $this->assertEquals(50000.0, (float) $invoice->paid_amount);
         $this->assertEquals(73000.0, (float) $invoice->outstanding_amount);
 
-        // AR page still shows Konfirmasi Pelunasan for partial invoice
+        // AR page still shows Konfirmasi Pelunasan for partial invoice and uses Bootstrap 5.0.0-alpha3 safe modal open
         $arPage = $this->actingAs($financeUser)->get(route('finance.ar'));
         $arPage->assertOk();
         $arPage->assertSee('C-2026-12-9001');
         $arPage->assertSee('Konfirmasi Pelunasan');
+        $arPage->assertSee('bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl)', false);
 
         // 2. Remaining payment settles invoice to paid
         $fullResponse = $this->actingAs($financeUser)->post(route('finance.payment.store', $invoice->id), [

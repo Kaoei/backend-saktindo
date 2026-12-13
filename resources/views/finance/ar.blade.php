@@ -764,7 +764,8 @@
 
                 const modalEl = document.getElementById('paymentModal');
                 if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
-                    bootstrap.Modal.getOrCreateInstance(modalEl).show();
+                    const modalInstance = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+                    modalInstance.show();
                 } else if (typeof $.fn.modal !== 'undefined') {
                     $('#paymentModal').modal('show');
                 }
