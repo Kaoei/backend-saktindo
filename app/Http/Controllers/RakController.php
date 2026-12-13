@@ -68,12 +68,50 @@ class RakController extends Controller
         ]);
 
         $rak = Rak::findOrFail($rak_kode);
+        $oldKode = (string) $rak->rak_kode;
+        $newKode = trim((string) $request->rak_kode);
+        $newLocation = $request->location;
+        $newGudang = strtolower($request->gudang ?? ($rak->gudang ?? 'js'));
 
-        $rak->update([
-            'rak_kode' => $request->rak_kode,
-            'location' => $request->location,
-            'gudang' => strtolower($request->gudang ?? ($rak->gudang ?? 'js')),
-        ]);
+        if ($newKode === $oldKode) {
+            $rak->update([
+                'location' => $newLocation,
+                'gudang' => $newGudang,
+            ]);
+        } else {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($rak, $oldKode, $newKode, $newLocation, $newGudang) {
+                $now = now();
+                \Illuminate\Support\Facades\DB::table('raks')->insert([
+                    'rak_kode' => $newKode,
+                    'location' => $newLocation,
+                    'gudang' => $newGudang,
+                    'is_temporary' => (bool) ($rak->is_temporary ?? false),
+                    'created_at' => $rak->created_at ?? $now,
+                    'updated_at' => $now,
+                ]);
+
+                \Illuminate\Support\Facades\DB::table('gudang_products')
+                    ->where('rack_id', $oldKode)
+                    ->update(['rack_id' => $newKode]);
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('stock_mutations')) {
+                    \Illuminate\Support\Facades\DB::table('stock_mutations')
+                        ->where('rack_id', $oldKode)
+                        ->update(['rack_id' => $newKode]);
+                }
+
+                if (\Illuminate\Support\Facades\Schema::hasTable('sales_order_items')
+                    && \Illuminate\Support\Facades\Schema::hasColumn('sales_order_items', 'rack_id')) {
+                    \Illuminate\Support\Facades\DB::table('sales_order_items')
+                        ->where('rack_id', $oldKode)
+                        ->update(['rack_id' => $newKode]);
+                }
+
+                \Illuminate\Support\Facades\DB::table('raks')
+                    ->where('rak_kode', $oldKode)
+                    ->delete();
+            });
+        }
 
         return redirect()
             ->route('rak.index')

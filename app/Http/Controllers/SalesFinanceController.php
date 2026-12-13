@@ -568,7 +568,7 @@ class SalesFinanceController extends Controller
             } elseif (in_array($salesOrder->order_status, ['invoice', 'invoiced', 'ready_to_invoice', 'completed'], true) || !empty($salesOrder->invoice_id)) {
                 $preserveCompleted = ($salesOrder->order_status === 'completed');
                 $forceRegenerateInvoiceNumber = $request->boolean('regenerate_invoice_number')
-                    && auth()->user()?->hasRole(User::ROLE_SUPER_ADMIN);
+                    && auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN);
                 $this->ensureInvoiceAndWarehouseTaskForOrder($salesOrder, $forceRegenerateInvoiceNumber);
                 if ($preserveCompleted && $salesOrder->order_status !== 'completed') {
                     $salesOrder->update(['order_status' => 'completed']);

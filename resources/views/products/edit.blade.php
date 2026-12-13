@@ -108,7 +108,7 @@
                                                autocomplete="off"
                                                required>
                                         @if(isset($gudangProducts) && count($gudangProducts) > 0)
-                                            <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Pilih dari produk gudang">
+                                            <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false" title="Pilih dari produk gudang">
                                                 <i class="feather icon-list me-1"></i> Pilih dari Gudang
                                             </button>
                                             <ul class="dropdown-menu dropdown-menu-end shadow" style="max-height: 320px; overflow-y: auto; width: 350px;">

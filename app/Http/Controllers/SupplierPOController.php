@@ -189,14 +189,32 @@ class SupplierPOController extends Controller
             $poId = SupplierPO::generateId();
 
             // Format: P-YY/MM/XXXX, e.g. P-26/08/0001
+            // Ambil nomor urut tertinggi yang ada (bukan count+1) agar tidak bentrok jika ada PO yang pernah dihapus
             $year = now()->format('y');
             $month = now()->format('m');
-            $count = SupplierPO::whereYear('created_at', now()->year)
-                ->whereMonth('created_at', now()->month)
-                ->where('po_number', 'like', "P-{$year}/{$month}/%")
-                ->count();
-            $sequence = str_pad($count + 1, 4, '0', STR_PAD_LEFT);
-            $poNumber = "P-{$year}/{$month}/{$sequence}";
+            $prefix = "P-{$year}/{$month}/";
+            $existingPoNumbers = DB::table('supplier_pos')
+                ->where('po_number', 'like', $prefix . '%')
+                ->lockForUpdate()
+                ->pluck('po_number');
+
+            $maxSeq = 0;
+            foreach ($existingPoNumbers as $existingNo) {
+                $suffix = substr((string) $existingNo, strlen($prefix));
+                if (ctype_digit($suffix)) {
+                    $num = (int) $suffix;
+                    if ($num > $maxSeq) {
+                        $maxSeq = $num;
+                    }
+                }
+            }
+
+            $nextSeq = $maxSeq + 1;
+            do {
+                $sequence = str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+                $poNumber = $prefix . $sequence;
+                $nextSeq++;
+            } while (DB::table('supplier_pos')->where('po_number', $poNumber)->exists());
             
             $subtotal = 0;
             $itemsToInsert = [];
