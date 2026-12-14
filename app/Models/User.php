@@ -143,11 +143,11 @@ class User extends Authenticatable
         return match ($this->role) {
             self::ROLE_GUDANG => in_array($permission, [
                 'dashboard', 'suppliers.view',
-                'rak.view', 'rak.create', 'rak.edit', 'rak.delete',
-                'inbound.view', 'inbound.create', 'inbound.edit', 'inbound.delete',
-                'gudang_product.view', 'gudang_product.create', 'gudang_product.delete',
-                'warehouse_task.view', 'warehouse_task.create', 'warehouse_task.edit', 'warehouse_task.delete', 'warehouse_task.process', 'warehouse_task.complete',
-                'outbound.view', 'outbound.create', 'outbound.print', 'outbound.delete',
+                'rak.view', 'rak.create', 'rak.edit',
+                'inbound.view', 'inbound.create', 'inbound.edit',
+                'gudang_product.view', 'gudang_product.create',
+                'warehouse_task.view', 'warehouse_task.create', 'warehouse_task.edit', 'warehouse_task.process', 'warehouse_task.complete',
+                'outbound.view', 'outbound.create', 'outbound.print',
                 'stock_card.view', 'stock_card.export',
             ], true),
             default => false,

@@ -280,6 +280,11 @@ class InBoundController extends Controller
 
     public function destroy($inbound)
     {
+        $user = auth()->user();
+        if ($user && $user->hasRole(\App\Models\User::ROLE_GUDANG) && ! $user->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN])) {
+            abort(403, 'Role Gudang tidak diperbolehkan menghapus data Barang Masuk. Anda hanya dapat menambah atau mengedit Barang Masuk.');
+        }
+
         $inboundModel = $inbound instanceof InBound ? $inbound : InBound::find($inbound);
 
         if (!$inboundModel) {

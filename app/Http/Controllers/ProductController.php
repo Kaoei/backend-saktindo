@@ -72,11 +72,20 @@ class ProductController extends Controller
         ));
     }
 
+    private function authorizeManageProducts(): void
+    {
+        $user = auth()->user();
+        if ($user && $user->hasRole(\App\Models\User::ROLE_GUDANG) && ! $user->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN])) {
+            abort(403, 'Role Gudang hanya dapat melihat Master Produk (view-only) untuk mengecek lokasi rak.');
+        }
+    }
+
     /**
      * Show form to create a new master product.
      */
     public function create()
     {
+        $this->authorizeManageProducts();
         $brands = Brand::orderBy('name')->get();
         $categories = Category::orderBy('name')->get();
         $subCategories = SubCategory::orderBy('name')->get();
@@ -96,6 +105,7 @@ class ProductController extends Controller
      */
     public function store(Request $request)
     {
+        $this->authorizeManageProducts();
         // Support both item_name and product_name
         $itemName = $request->filled('item_name') ? $request->item_name : $request->input('product_name');
         $request->merge(['item_name' => $itemName]);
@@ -228,6 +238,7 @@ class ProductController extends Controller
      */
     public function updatePrice(Request $request, $id)
     {
+        $this->authorizeManageProducts();
         $validated = $request->validate([
             'price' => 'required|numeric|min:0|max:999999999999',
         ], [
@@ -288,6 +299,7 @@ class ProductController extends Controller
      */
     public function edit($id)
     {
+        $this->authorizeManageProducts();
         $product = SupplierProduct::with('gudangProducts.rack')->findOrFail($id);
         $catalogProduct = null;
         if (!empty($product->sku)) {
@@ -316,6 +328,7 @@ class ProductController extends Controller
      */
     public function update(Request $request, $id)
     {
+        $this->authorizeManageProducts();
         $product = SupplierProduct::findOrFail($id);
 
         $itemName = $request->filled('item_name') ? $request->item_name : $request->input('product_name');
@@ -646,6 +659,7 @@ class ProductController extends Controller
      */
     public function destroy($id)
     {
+        $this->authorizeManageProducts();
         $product = SupplierProduct::findOrFail($id);
 
         if ($product->inbounds()->exists()) {
@@ -707,6 +721,7 @@ class ProductController extends Controller
      */
     public function sync()
     {
+        $this->authorizeManageProducts();
         $report = StockSyncService::reconcileAllStock();
 
         return redirect()
@@ -720,6 +735,7 @@ class ProductController extends Controller
      */
     public function import(Request $request)
     {
+        $this->authorizeManageProducts();
         return app(GudangProductController::class)->import($request);
     }
 

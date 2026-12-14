@@ -302,13 +302,15 @@
                                            target="_blank">
                                             <i class="feather icon-printer f-18"></i>
                                         </a>
-                                        <button type="button"
-                                                class="btn p-0 border-0 bg-transparent text-danger btn-delete-inbound"
-                                                data-inbound-name="{{ $inbound->id }}"
-                                                data-inbound-action="{{ route('inbound.destroy', $inbound->id) }}"
-                                                title="Hapus">
-                                            <i class="feather icon-trash-2 f-18"></i>
-                                        </button>
+                                        @if(! (auth()->user()?->hasRole(\App\Models\User::ROLE_GUDANG) && ! auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN])))
+                                            <button type="button"
+                                                    class="btn p-0 border-0 bg-transparent text-danger btn-delete-inbound"
+                                                    data-inbound-name="{{ $inbound->id }}"
+                                                    data-inbound-action="{{ route('inbound.destroy', $inbound->id) }}"
+                                                    title="Hapus">
+                                                <i class="feather icon-trash-2 f-18"></i>
+                                            </button>
+                                        @endif
 
                                     </td>
                                 </tr>

@@ -261,11 +261,15 @@
                          </li>
                      @endif
 
-                    @if(auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN]) || auth()->user()?->hasPermission('suppliers.view'))
+                    @php
+                        $isMasterManager = auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN]);
+                        $isGudangOnly = auth()->user()?->hasRole(\App\Models\User::ROLE_GUDANG) && !$isMasterManager;
+                    @endphp
+                    @if($isMasterManager || auth()->user()?->hasPermission('suppliers.view') || $isGudangOnly)
                         <li class="pc-item pc-caption">
                             <label>Master</label>
                         </li>
-                        @if(auth()->user()?->hasPermission('suppliers.view') || auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN]))
+                        @if(auth()->user()?->hasPermission('suppliers.view') || $isMasterManager)
                             <li class="pc-item pc-hasmenu">
                                 <a href="javascript:void(0);" class="pc-link">
                                     <span class="pc-micon"><i class="material-icons-two-tone">local_shipping</i></span>
@@ -336,45 +340,49 @@
                                         <span class="pc-mtext">Master Product</span>
                                     </a>
                                 </li>
-                                <li class="pc-item">
-                                    <a href="{{ route('brands.index') }}" class="pc-link">
-                                        <span class="pc-micon"><i class="feather icon-award"></i></span>
-                                        <span class="pc-mtext">Master Brand</span>
-                                    </a>
-                                </li>
-                                <li class="pc-item">
-                                    <a href="{{ route('categories.index') }}" class="pc-link">
-                                        <span class="pc-micon"><i class="feather icon-grid"></i></span>
-                                        <span class="pc-mtext">Master Kategori</span>
-                                    </a>
-                                </li>
-                                <li class="pc-item">
-                                    <a href="{{ route('sub-categories.index') }}" class="pc-link">
-                                        <span class="pc-micon"><i class="feather icon-layers"></i></span>
-                                        <span class="pc-mtext">Master Sub Kategori</span>
-                                    </a>
-                                </li>
-                                <li class="pc-item">
-                                    <a href="{{ route('variants.index') }}" class="pc-link">
-                                        <span class="pc-micon"><i class="feather icon-sliders"></i></span>
-                                        <span class="pc-mtext">Master Varian</span>
-                                    </a>
-                                </li>
-                                <li class="pc-item">
-                                    <a href="{{ route('bundle-promos.index') }}" class="pc-link">
-                                        <span class="pc-micon"><i class="feather icon-gift"></i></span>
-                                        <span class="pc-mtext">Promo Bundling</span>
-                                    </a>
-                                </li>
+                                @if(!$isGudangOnly)
+                                    <li class="pc-item">
+                                        <a href="{{ route('brands.index') }}" class="pc-link">
+                                            <span class="pc-micon"><i class="feather icon-award"></i></span>
+                                            <span class="pc-mtext">Master Brand</span>
+                                        </a>
+                                    </li>
+                                    <li class="pc-item">
+                                        <a href="{{ route('categories.index') }}" class="pc-link">
+                                            <span class="pc-micon"><i class="feather icon-grid"></i></span>
+                                            <span class="pc-mtext">Master Kategori</span>
+                                        </a>
+                                    </li>
+                                    <li class="pc-item">
+                                        <a href="{{ route('sub-categories.index') }}" class="pc-link">
+                                            <span class="pc-micon"><i class="feather icon-layers"></i></span>
+                                            <span class="pc-mtext">Master Sub Kategori</span>
+                                        </a>
+                                    </li>
+                                    <li class="pc-item">
+                                        <a href="{{ route('variants.index') }}" class="pc-link">
+                                            <span class="pc-micon"><i class="feather icon-sliders"></i></span>
+                                            <span class="pc-mtext">Master Varian</span>
+                                        </a>
+                                    </li>
+                                    <li class="pc-item">
+                                        <a href="{{ route('bundle-promos.index') }}" class="pc-link">
+                                            <span class="pc-micon"><i class="feather icon-gift"></i></span>
+                                            <span class="pc-mtext">Promo Bundling</span>
+                                        </a>
+                                    </li>
+                                @endif
                             </ul>
                         </li>
 
-                        <li class="pc-item">
-                            <a href="{{ route('rekening-banks.index') }}" class="pc-link">
-                                <span class="pc-micon"><i class="material-icons-two-tone">account_balance</i></span>
-                                <span class="pc-mtext">Master Rekening Bank</span>
-                            </a>
-                        </li>
+                        @if(!$isGudangOnly)
+                            <li class="pc-item">
+                                <a href="{{ route('rekening-banks.index') }}" class="pc-link">
+                                    <span class="pc-micon"><i class="material-icons-two-tone">account_balance</i></span>
+                                    <span class="pc-mtext">Master Rekening Bank</span>
+                                </a>
+                            </li>
+                        @endif
                     @endif
 
                     @if(auth()->user()?->hasPermission('users.view') || auth()->user()?->hasPermission('roles.manage') || auth()->user()?->hasPermission('activity_logs.view') || auth()->user()?->hasPermission('sessions.manage'))

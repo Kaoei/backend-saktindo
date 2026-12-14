@@ -119,6 +119,11 @@ class RakController extends Controller
     }
     public function destroy($rak_kode)
     {
+        $user = auth()->user();
+        if ($user && $user->hasRole(\App\Models\User::ROLE_GUDANG) && ! $user->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN])) {
+            abort(403, 'Role Gudang tidak diperbolehkan menghapus Rak. Anda hanya dapat menambah atau mengedit Rak.');
+        }
+
         $rak = Rak::findOrFail($rak_kode);
 
         $rak->delete();

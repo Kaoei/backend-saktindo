@@ -106,13 +106,15 @@
                                             <i class="feather icon-edit me-1"></i>Edit
                                         </a>
 
-                                        <button type="button"
-                                                class="btn btn-sm btn-outline-danger py-0 px-2 btn-delete-rak"
-                                                data-rak-name="{{ $rak->rak_kode }}"
-                                                data-rak-action="{{ route('rak.destroy', $rak->rak_kode) }}"
-                                                title="Delete Rak">
-                                            <i class="feather icon-trash-2 me-1"></i>Delete
-                                        </button>
+                                        @if(! (auth()->user()?->hasRole(\App\Models\User::ROLE_GUDANG) && ! auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN])))
+                                            <button type="button"
+                                                    class="btn btn-sm btn-outline-danger py-0 px-2 btn-delete-rak"
+                                                    data-rak-name="{{ $rak->rak_kode }}"
+                                                    data-rak-action="{{ route('rak.destroy', $rak->rak_kode) }}"
+                                                    title="Delete Rak">
+                                                <i class="feather icon-trash-2 me-1"></i>Delete
+                                            </button>
+                                        @endif
                                     </td>
                                 </tr>
                             @empty

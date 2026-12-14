@@ -25,33 +25,49 @@
 @endpush
 
 @section('content')
+@php
+    $isGudangReadOnly = auth()->user()?->hasRole(\App\Models\User::ROLE_GUDANG)
+        && ! auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN]);
+@endphp
 <div class="row">
     <div class="col-12">
         <div class="card shadow-sm border-0">
             <div class="card-header bg-white pt-4 pb-3 d-flex flex-wrap align-items-center justify-content-between gap-3 border-bottom">
                 <div>
                     <h5 class="mb-1 fw-bold text-dark">Master Produk (Katalog Terpadu)</h5>
-                    <small class="text-muted">Master data barang terintegrasi langsung dengan Stok Gudang, Sales Order, dan Inbound</small>
+                    <small class="text-muted">
+                        @if($isGudangReadOnly)
+                            Mode Lihat Saja (Gudang) — cek lokasi rak penyimpanan produk dan alokasikan barang ke rak
+                        @else
+                            Master data barang terintegrasi langsung dengan Stok Gudang, Sales Order, dan Inbound
+                        @endif
+                    </small>
                 </div>
                 <div class="d-flex flex-wrap gap-2">
-                    <form action="{{ route('products.sync') }}" method="POST" class="d-inline" onsubmit="return confirm('Jalankan sinkronisasi dan rekonsiliasi data stok antara Master Produk, Gudang, dan Barang Masuk?')">
-                        @csrf
-                        <button type="submit" class="btn btn-outline-info btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
-                            <i class="feather icon-refresh-cw me-1"></i> Sinkronisasi Stok
+                    @if(!$isGudangReadOnly)
+                        <form action="{{ route('products.sync') }}" method="POST" class="d-inline" onsubmit="return confirm('Jalankan sinkronisasi dan rekonsiliasi data stok antara Master Produk, Gudang, dan Barang Masuk?')">
+                            @csrf
+                            <button type="submit" class="btn btn-outline-info btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
+                                <i class="feather icon-refresh-cw me-1"></i> Sinkronisasi Stok
+                            </button>
+                        </form>
+                        <button type="button" class="btn btn-outline-success btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3" data-toggle="modal" data-target="#importModal" data-bs-toggle="modal" data-bs-target="#importModal">
+                            <i class="feather icon-upload me-1"></i> Import Produk
                         </button>
-                    </form>
-                    <button type="button" class="btn btn-outline-success btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3" data-toggle="modal" data-target="#importModal" data-bs-toggle="modal" data-bs-target="#importModal">
-                        <i class="feather icon-upload me-1"></i> Import Produk
-                    </button>
-                    <button type="button" class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3" data-toggle="modal" data-target="#exportModal" data-bs-toggle="modal" data-bs-target="#exportModal">
-                        <i class="feather icon-download me-1"></i> Export Produk
-                    </button>
-                    <a href="{{ route('products.download-template') }}" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
-                        <i class="feather icon-download me-1"></i> Template
-                    </a>
-                    <a href="{{ route('products.create') }}" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
-                        <i class="feather icon-plus me-1"></i> Add Product
-                    </a>
+                        <button type="button" class="btn btn-outline-primary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3" data-toggle="modal" data-target="#exportModal" data-bs-toggle="modal" data-bs-target="#exportModal">
+                            <i class="feather icon-download me-1"></i> Export Produk
+                        </button>
+                        <a href="{{ route('products.download-template') }}" class="btn btn-outline-secondary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
+                            <i class="feather icon-download me-1"></i> Template
+                        </a>
+                        <a href="{{ route('products.create') }}" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
+                            <i class="feather icon-plus me-1"></i> Add Product
+                        </a>
+                    @else
+                        <a href="{{ route('gudang-product.create') }}" class="btn btn-primary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
+                            <i class="feather icon-box me-1"></i> Masuk Barang ke Rak
+                        </a>
+                    @endif
                     <a href="{{ route('gudang-product.index') }}" class="btn btn-secondary btn-sm d-inline-flex align-items-center gap-1 shadow-sm px-3">
                         <i class="feather icon-boxes me-1"></i> Halaman Stok Gudang
                     </a>
@@ -171,37 +187,41 @@
                                         @endif
                                     </td>
                                     <td class="align-middle" style="min-width: 170px;">
-                                        <div class="inline-price-cell"
-                                             data-product-id="{{ $product->id }}"
-                                             data-update-url="{{ route('products.update-price', $product->id) }}"
-                                             data-price="{{ (float) $effectivePrice }}">
-                                            <button type="button"
-                                                    class="btn btn-link p-0 text-decoration-none fw-bold text-success d-inline-flex align-items-center gap-1 inline-price-trigger"
-                                                    title="Klik untuk ubah harga unit langsung"
-                                                    aria-label="Ubah harga unit {{ $product->item_name }}">
-                                                <span class="inline-price-display">Rp {{ number_format($effectivePrice, 0, ',', '.') }}</span>
-                                                <i class="feather icon-edit-2 text-muted" style="font-size: 12px;"></i>
-                                            </button>
-                                            <div class="inline-price-editor d-none">
-                                                <div class="input-group input-group-sm">
-                                                    <span class="input-group-text bg-light text-muted fw-semibold">Rp</span>
-                                                    <input type="number"
-                                                           class="form-control inline-price-input"
-                                                           value="{{ (float) $effectivePrice }}"
-                                                           min="0"
-                                                           step="any"
-                                                           aria-label="Harga unit baru untuk {{ $product->item_name }}">
-                                                    <button type="button" class="btn btn-success inline-price-save" title="Simpan harga (Enter)" aria-label="Simpan harga">
-                                                        <i class="feather icon-check"></i>
-                                                    </button>
-                                                    <button type="button" class="btn btn-outline-secondary inline-price-cancel" title="Batal (Esc)" aria-label="Batal">
-                                                        <i class="feather icon-x"></i>
-                                                    </button>
+                                        @if($isGudangReadOnly)
+                                            <span class="fw-bold text-success">Rp {{ number_format($effectivePrice, 0, ',', '.') }}</span>
+                                        @else
+                                            <div class="inline-price-cell"
+                                                 data-product-id="{{ $product->id }}"
+                                                 data-update-url="{{ route('products.update-price', $product->id) }}"
+                                                 data-price="{{ (float) $effectivePrice }}">
+                                                <button type="button"
+                                                        class="btn btn-link p-0 text-decoration-none fw-bold text-success d-inline-flex align-items-center gap-1 inline-price-trigger"
+                                                        title="Klik untuk ubah harga unit langsung"
+                                                        aria-label="Ubah harga unit {{ $product->item_name }}">
+                                                    <span class="inline-price-display">Rp {{ number_format($effectivePrice, 0, ',', '.') }}</span>
+                                                    <i class="feather icon-edit-2 text-muted" style="font-size: 12px;"></i>
+                                                </button>
+                                                <div class="inline-price-editor d-none">
+                                                    <div class="input-group input-group-sm">
+                                                        <span class="input-group-text bg-light text-muted fw-semibold">Rp</span>
+                                                        <input type="number"
+                                                               class="form-control inline-price-input"
+                                                               value="{{ (float) $effectivePrice }}"
+                                                               min="0"
+                                                               step="any"
+                                                               aria-label="Harga unit baru untuk {{ $product->item_name }}">
+                                                        <button type="button" class="btn btn-success inline-price-save" title="Simpan harga (Enter)" aria-label="Simpan harga">
+                                                            <i class="feather icon-check"></i>
+                                                        </button>
+                                                        <button type="button" class="btn btn-outline-secondary inline-price-cancel" title="Batal (Esc)" aria-label="Batal">
+                                                            <i class="feather icon-x"></i>
+                                                        </button>
+                                                    </div>
+                                                    <div class="inline-price-feedback small mt-1 d-none"></div>
                                                 </div>
-                                                <div class="inline-price-feedback small mt-1 d-none"></div>
+                                                <div class="inline-price-saved small text-success fw-semibold mt-1 d-none">Tersimpan</div>
                                             </div>
-                                            <div class="inline-price-saved small text-success fw-semibold mt-1 d-none">Tersimpan</div>
-                                        </div>
+                                        @endif
                                     </td>
                                     <td>
                                         @if($totalQty > 20)
@@ -223,16 +243,22 @@
                                         @endforelse
                                     </td>
                                     <td class="text-end">
-                                        <a href="{{ route('products.edit', $product->id) }}" class="btn btn-icon btn-light-primary me-1" title="Edit Master Produk">
-                                            <i class="feather icon-edit-2"></i>
-                                        </a>
-                                        <form method="POST" action="{{ route('products.destroy', $product->id) }}" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin menghapus produk master ini beserta seluruh data stoknya?')">
-                                            @csrf
-                                            @method('DELETE')
-                                            <button type="submit" class="btn btn-icon btn-light-danger" title="Hapus Produk">
-                                                <i class="feather icon-trash-2"></i>
-                                            </button>
-                                        </form>
+                                        @if($isGudangReadOnly)
+                                            <a href="{{ route('gudang-product.index', ['search' => $product->sku ?: $product->item_name]) }}" class="btn btn-sm btn-outline-primary text-nowrap" title="Lihat &amp; Kelola Stok di Rak Gudang">
+                                                <i class="feather icon-layers me-1"></i> Cek Rak
+                                            </a>
+                                        @else
+                                            <a href="{{ route('products.edit', $product->id) }}" class="btn btn-icon btn-light-primary me-1" title="Edit Master Produk">
+                                                <i class="feather icon-edit-2"></i>
+                                            </a>
+                                            <form method="POST" action="{{ route('products.destroy', $product->id) }}" class="d-inline" onsubmit="return confirm('Apakah Anda yakin ingin menghapus produk master ini beserta seluruh data stoknya?')">
+                                                @csrf
+                                                @method('DELETE')
+                                                <button type="submit" class="btn btn-icon btn-light-danger" title="Hapus Produk">
+                                                    <i class="feather icon-trash-2"></i>
+                                                </button>
+                                            </form>
+                                        @endif
                                     </td>
                                 </tr>
                             @empty
