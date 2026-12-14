@@ -255,11 +255,9 @@ class TenOpenBugsAuditFixTest extends TestCase
             ]);
         }
 
-        // Under limit & not overdue -> null (ALLOWED)
+        // Customer blocking is completely disabled (neither limit nor overdue blocks order creation)
         $this->assertNull($customer->getCreditBlockReason(500000));
-
-        // Exceeds limit (4jt + 17jt > 20jt) -> BLOCKED
-        $this->assertNotNull($customer->getCreditBlockReason(17000000));
+        $this->assertNull($customer->getCreditBlockReason(17000000));
 
         // Finance cannot edit even a draft Sales Order
         $draftSo = SalesOrder::create([

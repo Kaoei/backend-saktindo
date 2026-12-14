@@ -193,14 +193,6 @@ class SalesFinanceController extends Controller
             }
         }
 
-        if ($customer && ! auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN)) {
-            $estimated = $this->calculateOrderTotals($data, $data['items']);
-            $creditBlockReason = $customer->getCreditBlockReason((float) ($estimated['grand_total'] ?? 0));
-            if ($creditBlockReason !== null) {
-                return back()->withInput()->with('error', $creditBlockReason);
-            }
-        }
-
         $data['customer_name'] = $customerName ?: ($data['customer_name'] ?? 'Customer General');
 
         if (empty($data['customer_po_number'])) {
