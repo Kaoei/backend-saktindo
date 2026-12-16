@@ -81,8 +81,45 @@ public function supplierProduct()
     return $this->belongsTo(SupplierProduct::class);
 }
 
-public function supplierPo()
-{
-    return $this->belongsTo(SupplierPO::class, 'supplier_po_id', 'id');
-}
+    public function supplierPo()
+    {
+        return $this->belongsTo(SupplierPO::class, 'supplier_po_id', 'id');
+    }
+
+    /**
+     * Scope Barang Masuk yang belum tertaut ke PO (Non-PO) dan layak ditautkan saat membuat PO.
+     * Mengecualikan data batal, qty 0, serta data Saldo Awal / Auto Reconcile / Import Excel / Migrasi.
+     */
+    public function scopeUnlinkedForPo($query)
+    {
+        return $query
+            ->whereNull('supplier_po_id')
+            ->where('status', '!=', 'cancelled')
+            ->where('qty_received', '>', 0)
+            ->where(function ($q) {
+                $q->whereNull('notes')
+                    ->orWhere(function ($sub) {
+                        $sub->where('notes', 'not like', '%Saldo Awal%')
+                            ->where('notes', 'not like', '%Auto Reconcile%')
+                            ->where('notes', 'not like', '%Import Excel%')
+                            ->where('notes', 'not like', '%Migrasi%');
+                    });
+            });
+    }
+
+    public function isEligibleForPoLink(): bool
+    {
+        if (!empty($this->supplier_po_id) || $this->status === 'cancelled' || (int) $this->qty_received <= 0) {
+            return false;
+        }
+
+        $notesLower = strtolower((string) ($this->notes ?? ''));
+        foreach (['saldo awal', 'auto reconcile', 'import excel', 'migrasi'] as $excluded) {
+            if (str_contains($notesLower, $excluded)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 }

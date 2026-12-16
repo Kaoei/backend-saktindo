@@ -85,6 +85,7 @@
                                             </option>
                                         @endforeach
                                     </select>
+                                    <small class="text-muted d-block mt-1">Kosongkan jika barang masuk gudang lebih dulu tanpa PO — nanti dapat dipilih saat membuat Supplier PO agar stok tidak double.</small>
                                 </div>
 
                                 <div class="col-md-6">
@@ -99,6 +100,7 @@
                                             </option>
                                         @endforeach
                                     </select>
+                                    <small class="text-muted d-block mt-1">Kosongkan jika barang masuk gudang lebih dulu tanpa PO — nanti dapat dipilih saat membuat Supplier PO agar stok tidak double.</small>
                                 </div>
                             </div>
                         </div>

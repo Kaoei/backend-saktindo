@@ -438,9 +438,34 @@ class StockSyncService
     }
 
     /**
+     * Refresh Kartu Stok (StockMutation) reference_number and optional unit_cost for an InBound
+     * without creating new mutations or altering stock quantities.
+     */
+    public static function refreshInboundMutationReference(InBound $inbound, ?float $unitCost = null): void
+    {
+        $inbound->unsetRelation('supplierPo');
+        $resolvedRef = StockMutationService::resolveInboundReference($inbound);
+
+        $mutations = StockMutation::where('reference_type', 'inbound')
+            ->where('reference_id', $inbound->id)
+            ->get();
+
+        foreach ($mutations as $mut) {
+            $update = ['reference_number' => $resolvedRef];
+            if ($unitCost !== null && $unitCost > 0) {
+                $mutQty = max((int) $mut->qty_in, (int) $mut->qty_out);
+                $update['unit_cost'] = $unitCost;
+                $update['total_cost'] = $mutQty * $unitCost;
+                $update['balance_value'] = (int) $mut->balance * $unitCost;
+            }
+            $mut->update($update);
+        }
+    }
+
+    /**
      * Synchronize active InBound records when a received SupplierPO is edited.
      *
-     * @param  array<int, array{supplier_product_id: string, qty: int, hpp: float}>  $poItems
+     * @param  array<int, array{supplier_product_id: string, qty: int, hpp: float, inbound_id?: string|null}>  $poItems
      */
     public static function syncSupplierPoInbounds(SupplierPO $po, array $poItems): void
     {
@@ -465,8 +490,44 @@ class StockSyncService
         $unmatchedInbounds = $activeInbounds->values()->all();
         $unmatchedItems = [];
 
-        // Pass 1: Match by exact supplier_product_id
+        // Pass 1a: Match explicitly linked inbound_id first
+        $remainingPass1Items = [];
         foreach ($poItems as $item) {
+            $explicitInboundId = !empty($item['inbound_id']) ? (string) $item['inbound_id'] : null;
+            $matchedIdx = null;
+            if ($explicitInboundId !== null) {
+                foreach ($unmatchedInbounds as $idx => $inb) {
+                    if ((string) $inb->id === $explicitInboundId) {
+                        $matchedIdx = $idx;
+                        break;
+                    }
+                }
+            }
+
+            if ($matchedIdx !== null) {
+                /** @var InBound $inbound */
+                $inbound = $unmatchedInbounds[$matchedIdx];
+                unset($unmatchedInbounds[$matchedIdx]);
+
+                $oldQty = (int) $inbound->qty_received;
+                $newQty = (int) $item['qty'];
+
+                $inbound->update([
+                    'supplier_id' => $po->supplier_id,
+                    'qty_received' => $newQty,
+                    'hpp' => (float) $item['hpp'],
+                ]);
+
+                if ($oldQty !== $newQty) {
+                    self::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
+                }
+            } else {
+                $remainingPass1Items[] = $item;
+            }
+        }
+
+        // Pass 1b: Match by exact supplier_product_id
+        foreach ($remainingPass1Items as $item) {
             $matchedIdx = null;
             foreach ($unmatchedInbounds as $idx => $inb) {
                 if ((string) $inb->supplier_product_id === (string) $item['supplier_product_id']) {

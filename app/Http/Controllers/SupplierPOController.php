@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\InBound;
 use App\Models\Supplier;
 use App\Models\SupplierPO;
 use App\Models\SupplierPOItem;
@@ -11,9 +12,11 @@ use App\Models\User;
 use App\Services\StockSyncService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class SupplierPOController extends Controller
 {
@@ -154,11 +157,171 @@ class SupplierPOController extends Controller
         });
     }
 
-    public function create()
+    /**
+     * Paginated JSON list of warehouse InBound records that arrived without a PO (Non-PO)
+     * so they can be linked when creating/editing a Supplier PO without duplicating stock.
+     */
+    public function apiUnlinkedInbounds(Request $request): JsonResponse
     {
-        $suppliers = Supplier::all();
+        $search = trim((string) $request->input('search', ''));
+        $supplierId = trim((string) $request->input('supplier_id', ''));
+        $perPage = (int) $request->input('per_page', 15);
+        $perPage = max(5, min(50, $perPage));
+
+        $query = InBound::unlinkedForPo()
+            ->with(['supplier', 'supplierProduct.gudangProducts.rack', 'creator'])
+            ->orderBy('received_date', 'desc')
+            ->orderBy('created_at', 'desc')
+            ->orderBy('id', 'desc');
+
+        if ($supplierId !== '') {
+            $query->where('supplier_id', $supplierId);
+        }
+
+        if ($search !== '') {
+            $query->where(function ($q) use ($search) {
+                $q->where('id', 'like', "%{$search}%")
+                    ->orWhere('invoice_number', 'like', "%{$search}%")
+                    ->orWhere('pic_name', 'like', "%{$search}%")
+                    ->orWhere('notes', 'like', "%{$search}%")
+                    ->orWhereHas('supplier', function ($sq) use ($search) {
+                        $sq->where('name', 'like', "%{$search}%");
+                    })
+                    ->orWhereHas('supplierProduct', function ($pq) use ($search) {
+                        $pq->where('item_name', 'like', "%{$search}%")
+                            ->orWhere('sku', 'like', "%{$search}%");
+                    });
+            });
+        }
+
+        $paginator = $query->paginate($perPage);
+
+        $data = $paginator->getCollection()->map(function (InBound $inb) {
+            $sp = $inb->supplierProduct;
+            $racks = [];
+            if ($sp && $sp->gudangProducts) {
+                foreach ($sp->gudangProducts as $gp) {
+                    if ((int) $gp->qty > 0) {
+                        $rackCode = $gp->rack->rak_kode ?? $gp->rack_id ?? '-';
+                        $racks[] = "{$rackCode} ({$gp->qty})";
+                    }
+                }
+            }
+
+            $hpp = (float) ($inb->hpp ?? 0);
+            $suggestedPrice = $hpp > 0 ? $hpp : (float) ($sp?->last_purchase_price ?? 0);
+
+            $statusLabel = match ($inb->status) {
+                'stored' => 'Stored (Sudah di Rak)',
+                'partial' => 'Partial (' . (int) $inb->qty_allocated . '/' . (int) $inb->qty_received . ')',
+                default => 'Pending (Belum di Rak)',
+            };
+
+            return [
+                'id' => $inb->id,
+                'received_date' => $inb->received_date ? Carbon::parse($inb->received_date)->toDateString() : null,
+                'received_date_formatted' => $inb->received_date ? Carbon::parse($inb->received_date)->format('d/m/Y') : '-',
+                'supplier_id' => $inb->supplier_id,
+                'supplier_name' => $inb->supplier->name ?? '-',
+                'invoice_number' => $inb->invoice_number,
+                'supplier_product_id' => $inb->supplier_product_id,
+                'product_name' => $sp->item_name ?? '-',
+                'sku' => $sp->sku ?? '-',
+                'unit' => $sp->unit ?? 'pcs',
+                'qty_received' => (int) $inb->qty_received,
+                'qty_damaged' => (int) ($inb->qty_damaged ?? 0),
+                'qty_missing' => (int) ($inb->qty_missing ?? 0),
+                'hpp' => $hpp,
+                'suggested_price' => $suggestedPrice,
+                'status' => $inb->status,
+                'status_label' => $statusLabel,
+                'pic_name' => $inb->pic_display_name,
+                'racks' => $racks,
+                'notes' => $inb->notes,
+            ];
+        })->values();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Daftar barang masuk tanpa PO berhasil dimuat.',
+            'data' => $data,
+            'meta' => [
+                'page' => $paginator->currentPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+                'total_pages' => $paginator->lastPage(),
+            ],
+        ]);
+    }
+
+    public function create(Request $request)
+    {
+        $suppliers = Supplier::orderBy('name')->get();
         $products = $this->getProductsWithVariations();
-        return view('supplier_po.create', compact('suppliers', 'products'));
+        $unlinkedInboundCount = InBound::unlinkedForPo()->count();
+
+        $prefillItems = collect();
+        $prefillSupplierId = null;
+        $prefillReferenceNumber = null;
+        $prefillSource = null;
+
+        $rawInboundIds = $request->input('inbound_ids');
+        $inboundIds = [];
+        if (is_array($rawInboundIds)) {
+            $inboundIds = array_values(array_unique(array_filter(array_map('trim', $rawInboundIds))));
+        } elseif (is_string($rawInboundIds) && trim($rawInboundIds) !== '') {
+            $inboundIds = array_values(array_unique(array_filter(array_map('trim', explode(',', $rawInboundIds)))));
+        }
+
+        if (!empty($inboundIds)) {
+            $selectedInbounds = InBound::unlinkedForPo()
+                ->with(['supplier', 'supplierProduct'])
+                ->whereIn('id', $inboundIds)
+                ->orderBy('received_date', 'asc')
+                ->orderBy('id', 'asc')
+                ->get();
+
+            if ($selectedInbounds->isNotEmpty()) {
+                $prefillSource = 'inbound';
+                $prefillSupplierId = $selectedInbounds->first()->supplier_id;
+                $prefillReferenceNumber = $selectedInbounds->pluck('invoice_number')->filter()->first();
+
+                $prefillItems = $selectedInbounds->map(function (InBound $inb) {
+                    $sp = $inb->supplierProduct;
+                    $hpp = (float) ($inb->hpp ?? 0);
+                    $price = $hpp > 0 ? $hpp : (float) ($sp?->last_purchase_price ?? 0);
+
+                    return [
+                        'inbound_id' => $inb->id,
+                        'inbound_date' => $inb->received_date ? Carbon::parse($inb->received_date)->format('d/m/Y') : '-',
+                        'inbound_status' => $inb->status,
+                        'inbound_pic' => $inb->pic_display_name,
+                        'inbound_invoice' => $inb->invoice_number,
+                        'inbound_qty_original' => (int) $inb->qty_received,
+                        'product_id' => $inb->supplier_product_id,
+                        'product_name' => $sp->item_name ?? '-',
+                        'qty' => (int) $inb->qty_received,
+                        'price' => $price,
+                        'unit' => $sp->unit ?? 'pcs',
+                        'discount' => 0,
+                        'discount_1' => 0,
+                        'discount_2' => 0,
+                        'discount_3' => 0,
+                        'discount_4' => 0,
+                    ];
+                });
+            }
+        }
+
+        return view('supplier_po.create', compact(
+            'suppliers',
+            'products',
+            'unlinkedInboundCount',
+            'prefillItems',
+            'prefillSupplierId',
+            'prefillReferenceNumber',
+            'prefillSource'
+        ));
     }
 
     public function store(Request $request): RedirectResponse
@@ -173,6 +336,7 @@ class SupplierPOController extends Controller
             'tax_type' => 'nullable|in:non_pajak,pajak',
             'tax_amount' => 'nullable|numeric|min:0',
             'items' => 'required|array|min:1',
+            'items.*.inbound_id' => 'nullable|string|exists:in_bounds,id',
             'items.*.product_id' => 'required|exists:supplier_products,id',
             'items.*.qty' => 'required|integer|min:1',
             'items.*.price' => 'required|numeric|min:0',
@@ -185,6 +349,58 @@ class SupplierPOController extends Controller
 
         try {
             DB::beginTransaction();
+
+            // Validasi & kunci Barang Masuk (Non-PO) yang ditautkan agar tidak pernah dobel stok atau tertaut ke 2 PO
+            $requestedInboundIds = [];
+            foreach ($request->items as $item) {
+                $inbId = trim((string) ($item['inbound_id'] ?? ''));
+                if ($inbId !== '') {
+                    if (in_array($inbId, $requestedInboundIds, true)) {
+                        throw ValidationException::withMessages([
+                            'items' => "Barang Masuk {$inbId} dipilih lebih dari satu kali dalam PO yang sama.",
+                        ]);
+                    }
+                    $requestedInboundIds[] = $inbId;
+                }
+            }
+
+            $lockedInbounds = collect();
+            if (!empty($requestedInboundIds)) {
+                $lockedInbounds = InBound::whereIn('id', $requestedInboundIds)
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                foreach ($request->items as $idx => $item) {
+                    $inbId = trim((string) ($item['inbound_id'] ?? ''));
+                    if ($inbId === '') {
+                        continue;
+                    }
+
+                    /** @var InBound|null $inbound */
+                    $inbound = $lockedInbounds->get($inbId);
+                    if (!$inbound) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.inbound_id" => "Barang Masuk {$inbId} tidak ditemukan.",
+                        ]);
+                    }
+                    if (!empty($inbound->supplier_po_id)) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.inbound_id" => "Barang Masuk {$inbId} sudah ditautkan ke PO lain. Muat ulang halaman agar stok tidak ganda.",
+                        ]);
+                    }
+                    if ($inbound->status === 'cancelled') {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.inbound_id" => "Barang Masuk {$inbId} berstatus dibatalkan dan tidak dapat ditautkan ke PO.",
+                        ]);
+                    }
+                    if ((string) $inbound->supplier_product_id !== (string) $item['product_id']) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.product_id" => "Produk pada baris Barang Masuk {$inbId} tidak sesuai dengan data Barang Masuk gudang.",
+                        ]);
+                    }
+                }
+            }
 
             $poId = SupplierPO::generateId();
 
@@ -218,6 +434,7 @@ class SupplierPOController extends Controller
             
             $subtotal = 0;
             $itemsToInsert = [];
+            $normalizedItems = [];
 
             foreach ($request->items as $item) {
                 $d1 = (float) ($item['discount_1'] ?? $item['discount'] ?? 0);
@@ -244,6 +461,13 @@ class SupplierPOController extends Controller
                     'created_at' => now(),
                     'updated_at' => now(),
                 ];
+
+                $normalizedItems[] = [
+                    'inbound_id' => trim((string) ($item['inbound_id'] ?? '')) ?: null,
+                    'supplier_product_id' => (string) $item['product_id'],
+                    'qty' => $qty,
+                    'hpp' => round($lineNetUnitPrice, 2),
+                ];
             }
 
             $additionalDiscount = (float) ($request->additional_discount ?? 0);
@@ -257,6 +481,7 @@ class SupplierPOController extends Controller
             $dueDate = $dueDays > 0 ? \Carbon\Carbon::parse($request->order_date)->addDays($dueDays)->toDateString() : null;
 
             $fakturPajakNumber = trim((string) ($request->faktur_pajak_number ?? ''));
+            $hasLinkedInbounds = !empty($requestedInboundIds);
 
             $supplierPo = SupplierPO::create([
                 'id' => $poId,
@@ -274,18 +499,71 @@ class SupplierPOController extends Controller
                 'paid_amount' => 0,
                 'outstanding_amount' => $totalAmount,
                 'payment_status' => $totalAmount <= 0 ? 'paid' : 'unpaid',
-                'status' => 'pending',
+                'status' => $hasLinkedInbounds ? 'received' : 'pending',
                 'notes' => $request->notes,
             ]);
 
             SupplierPOItem::insert($itemsToInsert);
 
-            DB::commit();
-            return redirect()->route('supplier-po.index')->with('status', 'Supplier PO berhasil disimpan.');
+            // Tautkan Barang Masuk yang sudah ada tanpa menambah stok ulang (anti stok double)
+            if ($hasLinkedInbounds) {
+                $defaultPicName = $lockedInbounds->first()?->pic_name ?: (auth()->user()?->name ?? null);
+                foreach ($normalizedItems as $normItem) {
+                    if ($normItem['inbound_id'] !== null) {
+                        /** @var InBound $inbound */
+                        $inbound = $lockedInbounds->get($normItem['inbound_id']);
+                        $oldQty = (int) $inbound->qty_received;
+                        $newQty = (int) $normItem['qty'];
 
+                        $inbound->update([
+                            'supplier_po_id' => $supplierPo->id,
+                            'supplier_id' => $supplierPo->supplier_id,
+                            'qty_received' => $newQty,
+                            'hpp' => (float) $normItem['hpp'],
+                        ]);
+
+                        StockSyncService::refreshInboundMutationReference($inbound, (float) $normItem['hpp']);
+
+                        // Hanya sesuaikan selisih jika qty PO diubah berbeda dari qty inbound awal
+                        if ($oldQty !== $newQty) {
+                            StockSyncService::handleInboundQtyUpdate($inbound->fresh(['supplierProduct', 'supplierPo']), $oldQty, $newQty);
+                        }
+                    } else {
+                        // PO campuran: item baru yang belum masuk gudang dibuatkan inbound pending agar bisa di-Masuk Rak tanpa proses ulang seluruh PO
+                        InBound::create([
+                            'id' => InBound::generateId(),
+                            'supplier_id' => $supplierPo->supplier_id,
+                            'supplier_product_id' => $normItem['supplier_product_id'],
+                            'qty_received' => (int) $normItem['qty'],
+                            'qty_damaged' => 0,
+                            'qty_missing' => 0,
+                            'hpp' => (float) $normItem['hpp'],
+                            'supplier_po_id' => $supplierPo->id,
+                            'invoice_number' => $supplierPo->reference_number,
+                            'received_date' => $supplierPo->order_date?->toDateString() ?? now()->toDateString(),
+                            'status' => 'pending',
+                            'created_by' => auth()->id(),
+                            'pic_name' => $defaultPicName,
+                            'notes' => 'Item tambahan pada PO ' . $poNumber . ' (belum masuk rak)',
+                        ]);
+                    }
+                }
+            }
+
+            DB::commit();
+
+            $successMessage = $hasLinkedInbounds
+                ? "Supplier PO {$poNumber} berhasil disimpan dan ditautkan ke " . count($requestedInboundIds) . " Barang Masuk gudang (status otomatis Received, stok tidak diduplikasi)."
+                : 'Supplier PO berhasil disimpan.';
+
+            return redirect()->route('supplier-po.index')->with('status', $successMessage);
+
+        } catch (ValidationException $e) {
+            DB::rollBack();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
-            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal membuat Supplier PO'));
+            return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal membuat Supplier PO'));
         }
     }
 
@@ -308,8 +586,9 @@ class SupplierPOController extends Controller
         $supplierPo->load(['supplier', 'items.supplierProduct']);
         $suppliers = Supplier::orderBy('name')->get();
         $products = $this->getProductsWithVariations();
+        $unlinkedInboundCount = InBound::unlinkedForPo()->count();
 
-        return view('supplier_po.edit', compact('supplierPo', 'suppliers', 'products'));
+        return view('supplier_po.edit', compact('supplierPo', 'suppliers', 'products', 'unlinkedInboundCount'));
     }
 
     public function update(Request $request, SupplierPO $supplierPo): RedirectResponse
@@ -334,6 +613,7 @@ class SupplierPOController extends Controller
             'tax_type' => 'nullable|in:non_pajak,pajak',
             'tax_amount' => 'nullable|numeric|min:0',
             'items' => 'required|array|min:1',
+            'items.*.inbound_id' => 'nullable|string|exists:in_bounds,id',
             'items.*.product_id' => 'required|exists:supplier_products,id',
             'items.*.qty' => 'required|integer|min:1',
             'items.*.price' => 'required|numeric|min:0',
@@ -348,6 +628,58 @@ class SupplierPOController extends Controller
             DB::beginTransaction();
 
             $lockedPo = SupplierPO::where('id', $supplierPo->id)->lockForUpdate()->firstOrFail();
+
+            // Validasi & kunci Barang Masuk (Non-PO) yang baru ditautkan pada saat edit
+            $requestedInboundIds = [];
+            foreach ($validated['items'] as $item) {
+                $inbId = trim((string) ($item['inbound_id'] ?? ''));
+                if ($inbId !== '') {
+                    if (in_array($inbId, $requestedInboundIds, true)) {
+                        throw ValidationException::withMessages([
+                            'items' => "Barang Masuk {$inbId} dipilih lebih dari satu kali dalam PO yang sama.",
+                        ]);
+                    }
+                    $requestedInboundIds[] = $inbId;
+                }
+            }
+
+            $lockedInbounds = collect();
+            if (!empty($requestedInboundIds)) {
+                $lockedInbounds = InBound::whereIn('id', $requestedInboundIds)
+                    ->lockForUpdate()
+                    ->get()
+                    ->keyBy('id');
+
+                foreach ($validated['items'] as $idx => $item) {
+                    $inbId = trim((string) ($item['inbound_id'] ?? ''));
+                    if ($inbId === '') {
+                        continue;
+                    }
+
+                    /** @var InBound|null $inbound */
+                    $inbound = $lockedInbounds->get($inbId);
+                    if (!$inbound) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.inbound_id" => "Barang Masuk {$inbId} tidak ditemukan.",
+                        ]);
+                    }
+                    if (!empty($inbound->supplier_po_id) && (string) $inbound->supplier_po_id !== (string) $lockedPo->id) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.inbound_id" => "Barang Masuk {$inbId} sudah ditautkan ke PO lain.",
+                        ]);
+                    }
+                    if ($inbound->status === 'cancelled') {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.inbound_id" => "Barang Masuk {$inbId} berstatus dibatalkan dan tidak dapat ditautkan.",
+                        ]);
+                    }
+                    if ((string) $inbound->supplier_product_id !== (string) $item['product_id']) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.product_id" => "Produk pada baris Barang Masuk {$inbId} tidak sesuai dengan data Barang Masuk gudang.",
+                        ]);
+                    }
+                }
+            }
 
             $subtotal = 0;
             $itemsToInsert = [];
@@ -365,7 +697,10 @@ class SupplierPOController extends Controller
                 $lineTotal = $lineNetUnitPrice * $qty;
                 $subtotal += $lineTotal;
 
+                $inbId = trim((string) ($item['inbound_id'] ?? '')) ?: null;
+
                 $poItemsForInboundSync[] = [
+                    'inbound_id' => $inbId,
                     'supplier_product_id' => (string) $item['product_id'],
                     'qty' => $qty,
                     'hpp' => round($lineNetUnitPrice, 2),
@@ -424,7 +759,41 @@ class SupplierPOController extends Controller
                 $updateData['status'] = $validated['status'];
             }
 
+            // Jika ada Barang Masuk Non-PO yang baru ditautkan pada PO yang bukan cancelled, promosikan status menjadi received agar tidak diproses dobel
+            $targetStatus = $updateData['status'] ?? $lockedPo->status;
+            if (!empty($requestedInboundIds) && $targetStatus !== 'cancelled') {
+                $updateData['status'] = 'received';
+            }
+
             $lockedPo->update($updateData);
+
+            // Tautkan Non-PO inbounds yang baru dipilih sebelum sinkronisasi agar tidak dibuatkan inbound duplikat
+            if (!empty($requestedInboundIds) && ($updateData['status'] ?? $lockedPo->status) === 'received') {
+                foreach ($poItemsForInboundSync as $syncItem) {
+                    if (empty($syncItem['inbound_id'])) {
+                        continue;
+                    }
+                    /** @var InBound|null $inbound */
+                    $inbound = $lockedInbounds->get($syncItem['inbound_id']);
+                    if ($inbound && empty($inbound->supplier_po_id)) {
+                        $oldQty = (int) $inbound->qty_received;
+                        $newQty = (int) $syncItem['qty'];
+
+                        $inbound->update([
+                            'supplier_po_id' => $lockedPo->id,
+                            'supplier_id' => $lockedPo->supplier_id,
+                            'qty_received' => $newQty,
+                            'hpp' => (float) $syncItem['hpp'],
+                        ]);
+
+                        StockSyncService::refreshInboundMutationReference($inbound, (float) $syncItem['hpp']);
+
+                        if ($oldQty !== $newQty) {
+                            StockSyncService::handleInboundQtyUpdate($inbound->fresh(['supplierProduct', 'supplierPo']), $oldQty, $newQty);
+                        }
+                    }
+                }
+            }
 
             // Sinkronkan ulang items
             $lockedPo->items()->delete();
@@ -437,9 +806,12 @@ class SupplierPOController extends Controller
             return redirect()->route('supplier-po.index')
                 ->with('status', 'Supplier PO ' . $lockedPo->po_number . ' berhasil diperbarui.');
 
+        } catch (ValidationException $e) {
+            DB::rollBack();
+            throw $e;
         } catch (\Exception $e) {
             DB::rollBack();
-            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui Supplier PO'));
+            return back()->withInput()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memperbarui Supplier PO'));
         }
     }
 
@@ -501,8 +873,9 @@ class SupplierPOController extends Controller
         });
 
         $products = $this->getProductsWithVariations();
+        $unlinkedInboundCount = InBound::unlinkedForPo()->count();
 
-        return view('supplier_po.create', compact('suppliers', 'products', 'prefillItems'));
+        return view('supplier_po.create', compact('suppliers', 'products', 'prefillItems', 'unlinkedInboundCount'));
     }
     public function invoice(SupplierPO $supplierPo)
     {
@@ -543,6 +916,12 @@ class SupplierPOController extends Controller
 
         try {
             DB::transaction(function () use ($supplierPo) {
+                $linkedInbounds = InBound::where('supplier_po_id', $supplierPo->id)->lockForUpdate()->get();
+                foreach ($linkedInbounds as $inb) {
+                    $inb->update(['supplier_po_id' => null]);
+                    StockSyncService::refreshInboundMutationReference($inb);
+                }
+
                 $supplierPo->items()->delete();
                 $supplierPo->delete();
             });
@@ -575,6 +954,12 @@ class SupplierPOController extends Controller
                     $skipped[] = $po->po_number;
                     continue;
                 }
+                $linkedInbounds = InBound::where('supplier_po_id', $po->id)->lockForUpdate()->get();
+                foreach ($linkedInbounds as $inb) {
+                    $inb->update(['supplier_po_id' => null]);
+                    StockSyncService::refreshInboundMutationReference($inb);
+                }
+
                 $po->items()->delete();
                 $po->delete();
                 $deleted++;

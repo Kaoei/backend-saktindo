@@ -141,6 +141,10 @@
                         </thead>
 
                         <tbody>
+                            @php
+                                $canCreatePoFromInbound = auth()->user()?->hasPermission('suppliers.view')
+                                    || auth()->user()?->hasAnyRole([\App\Models\User::ROLE_SUPER_ADMIN, \App\Models\User::ROLE_ADMIN]);
+                            @endphp
                             @forelse($inbounds as $inbound)
                                 @php
                                     $currentGudangStock = $inbound->supplierProduct ? $inbound->supplierProduct->gudangProducts->sum('qty') : 0;
@@ -172,7 +176,17 @@
                                         @elseif($inbound->supplier_po_id)
                                             <span class="badge bg-light text-dark border">{{ $inbound->supplier_po_id }}</span>
                                         @else
-                                            <span class="text-muted small">Non-PO</span>
+                                            <span class="badge bg-light text-muted border">Non-PO</span>
+                                            @if($canCreatePoFromInbound && $inbound->isEligibleForPoLink())
+                                                <div class="mt-1">
+                                                    <a href="{{ route('supplier-po.create', ['inbound_ids' => $inbound->id]) }}"
+                                                       class="btn btn-xs btn-outline-primary py-0 px-2"
+                                                       style="font-size: 11px;"
+                                                       title="Buat Supplier PO dari Barang Masuk ini tanpa menambah stok ganda">
+                                                        <i class="feather icon-file-plus me-1"></i>Buat PO
+                                                    </a>
+                                                </div>
+                                            @endif
                                         @endif
 
                                         @if(str_contains(strtolower($inbound->notes ?? ''), 'saldo awal') || str_contains(strtolower($inbound->notes ?? ''), 'auto reconcile') || str_contains(strtolower($inbound->notes ?? ''), 'import excel'))

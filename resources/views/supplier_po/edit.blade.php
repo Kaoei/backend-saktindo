@@ -52,6 +52,12 @@
         align-items: center !important;
         justify-content: center !important;
     }
+    .linked-inbound-row {
+        background-color: #f0f7ff !important;
+    }
+    .linked-inbound-row td:first-child {
+        border-left: 3px solid #2563eb !important;
+    }
 </style>
 @endpush
 
@@ -67,6 +73,16 @@
     </div>
 @endif
 
+<div id="linked-inbound-banner" class="alert alert-info border shadow-sm mt-3 mb-0" style="display: none;" role="alert">
+    <div class="d-flex align-items-start gap-2">
+        <i class="feather icon-shield mt-1 flex-shrink-0 text-primary"></i>
+        <div class="small">
+            <strong>Tautan Barang Masuk Gudang (Anti Stok Ganda):</strong>
+            <span id="linked-inbound-count">0</span> baris item baru ditautkan ke Barang Masuk Non-PO yang sudah ada di gudang. Stok gudang untuk baris tersebut <strong>tidak akan bertambah dobel</strong>.
+        </div>
+    </div>
+</div>
+
 <form action="{{ route('supplier-po.update', $supplierPo->id) }}" method="POST" id="po-form" class="mt-4">
     @csrf
     @method('PUT')
@@ -79,7 +95,14 @@
                         <h5 class="card-title mb-0 fw-semibold text-dark">Detail Barang PO — <span class="text-primary">{{ $supplierPo->po_number }}</span></h5>
                         <small class="text-muted">Mendukung diskon bertingkat hingga 4 level dan Paket Promo Bundling</small>
                     </div>
-                    <div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="btn btn-sm btn-outline-primary d-inline-flex align-items-center fw-semibold" data-bs-toggle="modal" data-bs-target="#unlinkedInboundModal" data-toggle="modal" data-target="#unlinkedInboundModal" id="btn-open-inbound-modal">
+                            <i class="feather icon-package me-1"></i>
+                            Ambil dari Barang Masuk (Non-PO)
+                            @if(($unlinkedInboundCount ?? 0) > 0)
+                                <span class="badge bg-primary text-white ms-2">{{ $unlinkedInboundCount }}</span>
+                            @endif
+                        </button>
                         <button type="button" class="btn btn-sm btn-outline-success d-inline-flex align-items-center" data-bs-toggle="modal" data-bs-target="#bundleModal" data-toggle="modal" data-target="#bundleModal" id="btn-open-bundle-modal">
                             <i class="feather icon-gift me-1"></i>
                             Pilih Promo Bundling
@@ -225,7 +248,7 @@
 
                     <div class="mb-3">
                         <label class="form-label fw-medium text-dark">Supplier <span class="text-danger">*</span></label>
-                        <select name="supplier_id" class="form-select" required>
+                        <select name="supplier_id" id="po-supplier-select" class="form-select" required>
                             <option value="">-- Pilih Supplier --</option>
                             @foreach($suppliers as $supplier)
                                 <option value="{{ $supplier->id }}" {{ old('supplier_id', $supplierPo->supplier_id) == $supplier->id ? 'selected' : '' }}>
@@ -237,7 +260,7 @@
 
                     <div class="mb-3">
                         <label class="form-label fw-medium text-dark">No. Referensi / Surat Jalan</label>
-                        <input type="text" name="reference_number" class="form-control" value="{{ old('reference_number', $supplierPo->reference_number) }}" placeholder="Contoh: REF/2026/08/012">
+                        <input type="text" name="reference_number" id="po-reference-input" class="form-control" value="{{ old('reference_number', $supplierPo->reference_number) }}" placeholder="Contoh: REF/2026/08/012">
                     </div>
 
                     <div class="mb-3">
@@ -363,6 +386,8 @@
         </div>
     </div>
 </div>
+
+@include('supplier_po.partials.unlinked-inbound-modal')
 
 @endsection
 
@@ -537,10 +562,30 @@
             if ($('#items-body .item-row').length > 1) {
                 $(this).closest('tr').remove();
                 calculateGrandTotal();
+                updateLinkedInboundBanner();
             } else {
                 alert('Minimal satu barang harus ada di dalam PO.');
             }
         });
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function updateLinkedInboundBanner() {
+            const count = $('#items-body .inbound-id-input').length;
+            $('#linked-inbound-count').text(count);
+            if (count > 0) {
+                $('#linked-inbound-banner').show();
+            } else {
+                $('#linked-inbound-banner').hide();
+            }
+        }
 
         // Auto-fill price on product selection
         $(document).on('change', '.product-select', function() {
@@ -551,8 +596,312 @@
         });
 
         // Recalculate on any input change
-        $(document).on('input', '.qty-input, .price-input, .disc1-input, .disc2-input, .disc3-input, .disc4-input', function() {
+        $(document).on('input change', '.qty-input, .price-input, .disc1-input, .disc2-input, .disc3-input, .disc4-input', function() {
+            const $row = $(this).closest('tr');
+            const origQty = $row.data('inbound-orig-qty');
+            if (origQty !== undefined) {
+                const currQty = parseInt($row.find('.qty-input').val()) || 0;
+                if (currQty !== parseInt(origQty)) {
+                    $row.find('.qty-diff-warning').removeClass('d-none').addClass('d-block');
+                } else {
+                    $row.find('.qty-diff-warning').addClass('d-none').removeClass('d-block');
+                }
+            }
             calculateGrandTotal();
+        });
+
+        // ==========================================
+        // UNLINKED INBOUND (NON-PO) PICKER
+        // ==========================================
+        const inboundApiUrl = '{{ route("supplier-po.api.unlinked-inbounds") }}';
+        let inboundPickerPage = 1;
+        let inboundPickerTotalPages = 1;
+        let inboundSearchTimer = null;
+        let currentPageInboundItems = [];
+        const selectedInboundsMap = new Map();
+
+        function getAlreadyAddedInboundIds() {
+            const ids = new Set();
+            $('#items-body .inbound-id-input').each(function() {
+                const v = String($(this).val() || '').trim();
+                if (v) ids.add(v);
+            });
+            return ids;
+        }
+
+        function updateInboundPickerSelectionUi() {
+            const count = selectedInboundsMap.size;
+            $('#inbound-picker-selected-count').text(count);
+            $('#inbound-picker-apply-count').text(count);
+            $('#btn-apply-selected-inbounds').prop('disabled', count === 0);
+
+            const $eligibleCheckboxes = $('#inbound-picker-tbody .inbound-picker-cb:not(:disabled)');
+            const allChecked = $eligibleCheckboxes.length > 0 && $eligibleCheckboxes.filter(':checked').length === $eligibleCheckboxes.length;
+            $('#inbound-picker-check-all').prop('checked', allChecked).prop('disabled', $eligibleCheckboxes.length === 0);
+        }
+
+        function fetchUnlinkedInbounds(page = 1) {
+            inboundPickerPage = page;
+            $('#inbound-picker-loading').show();
+            $('#inbound-picker-error').hide();
+            $('#inbound-picker-empty').hide();
+            $('#inbound-picker-table-wrap').hide();
+
+            const supplierId = $('#inbound-picker-supplier').val() || '';
+            const search = ($('#inbound-picker-search').val() || '').trim();
+
+            $.ajax({
+                url: inboundApiUrl,
+                method: 'GET',
+                data: {
+                    supplier_id: supplierId,
+                    search: search,
+                    page: page,
+                    per_page: 15
+                },
+                success: function(res) {
+                    $('#inbound-picker-loading').hide();
+                    const items = (res && res.data) ? res.data : [];
+                    const meta = (res && res.meta) ? res.meta : { page: 1, per_page: 15, total: 0, total_pages: 1 };
+
+                    currentPageInboundItems = items;
+                    inboundPickerPage = meta.page || 1;
+                    inboundPickerTotalPages = Math.max(1, meta.total_pages || 1);
+
+                    if (items.length === 0) {
+                        $('#inbound-picker-empty').show();
+                        updateInboundPickerSelectionUi();
+                        return;
+                    }
+
+                    renderUnlinkedInboundRows(items);
+
+                    const from = ((inboundPickerPage - 1) * meta.per_page) + 1;
+                    const to = Math.min(meta.total, inboundPickerPage * meta.per_page);
+                    $('#inbound-picker-meta').text(`Menampilkan ${from}-${to} dari ${meta.total} barang masuk`);
+                    $('#inbound-picker-page-label').text(`Hal ${inboundPickerPage} / ${inboundPickerTotalPages}`);
+                    $('#btn-inbound-prev-page').prop('disabled', inboundPickerPage <= 1);
+                    $('#btn-inbound-next-page').prop('disabled', inboundPickerPage >= inboundPickerTotalPages);
+
+                    $('#inbound-picker-table-wrap').show();
+                    updateInboundPickerSelectionUi();
+                },
+                error: function() {
+                    $('#inbound-picker-loading').hide();
+                    $('#inbound-picker-error-text').text('Gagal memuat daftar barang masuk tanpa PO. Periksa koneksi lalu coba lagi.');
+                    $('#inbound-picker-error').show();
+                }
+            });
+        }
+
+        function renderUnlinkedInboundRows(items) {
+            const alreadyAdded = getAlreadyAddedInboundIds();
+            const $tbody = $('#inbound-picker-tbody').empty();
+
+            items.forEach(item => {
+                const isAdded = alreadyAdded.has(String(item.id));
+                const isChecked = !isAdded && selectedInboundsMap.has(String(item.id));
+                const statusBadge = item.status === 'stored'
+                    ? '<span class="badge bg-success">Stored</span>'
+                    : (item.status === 'partial'
+                        ? `<span class="badge bg-info text-white">${escapeHtml(item.status_label)}</span>`
+                        : '<span class="badge bg-warning text-dark">Pending</span>');
+
+                const racksHtml = (item.racks && item.racks.length > 0)
+                    ? `<div class="mt-1">${item.racks.map(r => `<span class="badge bg-light text-dark border me-1">${escapeHtml(r)}</span>`).join('')}</div>`
+                    : '';
+
+                const priceFormatted = 'Rp ' + new Intl.NumberFormat('id-ID').format(Math.round(parseFloat(item.suggested_price) || 0));
+
+                const rowHtml = `
+                    <tr class="${isAdded ? 'table-light text-muted' : ''}">
+                        <td class="text-center">
+                            <input type="checkbox"
+                                   class="form-check-input inbound-picker-cb"
+                                   value="${escapeHtml(item.id)}"
+                                   ${isChecked ? 'checked' : ''}
+                                   ${isAdded ? 'disabled' : ''}
+                                   aria-label="Pilih ${escapeHtml(item.id)}">
+                        </td>
+                        <td>
+                            <div class="font-monospace fw-bold text-dark">${escapeHtml(item.id)}</div>
+                            <div class="text-muted">${escapeHtml(item.received_date_formatted)}</div>
+                            ${item.pic_name && item.pic_name !== '-' ? `<div class="text-muted"><i class="feather icon-user me-1"></i>${escapeHtml(item.pic_name)}</div>` : ''}
+                            ${isAdded ? '<span class="badge bg-secondary mt-1">Sudah di PO</span>' : ''}
+                        </td>
+                        <td>
+                            <div class="fw-semibold text-dark">${escapeHtml(item.supplier_name)}</div>
+                            ${item.invoice_number ? `<span class="badge bg-light text-dark border mt-1">${escapeHtml(item.invoice_number)}</span>` : '<span class="text-muted">Tanpa No. SJ</span>'}
+                        </td>
+                        <td>
+                            <div class="fw-semibold text-dark">${escapeHtml(item.product_name)}</div>
+                            <code>${escapeHtml(item.sku)}</code>
+                            ${item.notes ? `<div class="text-muted mt-1">${escapeHtml(item.notes)}</div>` : ''}
+                        </td>
+                        <td class="text-center">
+                            <span class="badge bg-primary fs-6">${item.qty_received}</span>
+                            <div class="text-muted">${escapeHtml(item.unit)}</div>
+                        </td>
+                        <td>
+                            ${statusBadge}
+                            ${racksHtml}
+                        </td>
+                        <td class="text-end fw-semibold text-dark">${priceFormatted}</td>
+                    </tr>
+                `;
+                $tbody.append(rowHtml);
+            });
+        }
+
+        $('#btn-open-inbound-modal').on('click', function() {
+            selectedInboundsMap.clear();
+            const currentPoSupplier = $('#po-supplier-select').val() || '';
+            $('#inbound-picker-supplier').val(currentPoSupplier);
+            $('#inbound-picker-search').val('');
+            updateInboundPickerSelectionUi();
+            fetchUnlinkedInbounds(1);
+        });
+
+        $('#inbound-picker-supplier').on('change', function() {
+            fetchUnlinkedInbounds(1);
+        });
+
+        $('#inbound-picker-search').on('input', function() {
+            clearTimeout(inboundSearchTimer);
+            inboundSearchTimer = setTimeout(function() {
+                fetchUnlinkedInbounds(1);
+            }, 300);
+        });
+
+        $('#btn-inbound-picker-reset').on('click', function() {
+            $('#inbound-picker-supplier').val('');
+            $('#inbound-picker-search').val('');
+            fetchUnlinkedInbounds(1);
+        });
+
+        $('#btn-retry-inbound-picker').on('click', function() {
+            fetchUnlinkedInbounds(inboundPickerPage);
+        });
+
+        $('#btn-inbound-prev-page').on('click', function() {
+            if (inboundPickerPage > 1) fetchUnlinkedInbounds(inboundPickerPage - 1);
+        });
+
+        $('#btn-inbound-next-page').on('click', function() {
+            if (inboundPickerPage < inboundPickerTotalPages) fetchUnlinkedInbounds(inboundPickerPage + 1);
+        });
+
+        $(document).on('change', '.inbound-picker-cb', function() {
+            const id = String($(this).val());
+            const itemObj = currentPageInboundItems.find(it => String(it.id) === id);
+            if (this.checked && itemObj) {
+                selectedInboundsMap.set(id, itemObj);
+            } else {
+                selectedInboundsMap.delete(id);
+            }
+            updateInboundPickerSelectionUi();
+        });
+
+        $('#inbound-picker-check-all').on('change', function() {
+            const isChecked = this.checked;
+            $('#inbound-picker-tbody .inbound-picker-cb:not(:disabled)').each(function() {
+                this.checked = isChecked;
+                const id = String($(this).val());
+                const itemObj = currentPageInboundItems.find(it => String(it.id) === id);
+                if (isChecked && itemObj) {
+                    selectedInboundsMap.set(id, itemObj);
+                } else {
+                    selectedInboundsMap.delete(id);
+                }
+            });
+            updateInboundPickerSelectionUi();
+        });
+
+        $('#btn-apply-selected-inbounds').on('click', function() {
+            if (selectedInboundsMap.size === 0) return;
+
+            const chosen = Array.from(selectedInboundsMap.values());
+            const alreadyAdded = getAlreadyAddedInboundIds();
+
+            chosen.forEach(inb => {
+                if (alreadyAdded.has(String(inb.id))) return;
+
+                let optionsHtml = '<option value="">-- Pilih Barang --</option>';
+                let foundProduct = false;
+                products.forEach(p => {
+                    const isSelected = String(p.id) === String(inb.supplier_product_id);
+                    if (isSelected) foundProduct = true;
+                    optionsHtml += `<option value="${escapeHtml(p.id)}" data-price="${p.last_purchase_price || 0}" ${isSelected ? 'selected' : ''}>${escapeHtml(p.item_name)} (${escapeHtml(p.sku)})</option>`;
+                });
+                if (!foundProduct) {
+                    optionsHtml += `<option value="${escapeHtml(inb.supplier_product_id)}" data-price="${inb.suggested_price || 0}" selected>${escapeHtml(inb.product_name)} (${escapeHtml(inb.sku)})</option>`;
+                }
+
+                const statusText = inb.status === 'stored' ? 'Stored' : (inb.status === 'partial' ? 'Partial' : 'Pending');
+                const picHtml = (inb.pic_name && inb.pic_name !== '-') ? `<small class="text-muted">PIC: ${escapeHtml(inb.pic_name)}</small>` : '';
+
+                const newRow = `
+                    <tr class="item-row linked-inbound-row" data-inbound-id="${escapeHtml(inb.id)}" data-inbound-orig-qty="${inb.qty_received}">
+                        <td>
+                            <input type="hidden" name="items[${rowCount}][inbound_id]" class="inbound-id-input" value="${escapeHtml(inb.id)}">
+                            <input type="hidden" name="items[${rowCount}][product_id]" class="linked-product-hidden" value="${escapeHtml(inb.supplier_product_id)}">
+                            <select class="form-select product-select" disabled>
+                                ${optionsHtml}
+                            </select>
+                            <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                                <span class="badge bg-primary text-white font-monospace">${escapeHtml(inb.id)}</span>
+                                <span class="badge bg-light text-dark border">${escapeHtml(inb.received_date_formatted)} &bull; ${escapeHtml(statusText)}</span>
+                                ${picHtml}
+                            </div>
+                            <small class="text-warning qty-diff-warning d-none mt-1">
+                                <i class="feather icon-alert-circle me-1"></i>Qty diubah dari inbound awal (${inb.qty_received}) — selisih akan disesuaikan otomatis.
+                            </small>
+                        </td>
+                        <td>
+                            <div class="input-group input-group-sm qty-stepper-group">
+                                <button type="button" class="btn btn-outline-secondary btn-qty-minus">-</button>
+                                <input type="number" name="items[${rowCount}][qty]" class="form-control qty-input text-center" min="1" value="${inb.qty_received}" required>
+                                <button type="button" class="btn btn-outline-secondary btn-qty-plus">+</button>
+                            </div>
+                        </td>
+                        <td>
+                            <input type="number" name="items[${rowCount}][price]" class="form-control price-input text-end px-1" min="0" step="0.01" value="${parseFloat(inb.suggested_price) || 0}" required>
+                        </td>
+                        <td>
+                            <div class="d-flex align-items-center gap-1">
+                                <input type="number" name="items[${rowCount}][discount_1]" class="form-control form-control-sm disc1-input text-center px-1" min="0" max="100" step="0.1" value="0" placeholder="D1 %">
+                                <span class="text-muted small">+</span>
+                                <input type="number" name="items[${rowCount}][discount_2]" class="form-control form-control-sm disc2-input text-center px-1" min="0" max="100" step="0.1" value="0" placeholder="D2 %">
+                                <span class="text-muted small">+</span>
+                                <input type="number" name="items[${rowCount}][discount_3]" class="form-control form-control-sm disc3-input text-center px-1" min="0" max="100" step="0.1" value="0" placeholder="D3 %">
+                                <span class="text-muted small">+</span>
+                                <input type="number" name="items[${rowCount}][discount_4]" class="form-control form-control-sm disc4-input text-center px-1" min="0" max="100" step="0.1" value="0" placeholder="D4 %">
+                            </div>
+                        </td>
+                        <td class="text-end fw-bold text-success line-subtotal">Rp 0</td>
+                        <td class="text-center">
+                            <button type="button" class="btn btn-sm btn-outline-danger remove-row p-1 px-2" title="Hapus Baris">
+                                <i class="feather icon-trash-2"></i>
+                            </button>
+                        </td>
+                    </tr>
+                `;
+
+                $('#items-body').append(newRow);
+                rowCount++;
+            });
+
+            calculateGrandTotal();
+            updateLinkedInboundBanner();
+            selectedInboundsMap.clear();
+
+            const modalEl = document.getElementById('unlinkedInboundModal');
+            if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                const modalInstance = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
+                modalInstance.hide();
+            } else {
+                $('#unlinkedInboundModal').modal('hide');
+            }
         });
 
         // ==========================================

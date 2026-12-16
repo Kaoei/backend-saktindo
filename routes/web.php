@@ -182,6 +182,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/report/print', [FinanceController::class, 'printReport'])->name('report.print');
     });
 
+    Route::get('/supplier-po/api/unlinked-inbounds', [SupplierPOController::class, 'apiUnlinkedInbounds'])->name('supplier-po.api.unlinked-inbounds');
     Route::post('/supplier-po/create-from-shortage', [SupplierPOController::class, 'createFromShortage'])->name('supplier-po.create-from-shortage');
     Route::post('/supplier-po/bulk-delete', [SupplierPOController::class, 'bulkDestroy'])->name('supplier-po.bulk-delete');
     Route::resource('/supplier-po', SupplierPOController::class);
