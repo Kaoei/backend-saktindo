@@ -1654,6 +1654,7 @@
             $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
         });
 
+        @if(auth()->user()?->canConfirmPayment())
         // Modal Konfirmasi Pembayaran Finance langsung dari daftar Invoice JS / SJB / Nearby
         let sfActiveTaxType = 'sjb_non_pajak';
         let sfActiveOutstanding = 0;
@@ -1773,6 +1774,7 @@
                 new bootstrap.Modal(document.getElementById('sfConfirmPaymentModal')).show();
             }
         });
+        @endif
 
     });
 

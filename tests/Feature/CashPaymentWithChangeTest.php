@@ -300,8 +300,8 @@ class CashPaymentWithChangeTest extends TestCase
 
         $this->actingAs($this->financeUser)->get(route('finance.receivables'))
             ->assertOk()
-            ->assertSee('rec-cash-change-box')
-            ->assertSee('btn-rec-exact-cash');
+            ->assertSee('ar-modal-cash-change-box')
+            ->assertSee('btn-ar-modal-exact-cash');
 
         $this->actingAs($this->financeUser)->get(route('sales-finance.invoices.js'))
             ->assertOk()
