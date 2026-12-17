@@ -1599,6 +1599,9 @@ class FinanceController extends Controller
         $data = $request->validate([
             'supplier_po_ids' => ['required', 'array', 'min:1'],
             'supplier_po_ids.*' => ['required', 'distinct', 'exists:supplier_pos,id'],
+            'amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
+            'rounding_type' => ['nullable', 'in:none,underpayment,overpayment'],
+            'rounding_amount' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
             'payment_date' => ['required', 'date'],
             'payment_method' => ['required', 'in:transfer_bank,cash,qris,giro'],
             'bank_name' => ['nullable', 'string', 'max:100'],
@@ -1613,9 +1616,11 @@ class FinanceController extends Controller
         ]);
 
         try {
-            $summary = DB::transaction(function () use ($data) {
+            $summary = DB::transaction(function () use ($data, $request) {
                 $pos = SupplierPO::query()
                     ->whereIn('id', $data['supplier_po_ids'])
+                    ->orderBy('order_date', 'asc')
+                    ->orderBy('id', 'asc')
                     ->lockForUpdate()
                     ->get();
 
@@ -1623,39 +1628,151 @@ class FinanceController extends Controller
                     throw new \RuntimeException('Tidak ada tagihan hutang supplier yang valid.');
                 }
 
-                $settledCount = 0;
-                $totalSettled = '0.00';
-                $batchRef = trim((string) ($data['reference_number'] ?? ''));
-                $batchNotes = trim((string) ($data['notes'] ?? ''));
-
+                $payablePos = [];
+                $totalOutstandingDec = '0.00';
                 foreach ($pos as $po) {
                     if ($po->status === 'cancelled') {
                         throw new \RuntimeException("Tagihan {$po->po_number} berstatus dibatalkan.");
                     }
 
-                    $totalAmount = number_format((float) $po->total_amount, 2, '.', '');
-                    $paidSoFar = number_format((float) ($po->paid_amount ?? 0), 2, '.', '');
-                    $outstanding = $po->outstanding_amount !== null
+                    $totalDec = number_format((float) $po->total_amount, 2, '.', '');
+                    $paidDec = number_format((float) ($po->paid_amount ?? 0), 2, '.', '');
+                    $outstandingDec = $po->outstanding_amount !== null
                         ? number_format((float) $po->outstanding_amount, 2, '.', '')
-                        : bcsub($totalAmount, $paidSoFar, 2);
+                        : bcsub($totalDec, $paidDec, 2);
 
-                    if (bccomp($outstanding, '0.00', 2) <= 0 || $po->payment_status === 'paid') {
+                    if (bccomp($outstandingDec, '0.00', 2) <= 0 || $po->payment_status === 'paid') {
                         continue;
                     }
 
+                    $payablePos[] = [
+                        'po' => $po,
+                        'total_dec' => $totalDec,
+                        'paid_dec' => $paidDec,
+                        'outstanding_dec' => $outstandingDec,
+                    ];
+                    $totalOutstandingDec = bcadd($totalOutstandingDec, $outstandingDec, 2);
+                }
+
+                if (empty($payablePos) || bccomp($totalOutstandingDec, '0.00', 2) <= 0) {
+                    throw new \RuntimeException('Semua tagihan hutang yang dipilih sudah berstatus lunas.');
+                }
+
+                $hasExplicitAmount = $request->exists('amount')
+                    && $request->input('amount') !== null
+                    && $request->input('amount') !== '';
+                $amountDec = $hasExplicitAmount
+                    ? number_format((float) $data['amount'], 2, '.', '')
+                    : $totalOutstandingDec;
+
+                $roundingType = $data['rounding_type'] ?? 'none';
+                $roundingAmountDec = $roundingType === 'none'
+                    ? '0.00'
+                    : number_format((float) ($data['rounding_amount'] ?? 0), 2, '.', '');
+
+                $effectiveSettlementDec = $roundingType === 'underpayment'
+                    ? bcadd($amountDec, $roundingAmountDec, 2)
+                    : $amountDec;
+
+                if (bccomp($effectiveSettlementDec, '0.00', 2) <= 0) {
+                    throw new \RuntimeException('Nominal pembayaran atau penghapusan selisih harus lebih dari 0.');
+                }
+
+                $maxAllowedDec = $roundingType === 'overpayment'
+                    ? bcadd($totalOutstandingDec, $roundingAmountDec, 2)
+                    : $totalOutstandingDec;
+
+                if (bccomp($effectiveSettlementDec, bcadd($maxAllowedDec, '0.05', 2), 2) > 0) {
+                    throw new \RuntimeException(
+                        'Jumlah pembayaran (Rp ' . number_format((float) $effectiveSettlementDec, 2, ',', '.')
+                        . ') melebihi total sisa hutang yang dipilih (Rp ' . number_format((float) $totalOutstandingDec, 2, ',', '.') . ').'
+                    );
+                }
+
+                $remainingCashDec = $amountDec;
+                $remainingWriteOffDec = $roundingType === 'underpayment' ? $roundingAmountDec : '0.00';
+                $excessCashDec = ($roundingType === 'overpayment' && bccomp($amountDec, $totalOutstandingDec, 2) > 0)
+                    ? bcsub($amountDec, $totalOutstandingDec, 2)
+                    : '0.00';
+                if (bccomp($excessCashDec, '0.00', 2) > 0) {
+                    $remainingCashDec = $totalOutstandingDec;
+                }
+
+                $settledCount = 0;
+                $fullCount = 0;
+                $partialCount = 0;
+                $totalCashPaid = '0.00';
+                $batchRef = trim((string) ($data['reference_number'] ?? ''));
+                $baseNotes = trim((string) ($data['notes'] ?? '')) ?: 'Pembayaran tagihan hutang sekaligus (batch)';
+
+                $lastTouchedIndex = null;
+                $simCash = $remainingCashDec;
+                $simWo = $remainingWriteOffDec;
+                foreach ($payablePos as $idx => $entry) {
+                    $need = $entry['outstanding_dec'];
+                    $c = bccomp($simCash, $need, 2) >= 0 ? $need : $simCash;
+                    $simCash = bcsub($simCash, $c, 2);
+                    $remNeed = bcsub($need, $c, 2);
+                    $w = bccomp($simWo, $remNeed, 2) >= 0 ? $remNeed : $simWo;
+                    $simWo = bcsub($simWo, $w, 2);
+                    if (bccomp(bcadd($c, $w, 2), '0.00', 2) > 0) {
+                        $lastTouchedIndex = $idx;
+                    }
+                }
+
+                foreach ($payablePos as $idx => $entry) {
+                    /** @var SupplierPO $po */
+                    $po = $entry['po'];
+                    $totalDec = $entry['total_dec'];
+                    $paidDec = $entry['paid_dec'];
+                    $outstandingDec = $entry['outstanding_dec'];
+
+                    $cashForPo = bccomp($remainingCashDec, $outstandingDec, 2) >= 0 ? $outstandingDec : $remainingCashDec;
+                    $remainingCashDec = bcsub($remainingCashDec, $cashForPo, 2);
+
+                    $remainingPoNeed = bcsub($outstandingDec, $cashForPo, 2);
+                    $writeOffForPo = bccomp($remainingWriteOffDec, $remainingPoNeed, 2) >= 0 ? $remainingPoNeed : $remainingWriteOffDec;
+                    $remainingWriteOffDec = bcsub($remainingWriteOffDec, $writeOffForPo, 2);
+
+                    $settledDelta = bcadd($cashForPo, $writeOffForPo, 2);
+                    if (bccomp($settledDelta, '0.00', 2) <= 0) {
+                        continue;
+                    }
+
+                    $recordedCashForPo = $cashForPo;
+                    $poNotes = $baseNotes;
+                    if (bccomp($writeOffForPo, '0.00', 2) > 0) {
+                        $poNotes .= ' [Penghapusan Selisih / Pembulatan Kekurangan: Rp ' . number_format((float) $writeOffForPo, 2, ',', '.') . ']';
+                    }
+                    if ($idx === $lastTouchedIndex && bccomp($excessCashDec, '0.00', 2) > 0) {
+                        $recordedCashForPo = bcadd($recordedCashForPo, $excessCashDec, 2);
+                        $poNotes .= ' [Kelebihan Bayar / Pembulatan: Rp ' . number_format((float) $excessCashDec, 2, ',', '.') . ']';
+                    }
+
+                    $newPaidDec = bcadd($paidDec, $settledDelta, 2);
+                    if (bccomp($newPaidDec, $totalDec, 2) > 0) {
+                        $newPaidDec = $totalDec;
+                    }
+                    $newOutstandingDec = bcsub($totalDec, $newPaidDec, 2);
+                    if (bccomp($newOutstandingDec, '0.05', 2) <= 0) {
+                        $newOutstandingDec = '0.00';
+                        $newPaidDec = $totalDec;
+                    }
+                    $paymentStatus = bccomp($newOutstandingDec, '0.00', 2) <= 0 ? 'paid' : 'partial';
+
                     $paymentNumber = SupplierPoPayment::generatePaymentNumber();
-                    $outstandingFloat = round((float) $outstanding, 2);
+                    $recordedCashFloat = round((float) $recordedCashForPo, 2);
 
                     $paymentData = [
                         'supplier_po_id' => $po->id,
                         'payment_number' => $paymentNumber,
                         'payment_date' => $data['payment_date'],
-                        'amount' => $outstandingFloat,
+                        'amount' => $recordedCashFloat,
                         'payment_method' => $data['payment_method'],
                         'bank_name' => $data['bank_name'] ?? null,
                         'bank_account_number' => $data['bank_account_number'] ?? null,
                         'reference_number' => $batchRef !== '' ? $batchRef : null,
-                        'notes' => $batchNotes !== '' ? $batchNotes : 'Pembayaran tagihan hutang sekaligus (batch)',
+                        'notes' => $poNotes,
                         'created_by' => auth()->id(),
                     ];
 
@@ -1671,37 +1788,48 @@ class FinanceController extends Controller
                     }
 
                     $po->update([
-                        'paid_amount' => (float) $totalAmount,
-                        'outstanding_amount' => 0,
-                        'payment_status' => 'paid',
+                        'paid_amount' => (float) $newPaidDec,
+                        'outstanding_amount' => (float) $newOutstandingDec,
+                        'payment_status' => $paymentStatus,
                     ]);
 
                     ActivityLogger::log('payment_batch', 'supplier_po', $po, [
                         'payment_id' => $apPayment->id,
                         'payment_number' => $paymentNumber,
-                        'amount' => $outstandingFloat,
+                        'amount' => $recordedCashFloat,
+                        'writeoff_amount' => (float) $writeOffForPo,
                         'payment_method' => $data['payment_method'],
                         'bank_name' => $data['bank_name'] ?? null,
-                        'outstanding_amount' => 0,
-                        'payment_status' => 'paid',
+                        'outstanding_amount' => (float) $newOutstandingDec,
+                        'payment_status' => $paymentStatus,
                     ]);
 
                     $settledCount++;
-                    $totalSettled = bcadd($totalSettled, $outstanding, 2);
-                }
-
-                if ($settledCount === 0) {
-                    throw new \RuntimeException('Semua tagihan hutang yang dipilih sudah berstatus lunas.');
+                    if ($paymentStatus === 'paid') {
+                        $fullCount++;
+                    } else {
+                        $partialCount++;
+                    }
+                    $totalCashPaid = bcadd($totalCashPaid, $recordedCashForPo, 2);
                 }
 
                 return [
                     'count' => $settledCount,
-                    'total' => (float) $totalSettled,
+                    'full_count' => $fullCount,
+                    'partial_count' => $partialCount,
+                    'total' => (float) $totalCashPaid,
+                    'writeoff' => (float) $roundingAmountDec,
+                    'rounding_type' => $roundingType,
                 ];
             });
 
             $fmtTotal = 'Rp ' . number_format($summary['total'], 0, ',', '.');
-            return back()->with('status', "Berhasil melunasi {$summary['count']} tagihan hutang sekaligus (Total: {$fmtTotal}).");
+            $msg = "Berhasil memproses pembayaran {$summary['count']} tagihan hutang sekaligus (Nominal dibayar: {$fmtTotal}";
+            if ($summary['rounding_type'] === 'underpayment' && $summary['writeoff'] > 0) {
+                $msg .= ', Hapus selisih: Rp ' . number_format($summary['writeoff'], 2, ',', '.');
+            }
+            $msg .= ", Lunas: {$summary['full_count']}" . ($summary['partial_count'] > 0 ? ", Sebagian: {$summary['partial_count']}" : '') . ').';
+            return back()->with('status', $msg);
         } catch (\Throwable $e) {
             return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses bayar tagihan sekaligus'));
         }

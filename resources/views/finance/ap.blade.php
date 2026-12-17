@@ -507,12 +507,36 @@
                             <div class="fw-semibold text-dark mb-1">Daftar Tagihan Hutang yang Akan Dibayar:</div>
                             <div id="ap-batch-modal-list" class="small text-secondary">Belum ada tagihan dipilih.</div>
                             <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">
-                                <span class="fw-semibold">Total Pembayaran Gabungan:</span>
+                                <span class="fw-semibold">Total Tagihan Gabungan:</span>
                                 <span class="fs-5 fw-bold text-danger" id="ap-batch-modal-total">Rp 0</span>
                             </div>
                         </div>
 
                         <div class="row g-3">
+                            <div class="col-12">
+                                <label for="ap-batch-payment-amount" class="form-label fw-semibold">Nominal Pembayaran / Transfer (Rp) <span class="text-danger">*</span></label>
+                                <input type="number" name="amount" id="ap-batch-payment-amount" class="form-control" min="0" step="any" required placeholder="Masukkan nominal transfer aktual">
+                                <small class="text-muted d-block mt-1">Default terisi total gabungan tagihan terpilih. Ubah sesuai nominal transfer aktual (bisa sebagian atau selisih pembulatan).</small>
+                                <div id="ap-batch-diff-info" class="small mt-1 fw-semibold"></div>
+                            </div>
+                            <div class="col-12">
+                                <div class="card bg-light border p-2 mb-0">
+                                    <div class="fw-semibold small text-dark mb-1">Penghapusan Selisih / Pembulatan (Opsional)</div>
+                                    <div class="row g-2">
+                                        <div class="col-6">
+                                            <select name="rounding_type" id="ap-batch-rounding-type" class="form-select form-select-sm no-select2">
+                                                <option value="none">Tidak Ada Selisih</option>
+                                                <option value="underpayment">Hapus Sisa Selisih (Write-off)</option>
+                                                <option value="overpayment">Kelebihan Bayar</option>
+                                            </select>
+                                        </div>
+                                        <div class="col-6">
+                                            <input type="number" name="rounding_amount" id="ap-batch-rounding-amount" class="form-control form-control-sm" min="0" step="any" value="0" placeholder="Nominal selisih">
+                                        </div>
+                                    </div>
+                                    <small class="text-muted mt-1 d-block" style="font-size: 11px;">Gunakan <strong>Hapus Sisa Selisih</strong> jika nominal TF lebih kecil karena potongan/pembulatan agar tagihan langsung Lunas.</small>
+                                </div>
+                            </div>
                             <div class="col-md-6">
                                 <label for="ap-batch-payment-date" class="form-label fw-semibold">Tanggal Pembayaran <span class="text-danger">*</span></label>
                                 <input type="date" id="ap-batch-payment-date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
@@ -577,7 +601,42 @@
             @if(auth()->user()?->canConfirmPayment())
             // Batch multi-select bayar tagihan hutang sekaligus (AP)
             const selectedAp = new Map();
+            let currentApBatchTotal = 0;
             const fmtRpAp = (v) => 'Rp ' + Math.round(v || 0).toLocaleString('id-ID');
+            const fmtRpApDec = (v) => 'Rp ' + Number(v || 0).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+            function updateApBatchDiffInfo() {
+                const paid = parseFloat($('#ap-batch-payment-amount').val()) || 0;
+                const rType = $('#ap-batch-rounding-type').val() || 'none';
+                const rAmt = parseFloat($('#ap-batch-rounding-amount').val()) || 0;
+                const effective = rType === 'underpayment' ? (paid + rAmt) : paid;
+                const diff = Math.round((currentApBatchTotal - effective) * 100) / 100;
+                const $info = $('#ap-batch-diff-info');
+
+                if (currentApBatchTotal <= 0) {
+                    $info.text('').attr('class', 'small mt-1 fw-semibold');
+                    return;
+                }
+
+                if (Math.abs(diff) <= 0.05) {
+                    const text = rType === 'underpayment' && rAmt > 0
+                        ? `Nominal TF ${fmtRpApDec(paid)} + hapus selisih ${fmtRpApDec(rAmt)} = Lunas seluruh tagihan terpilih.`
+                        : `Nominal TF pas (${fmtRpApDec(paid)}) — seluruh tagihan terpilih langsung Lunas.`;
+                    $info.text(text).attr('class', 'small mt-1 fw-semibold text-success');
+                } else if (diff > 0.05) {
+                    $info.text(`Kurang ${fmtRpApDec(diff)} dari total tagihan. Sisa akan tetap berstatus Sebagian, atau pilih "Hapus Sisa Selisih" untuk melunasi.`)
+                        .attr('class', 'small mt-1 fw-semibold text-warning');
+                } else {
+                    const excess = Math.abs(diff);
+                    if (rType === 'overpayment' && excess <= (rAmt + 0.05)) {
+                        $info.text(`Nominal TF ${fmtRpApDec(paid)} (kelebihan bayar ${fmtRpApDec(excess)}) — seluruh tagihan terpilih Lunas.`)
+                            .attr('class', 'small mt-1 fw-semibold text-success');
+                    } else {
+                        $info.text(`Nominal melebihi total tagihan sebesar ${fmtRpApDec(excess)}. Pilih "Kelebihan Bayar" jika disengaja.`)
+                            .attr('class', 'small mt-1 fw-semibold text-danger');
+                    }
+                }
+            }
 
             function refreshApBatchUI() {
                 const count = selectedAp.size;
@@ -601,9 +660,29 @@
                     );
                 });
 
+                currentApBatchTotal = Math.round(total * 100) / 100;
                 $('#ap-batch-modal-list').html(rows.length ? rows.join('') : 'Belum ada tagihan dipilih.');
-                $('#ap-batch-modal-total').text(fmtRpAp(total));
+                $('#ap-batch-modal-total').text(fmtRpAp(currentApBatchTotal));
+                $('#ap-batch-payment-amount').val(currentApBatchTotal > 0 ? currentApBatchTotal : 0);
+                $('#ap-batch-rounding-type').val('none');
+                $('#ap-batch-rounding-amount').val(0);
+                updateApBatchDiffInfo();
             }
+
+            $('#ap-batch-rounding-type').on('change', function () {
+                const rType = $(this).val();
+                const paid = parseFloat($('#ap-batch-payment-amount').val()) || 0;
+                if (rType === 'none') {
+                    $('#ap-batch-rounding-amount').val(0);
+                } else if (rType === 'underpayment' && currentApBatchTotal > paid) {
+                    $('#ap-batch-rounding-amount').val(Math.round((currentApBatchTotal - paid) * 100) / 100);
+                } else if (rType === 'overpayment' && paid > currentApBatchTotal) {
+                    $('#ap-batch-rounding-amount').val(Math.round((paid - currentApBatchTotal) * 100) / 100);
+                }
+                updateApBatchDiffInfo();
+            });
+
+            $('#ap-batch-payment-amount, #ap-batch-rounding-amount').on('input change', updateApBatchDiffInfo);
 
             $(document).on('change', '.ap-po-checkbox', function () {
                 const $cb = $(this);

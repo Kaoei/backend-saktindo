@@ -183,4 +183,141 @@ class FinanceApBatchPaymentTest extends TestCase
         $this->assertSame('unpaid', $activePo->payment_status);
         $this->assertEquals(0, SupplierPoPayment::count());
     }
+
+    public function test_ap_batch_payment_supports_partial_amount_and_writeoff_rounding(): void
+    {
+        $finance = User::factory()->create(['role' => User::ROLE_FINANCE]);
+        $supplier = Supplier::create(['name' => 'PT Jaya Sakti', 'status' => 'active']);
+
+        // Scenario 1: Write-off rounding (total 530.000, actual TF 529.500, hapus selisih 500)
+        $po1 = SupplierPO::create([
+            'id' => 'SPO-WO-001',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/0911',
+            'order_date' => '2026-12-14',
+            'subtotal' => 190000,
+            'total_amount' => 190000,
+            'paid_amount' => 0,
+            'outstanding_amount' => 190000,
+            'payment_status' => 'unpaid',
+            'status' => 'received',
+        ]);
+        $po2 = SupplierPO::create([
+            'id' => 'SPO-WO-002',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/0912',
+            'order_date' => '2026-12-16',
+            'subtotal' => 340000,
+            'total_amount' => 340000,
+            'paid_amount' => 0,
+            'outstanding_amount' => 340000,
+            'payment_status' => 'unpaid',
+            'status' => 'received',
+        ]);
+
+        $resp = $this->actingAs($finance)->post(route('finance.ap.payment.batch'), [
+            'supplier_po_ids' => [$po1->id, $po2->id],
+            'amount' => 529500,
+            'rounding_type' => 'underpayment',
+            'rounding_amount' => 500,
+            'payment_date' => '2026-12-17',
+            'payment_method' => 'transfer_bank',
+            'bank_name' => 'BCA SJB',
+            'reference_number' => 'TRF-WO-529500',
+        ]);
+
+        $resp->assertRedirect();
+        $resp->assertSessionHas('status');
+
+        $po1->refresh();
+        $po2->refresh();
+        $this->assertSame('paid', $po1->payment_status);
+        $this->assertSame('paid', $po2->payment_status);
+        $this->assertEquals(0.0, (float) $po1->outstanding_amount);
+        $this->assertEquals(0.0, (float) $po2->outstanding_amount);
+
+        $pay1 = SupplierPoPayment::where('supplier_po_id', $po1->id)->firstOrFail();
+        $pay2 = SupplierPoPayment::where('supplier_po_id', $po2->id)->firstOrFail();
+        $this->assertEquals(190000.0, (float) $pay1->amount);
+        $this->assertEquals(339500.0, (float) $pay2->amount);
+        $this->assertStringContainsString('Penghapusan Selisih', (string) $pay2->notes);
+
+        // Scenario 2: Partial batch TF (total 300.000 across 2 POs, actual TF 200.000 without writeoff -> PO3 paid, PO4 partial 100k)
+        $po3 = SupplierPO::create([
+            'id' => 'SPO-PART-001',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/0913',
+            'order_date' => '2026-12-14',
+            'subtotal' => 150000,
+            'total_amount' => 150000,
+            'paid_amount' => 0,
+            'outstanding_amount' => 150000,
+            'payment_status' => 'unpaid',
+            'status' => 'received',
+        ]);
+        $po4 = SupplierPO::create([
+            'id' => 'SPO-PART-002',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/0914',
+            'order_date' => '2026-12-16',
+            'subtotal' => 150000,
+            'total_amount' => 150000,
+            'paid_amount' => 0,
+            'outstanding_amount' => 150000,
+            'payment_status' => 'unpaid',
+            'status' => 'received',
+        ]);
+
+        $respPartial = $this->actingAs($finance)->post(route('finance.ap.payment.batch'), [
+            'supplier_po_ids' => [$po3->id, $po4->id],
+            'amount' => 200000,
+            'rounding_type' => 'none',
+            'rounding_amount' => 0,
+            'payment_date' => '2026-12-17',
+            'payment_method' => 'transfer_bank',
+            'bank_name' => 'BCA SJB',
+        ]);
+
+        $respPartial->assertRedirect();
+        $respPartial->assertSessionHas('status');
+
+        $po3->refresh();
+        $po4->refresh();
+        $this->assertSame('paid', $po3->payment_status);
+        $this->assertEquals(0.0, (float) $po3->outstanding_amount);
+        $this->assertSame('partial', $po4->payment_status);
+        $this->assertEquals(50000.0, (float) $po4->paid_amount);
+        $this->assertEquals(100000.0, (float) $po4->outstanding_amount);
+    }
+
+    public function test_ap_batch_payment_rejects_excess_amount_without_overpayment_rounding(): void
+    {
+        $finance = User::factory()->create(['role' => User::ROLE_FINANCE]);
+        $supplier = Supplier::create(['name' => 'PT Over Limit', 'status' => 'active']);
+        $po = SupplierPO::create([
+            'id' => 'SPO-OVR-001',
+            'supplier_id' => $supplier->id,
+            'po_number' => 'P-26/12/0915',
+            'order_date' => '2026-12-16',
+            'subtotal' => 100000,
+            'total_amount' => 100000,
+            'paid_amount' => 0,
+            'outstanding_amount' => 100000,
+            'payment_status' => 'unpaid',
+            'status' => 'received',
+        ]);
+
+        $resp = $this->actingAs($finance)->post(route('finance.ap.payment.batch'), [
+            'supplier_po_ids' => [$po->id],
+            'amount' => 150000,
+            'rounding_type' => 'none',
+            'rounding_amount' => 0,
+            'payment_date' => '2026-12-17',
+            'payment_method' => 'transfer_bank',
+        ]);
+
+        $resp->assertRedirect();
+        $resp->assertSessionHas('error');
+        $this->assertSame('unpaid', $po->fresh()->payment_status);
+    }
 }
