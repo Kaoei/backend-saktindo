@@ -235,7 +235,16 @@
                         <tbody>
                             @forelse($supplierPo->payments as $payment)
                                 <tr>
-                                    <td class="fw-semibold">{{ $payment->payment_number }}</td>
+                                    <td class="fw-semibold">
+                                        {{ $payment->payment_number }}
+                                        @if(!empty($payment->batch_code) && (($apBatchCounts[$payment->batch_code] ?? 0) > 1))
+                                            <div>
+                                                <a href="{{ route('finance.ap.batch-receipt', $payment->batch_code) }}" target="_blank" class="badge bg-light-success text-success border text-decoration-none" title="Lihat Bukti Pelunasan Gabungan">
+                                                    <i class="feather icon-layers me-1"></i>Batch: {{ $payment->batch_code }}
+                                                </a>
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td>{{ $payment->payment_date ? $payment->payment_date->format('d/m/Y') : '-' }}</td>
                                     <td>
                                         <span class="badge bg-light-primary text-primary border">
@@ -350,11 +359,30 @@
                     </div>
                 @endif
 
-                <a href="{{ route('finance.ap.receipt', $supplierPo->id) }}"
-                   target="_blank"
-                   class="btn btn-outline-dark w-100 mb-2">
-                    <i class="feather icon-printer me-1"></i> Print Bukti Pelunasan Hutang (PDF)
-                </a>
+                @php
+                    $showBatchCode = $supplierPo->payments
+                        ?->reverse()
+                        ->first(fn ($p) => !empty($p->batch_code) && (($apBatchCounts[$p->batch_code] ?? 0) > 1))
+                        ?->batch_code;
+                @endphp
+                @if($showBatchCode)
+                    <a href="{{ route('finance.ap.batch-receipt', $showBatchCode) }}"
+                       target="_blank"
+                       class="btn btn-dark w-100 mb-2 fw-semibold">
+                        <i class="feather icon-printer me-1"></i> Print Bukti Gabungan 1x TF (PDF)
+                    </a>
+                    <a href="{{ route('finance.ap.receipt', ['supplierPo' => $supplierPo->id, 'scope' => 'single']) }}"
+                       target="_blank"
+                       class="btn btn-outline-dark w-100 mb-2">
+                        <i class="feather icon-file-text me-1"></i> Print Bukti PO Ini Saja (PDF)
+                    </a>
+                @else
+                    <a href="{{ route('finance.ap.receipt', $supplierPo->id) }}"
+                       target="_blank"
+                       class="btn btn-outline-dark w-100 mb-2">
+                        <i class="feather icon-printer me-1"></i> Print Bukti Pelunasan Hutang (PDF)
+                    </a>
+                @endif
 
                 @if($supplierPo->status === 'received')
                     <a href="{{ route('supplier-po.invoice', $supplierPo->id) }}" 

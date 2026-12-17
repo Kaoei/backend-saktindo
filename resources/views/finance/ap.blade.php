@@ -12,7 +12,16 @@
     <div class="col-12">
         @if(session('status') || session('success'))
             <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
-                <i class="feather icon-check-circle me-1"></i> {{ session('status') ?? session('success') }}
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div>
+                        <i class="feather icon-check-circle me-1"></i> {{ session('status') ?? session('success') }}
+                    </div>
+                    @if(session('ap_batch_receipt_url'))
+                        <a href="{{ session('ap_batch_receipt_url') }}" target="_blank" class="btn btn-sm btn-dark fw-semibold">
+                            <i class="feather icon-printer me-1"></i> Cetak Bukti Pelunasan Gabungan ({{ session('ap_batch_code') }})
+                        </a>
+                    @endif
+                </div>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" data-dismiss="alert" aria-label="Close"></button>
             </div>
         @endif
@@ -288,9 +297,21 @@
                                                     </button>
                                                 @endif
                                                 @if($paid > 0 || $payStatus === 'paid')
-                                                    <a href="{{ route('finance.ap.receipt', $purchase->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan Hutang (PDF)">
-                                                        <i class="feather icon-printer"></i> Bukti
-                                                    </a>
+                                                    @php
+                                                        $poBatchCode = $purchase->payments
+                                                            ?->reverse()
+                                                            ->first(fn ($p) => !empty($p->batch_code) && ($apBatchCounts[$p->batch_code] ?? 0) > 1)
+                                                            ?->batch_code;
+                                                    @endphp
+                                                    @if($poBatchCode)
+                                                        <a href="{{ route('finance.ap.batch-receipt', $poBatchCode) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan Gabungan 1x Transfer ({{ $poBatchCode }})">
+                                                            <i class="feather icon-printer"></i> Bukti Gabungan
+                                                        </a>
+                                                    @else
+                                                        <a href="{{ route('finance.ap.receipt', $purchase->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan Hutang (PDF)">
+                                                            <i class="feather icon-printer"></i> Bukti
+                                                        </a>
+                                                    @endif
                                                 @endif
                                             @endif
                                         </div>

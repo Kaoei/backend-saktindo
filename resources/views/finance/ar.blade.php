@@ -13,7 +13,14 @@
     <div class="col-12">
         @if(session('status') || session('success'))
             <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm mb-4" role="alert">
-                {{ session('status') ?? session('success') }}
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                    <div>{{ session('status') ?? session('success') }}</div>
+                    @if(session('ar_batch_receipt_url'))
+                        <a href="{{ session('ar_batch_receipt_url') }}" target="_blank" class="btn btn-sm btn-dark fw-semibold">
+                            <i class="feather icon-printer me-1"></i> Cetak Bukti Pelunasan Gabungan ({{ session('ar_batch_code') }})
+                        </a>
+                    @endif
+                </div>
                 <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
             </div>
         @endif
@@ -229,9 +236,21 @@
                                                 <i class="feather icon-printer"></i> Invoice
                                             </a>
                                             @if((float) $invoice->paid_amount > 0 || $invoice->status === 'paid')
-                                                <a href="{{ route('finance.invoices.receipt', $invoice->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan (PDF)">
-                                                    <i class="feather icon-file-text"></i> Bukti
-                                                </a>
+                                                @php
+                                                    $invBatchCode = $invoice->payments
+                                                        ?->reverse()
+                                                        ->first(fn ($p) => !empty($p->batch_code) && (($arBatchCounts[$p->batch_code] ?? 0) > 1))
+                                                        ?->batch_code;
+                                                @endphp
+                                                @if($invBatchCode)
+                                                    <a href="{{ route('finance.ar.batch-receipt', $invBatchCode) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan Gabungan ({{ $invBatchCode }})">
+                                                        <i class="feather icon-file-text"></i> Bukti Gabungan
+                                                    </a>
+                                                @else
+                                                    <a href="{{ route('finance.invoices.receipt', $invoice->id) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Print Bukti Pelunasan (PDF)">
+                                                        <i class="feather icon-file-text"></i> Bukti
+                                                    </a>
+                                                @endif
                                             @endif
                                             @if($invoice->status !== 'paid' && $invoice->status !== 'cancelled' && $invoice->outstanding_amount > 0)
                                                 @if($canConfirm)

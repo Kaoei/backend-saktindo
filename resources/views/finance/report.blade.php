@@ -228,9 +228,15 @@
                                         @endif
                                     </td>
                                     <td class="text-center text-nowrap">
-                                        <a href="{{ route('finance.payments.receipt', $pay->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Cetak Kwitansi">
-                                            <i class="feather icon-printer"></i>
-                                        </a>
+                                        @if(!empty($pay->batch_code) && (($arBatchCounts[$pay->batch_code] ?? 0) > 1))
+                                            <a href="{{ route('finance.ar.batch-receipt', $pay->batch_code) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Cetak Bukti Pelunasan Gabungan ({{ $pay->batch_code }})">
+                                                <i class="feather icon-printer"></i> Gabungan
+                                            </a>
+                                        @else
+                                            <a href="{{ route('finance.payments.receipt', $pay->id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Cetak Kwitansi">
+                                                <i class="feather icon-printer"></i>
+                                            </a>
+                                        @endif
                                         @if($isSuperAdmin && $pay->invoice_id)
                                             <button type="button"
                                                     class="btn btn-sm btn-outline-warning ms-1"
@@ -299,9 +305,15 @@
                                     <td class="text-end fw-bold text-danger">Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</td>
                                     <td class="text-center text-nowrap">
                                         @if($pay->supplier_po_id)
-                                            <a href="{{ route('finance.ap.receipt', $pay->supplier_po_id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Cetak Bukti">
-                                                <i class="feather icon-printer"></i>
-                                            </a>
+                                            @if(!empty($pay->batch_code) && (($apBatchCounts[$pay->batch_code] ?? 0) > 1))
+                                                <a href="{{ route('finance.ap.batch-receipt', $pay->batch_code) }}" target="_blank" class="btn btn-sm btn-outline-success" title="Cetak Bukti Pelunasan Gabungan ({{ $pay->batch_code }})">
+                                                    <i class="feather icon-printer"></i> Gabungan
+                                                </a>
+                                            @else
+                                                <a href="{{ route('finance.ap.receipt', $pay->supplier_po_id) }}" target="_blank" class="btn btn-sm btn-outline-dark" title="Cetak Bukti">
+                                                    <i class="feather icon-printer"></i>
+                                                </a>
+                                            @endif
                                             @if($isSuperAdmin)
                                                 <button type="button"
                                                         class="btn btn-sm btn-outline-warning ms-1"

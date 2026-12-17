@@ -120,7 +120,20 @@ class FinanceController extends Controller
 
         $invoices = $query->latest('invoice_date')->latest('id')->paginate(15)->withQueryString();
 
-        return view('finance.ar', compact('invoices'));
+        $arBatchCodes = $invoices->getCollection()
+            ->flatMap(fn (Invoice $inv) => $inv->payments->pluck('batch_code'))
+            ->filter()
+            ->unique()
+            ->values();
+
+        $arBatchCounts = $arBatchCodes->isNotEmpty()
+            ? InvoicePayment::whereIn('batch_code', $arBatchCodes)
+                ->selectRaw('batch_code, COUNT(*) as cnt')
+                ->groupBy('batch_code')
+                ->pluck('cnt', 'batch_code')
+            : collect();
+
+        return view('finance.ar', compact('invoices', 'arBatchCounts'));
     }
 
     /**
@@ -129,7 +142,15 @@ class FinanceController extends Controller
     public function showPiutang(Invoice $invoice)
     {
         $invoice->load(['salesOrder.customer', 'salesOrder.items', 'salesOrders', 'payments']);
-        return view('finance.showPiutang', compact('invoice'));
+        $arBatchCodes = $invoice->payments->pluck('batch_code')->filter()->unique()->values();
+        $arBatchCounts = $arBatchCodes->isNotEmpty()
+            ? InvoicePayment::whereIn('batch_code', $arBatchCodes)
+                ->selectRaw('batch_code, COUNT(*) as cnt')
+                ->groupBy('batch_code')
+                ->pluck('cnt', 'batch_code')
+            : collect();
+
+        return view('finance.showPiutang', compact('invoice', 'arBatchCounts'));
     }
 
     /**
@@ -224,6 +245,16 @@ class FinanceController extends Controller
             'payments' => fn ($q) => $q->orderBy('payment_date')->orderBy('id'),
         ]);
 
+        if ($request->query('scope') !== 'single') {
+            $batchPayment = $invoice->payments->reverse()->first(function (InvoicePayment $p) {
+                return !empty($p->batch_code)
+                    && InvoicePayment::where('batch_code', $p->batch_code)->count() > 1;
+            });
+            if ($batchPayment) {
+                return $this->printArBatchReceipt($request, (string) $batchPayment->batch_code);
+            }
+        }
+
         $pdf = Pdf::loadView('finance.pdf.payment-receipt', [
             'invoice' => $invoice,
             'payment' => null,
@@ -243,6 +274,44 @@ class FinanceController extends Controller
     }
 
     /**
+     * Cetak Bukti Pelunasan Piutang Gabungan (AR Batch Payment - 1 dokumen untuk 1x pembayaran/transfer)
+     */
+    public function printArBatchReceipt(Request $request, string $batchCode)
+    {
+        $cleanBatch = preg_replace('/[^A-Za-z0-9\-_]/', '', trim($batchCode));
+        if ($cleanBatch === '') {
+            abort(404, 'Kode batch pelunasan piutang tidak valid.');
+        }
+
+        $payments = InvoicePayment::query()
+            ->with(['invoice.salesOrder.customer', 'invoice.salesOrders'])
+            ->where('batch_code', $cleanBatch)
+            ->orderBy('payment_date')
+            ->orderBy('id')
+            ->get();
+
+        if ($payments->isEmpty()) {
+            abort(404, 'Bukti pelunasan piutang gabungan tidak ditemukan.');
+        }
+
+        $pdf = Pdf::loadView('finance.pdf.ar-batch-payment-receipt', [
+            'batchCode' => $cleanBatch,
+            'payments' => $payments,
+            'printedBy' => auth()->user()?->name ?? 'Finance',
+            'printedAt' => now(),
+        ]);
+
+        $pdf->setPaper('a4', 'portrait');
+        $filename = 'Bukti-Pelunasan-Gabungan-' . $cleanBatch . '.pdf';
+
+        if ($request->boolean('download')) {
+            return $pdf->download($filename);
+        }
+
+        return $pdf->stream($filename);
+    }
+
+    /**
      * Cetak Kwitansi / Bukti Pembayaran untuk 1 transaksi pembayaran spesifik
      */
     public function printPaymentReceipt(Request $request, InvoicePayment $payment)
@@ -252,6 +321,12 @@ class FinanceController extends Controller
 
         if (!$invoice) {
             abort(404, 'Invoice untuk pembayaran ini tidak ditemukan.');
+        }
+
+        if ($request->query('scope') !== 'single' && !empty($payment->batch_code)) {
+            if (InvoicePayment::where('batch_code', $payment->batch_code)->count() > 1) {
+                return $this->printArBatchReceipt($request, (string) $payment->batch_code);
+            }
         }
 
         $pdf = Pdf::loadView('finance.pdf.payment-receipt', [
@@ -384,7 +459,21 @@ class FinanceController extends Controller
         $suppliers = \App\Models\Supplier::orderBy('name')->get(['id', 'name']);
         $canEditAp = self::isSuperAdmin(auth()->user());
 
-        return view('finance.ap', compact('purchases', 'suppliers', 'apSummary', 'perPage', 'canEditAp'));
+        $apBatchCodes = $purchases->getCollection()
+            ->filter(fn ($p) => $p instanceof SupplierPO)
+            ->flatMap(fn (SupplierPO $po) => $po->payments->pluck('batch_code'))
+            ->filter()
+            ->unique()
+            ->values();
+
+        $apBatchCounts = $apBatchCodes->isNotEmpty()
+            ? SupplierPoPayment::whereIn('batch_code', $apBatchCodes)
+                ->selectRaw('batch_code, COUNT(*) as cnt')
+                ->groupBy('batch_code')
+                ->pluck('cnt', 'batch_code')
+            : collect();
+
+        return view('finance.ap', compact('purchases', 'suppliers', 'apSummary', 'perPage', 'canEditAp', 'apBatchCounts'));
     }
 
     /**
@@ -394,7 +483,16 @@ class FinanceController extends Controller
     {
         $supplierPo->load(['supplier', 'items.supplierProduct', 'payments.user']);
         $canEditAp = self::isSuperAdmin(auth()->user());
-        return view('finance.showHutang', compact('supplierPo', 'canEditAp'));
+
+        $apBatchCodes = $supplierPo->payments->pluck('batch_code')->filter()->unique()->values();
+        $apBatchCounts = $apBatchCodes->isNotEmpty()
+            ? SupplierPoPayment::whereIn('batch_code', $apBatchCodes)
+                ->selectRaw('batch_code, COUNT(*) as cnt')
+                ->groupBy('batch_code')
+                ->pluck('cnt', 'batch_code')
+            : collect();
+
+        return view('finance.showHutang', compact('supplierPo', 'canEditAp', 'apBatchCounts'));
     }
 
     public static function isSuperAdmin(?\App\Models\User $user): bool
@@ -1194,6 +1292,16 @@ class FinanceController extends Controller
             'payments' => fn ($q) => $q->with('user')->orderBy('payment_date')->orderBy('id'),
         ]);
 
+        if ($request->query('scope') !== 'single') {
+            $batchPayment = $supplierPo->payments->reverse()->first(function (SupplierPoPayment $p) {
+                return !empty($p->batch_code)
+                    && SupplierPoPayment::where('batch_code', $p->batch_code)->count() > 1;
+            });
+            if ($batchPayment) {
+                return $this->printApBatchReceipt($request, (string) $batchPayment->batch_code);
+            }
+        }
+
         $pdf = Pdf::loadView('finance.pdf.ap-payment-receipt', [
             'supplierPo' => $supplierPo,
             'payments' => $supplierPo->payments,
@@ -1204,6 +1312,44 @@ class FinanceController extends Controller
         $pdf->setPaper('a4', 'portrait');
         $safePo = str_replace(['/', '\\'], '-', $supplierPo->po_number ?? $supplierPo->id);
         $filename = 'Bukti-Pelunasan-Hutang-' . $safePo . '.pdf';
+
+        if ($request->boolean('download')) {
+            return $pdf->download($filename);
+        }
+
+        return $pdf->stream($filename);
+    }
+
+    /**
+     * Print PDF Bukti Pelunasan Hutang Gabungan (1 dokumen untuk 1x Transfer beberapa PO sekaligus)
+     */
+    public function printApBatchReceipt(Request $request, string $batchCode)
+    {
+        $cleanBatch = preg_replace('/[^A-Za-z0-9\-_]/', '', trim($batchCode));
+        if ($cleanBatch === '') {
+            abort(404, 'Kode batch pelunasan hutang tidak valid.');
+        }
+
+        $payments = SupplierPoPayment::query()
+            ->with(['supplierPo.supplier', 'user'])
+            ->where('batch_code', $cleanBatch)
+            ->orderBy('payment_date')
+            ->orderBy('id')
+            ->get();
+
+        if ($payments->isEmpty()) {
+            abort(404, 'Bukti pelunasan hutang gabungan tidak ditemukan.');
+        }
+
+        $pdf = Pdf::loadView('finance.pdf.ap-batch-payment-receipt', [
+            'batchCode' => $cleanBatch,
+            'payments' => $payments,
+            'printedBy' => auth()->user()?->name ?? 'Finance',
+            'printedAt' => now(),
+        ]);
+
+        $pdf->setPaper('a4', 'portrait');
+        $filename = 'Bukti-Pelunasan-Hutang-Gabungan-' . $cleanBatch . '.pdf';
 
         if ($request->boolean('download')) {
             return $pdf->download($filename);
@@ -1406,6 +1552,22 @@ class FinanceController extends Controller
 
         $paymentGroupLabel = $paymentGroup ? ($groupDefs[$paymentGroup] ?? null) : null;
 
+        $arBatchCodes = $arPayments->pluck('batch_code')->filter()->unique()->values();
+        $arBatchCounts = $arBatchCodes->isNotEmpty()
+            ? InvoicePayment::whereIn('batch_code', $arBatchCodes)
+                ->selectRaw('batch_code, COUNT(*) as cnt')
+                ->groupBy('batch_code')
+                ->pluck('cnt', 'batch_code')
+            : collect();
+
+        $apBatchCodes = $apPayments->pluck('batch_code')->filter()->unique()->values();
+        $apBatchCounts = $apBatchCodes->isNotEmpty()
+            ? SupplierPoPayment::whereIn('batch_code', $apBatchCodes)
+                ->selectRaw('batch_code, COUNT(*) as cnt')
+                ->groupBy('batch_code')
+                ->pluck('cnt', 'batch_code')
+            : collect();
+
         return compact(
             'arMonthly',
             'apMonthly',
@@ -1415,6 +1577,8 @@ class FinanceController extends Controller
             'apGroupedPayments',
             'paymentGroup',
             'paymentGroupLabel',
+            'arBatchCounts',
+            'apBatchCounts',
             'summary',
             'startDate',
             'endDate'
@@ -1499,6 +1663,7 @@ class FinanceController extends Controller
                     throw new \RuntimeException('Tidak ada invoice valid yang ditemukan.');
                 }
 
+                $batchCode = InvoicePayment::generateBatchCode();
                 $settledCount = 0;
                 $totalSettled = 0.0;
                 $settledNumbers = [];
@@ -1525,6 +1690,7 @@ class FinanceController extends Controller
                     $payment = InvoicePayment::create([
                         'invoice_id' => $invoice->id,
                         'payment_number' => $paymentNumber,
+                        'batch_code' => $batchCode,
                         'payment_date' => $data['payment_date'],
                         'method' => $data['method'],
                         'receiving_account' => $resolvedAccount,
@@ -1546,6 +1712,7 @@ class FinanceController extends Controller
 
                     ActivityLogger::log('payment_batch', 'finance', $invoice, [
                         'payment_number' => $payment->payment_number,
+                        'batch_code' => $batchCode,
                         'amount' => $outstanding,
                         'method' => $data['method'],
                         'receiving_account' => $data['receiving_account'],
@@ -1561,6 +1728,7 @@ class FinanceController extends Controller
                 }
 
                 return [
+                    'batch_code' => $batchCode,
                     'count' => $settledCount,
                     'total' => $totalSettled,
                     'numbers' => $settledNumbers,
@@ -1568,7 +1736,12 @@ class FinanceController extends Controller
             });
 
             $fmtTotal = 'Rp ' . number_format($summary['total'], 0, ',', '.');
-            return back()->with('status', "Berhasil melunasi {$summary['count']} invoice sekaligus (Total: {$fmtTotal}).");
+            $redirect = back()->with('status', "Berhasil melunasi {$summary['count']} invoice sekaligus (Total: {$fmtTotal}).");
+            if ($summary['count'] > 1) {
+                $redirect->with('ar_batch_receipt_url', route('finance.ar.batch-receipt', $summary['batch_code']))
+                    ->with('ar_batch_code', $summary['batch_code']);
+            }
+            return $redirect;
         } catch (\Throwable $e) {
             return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses pelunasan sekaligus'));
         }
@@ -1698,6 +1871,7 @@ class FinanceController extends Controller
                     $remainingCashDec = $totalOutstandingDec;
                 }
 
+                $batchCode = SupplierPoPayment::generateBatchCode();
                 $settledCount = 0;
                 $fullCount = 0;
                 $partialCount = 0;
@@ -1766,6 +1940,7 @@ class FinanceController extends Controller
                     $paymentData = [
                         'supplier_po_id' => $po->id,
                         'payment_number' => $paymentNumber,
+                        'batch_code' => $batchCode,
                         'payment_date' => $data['payment_date'],
                         'amount' => $recordedCashFloat,
                         'payment_method' => $data['payment_method'],
@@ -1796,6 +1971,7 @@ class FinanceController extends Controller
                     ActivityLogger::log('payment_batch', 'supplier_po', $po, [
                         'payment_id' => $apPayment->id,
                         'payment_number' => $paymentNumber,
+                        'batch_code' => $batchCode,
                         'amount' => $recordedCashFloat,
                         'writeoff_amount' => (float) $writeOffForPo,
                         'payment_method' => $data['payment_method'],
@@ -1814,6 +1990,7 @@ class FinanceController extends Controller
                 }
 
                 return [
+                    'batch_code' => $batchCode,
                     'count' => $settledCount,
                     'full_count' => $fullCount,
                     'partial_count' => $partialCount,
@@ -1829,7 +2006,12 @@ class FinanceController extends Controller
                 $msg .= ', Hapus selisih: Rp ' . number_format($summary['writeoff'], 2, ',', '.');
             }
             $msg .= ", Lunas: {$summary['full_count']}" . ($summary['partial_count'] > 0 ? ", Sebagian: {$summary['partial_count']}" : '') . ').';
-            return back()->with('status', $msg);
+            $redirect = back()->with('status', $msg);
+            if ($summary['count'] > 1) {
+                $redirect->with('ap_batch_receipt_url', route('finance.ap.batch-receipt', $summary['batch_code']))
+                    ->with('ap_batch_code', $summary['batch_code']);
+            }
+            return $redirect;
         } catch (\Throwable $e) {
             return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses bayar tagihan sekaligus'));
         }

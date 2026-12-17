@@ -175,7 +175,16 @@
                         <tbody>
                             @forelse($invoice->payments as $payment)
                                 <tr>
-                                    <td class="fw-semibold">{{ $payment->payment_number }}</td>
+                                    <td class="fw-semibold">
+                                        {{ $payment->payment_number }}
+                                        @if(!empty($payment->batch_code) && (($arBatchCounts[$payment->batch_code] ?? 0) > 1))
+                                            <div>
+                                                <a href="{{ route('finance.ar.batch-receipt', $payment->batch_code) }}" target="_blank" class="badge bg-light-success text-success border text-decoration-none" title="Lihat Bukti Pelunasan Gabungan">
+                                                    <i class="feather icon-layers me-1"></i>Batch: {{ $payment->batch_code }}
+                                                </a>
+                                            </div>
+                                        @endif
+                                    </td>
 
                                     <td>
                                         {{ \Carbon\Carbon::parse($payment->payment_date)->format('d M Y') }}

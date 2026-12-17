@@ -21,6 +21,7 @@ class InvoicePayment extends Model
         'id',
         'invoice_id',
         'payment_number',
+        'batch_code',
         'payment_date',
         'method',
         'receiving_account',
@@ -86,6 +87,41 @@ class InvoicePayment extends Model
         $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
 
         while (self::query()->where('payment_number', $candidate)->exists()) {
+            $nextSeq++;
+            $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
+    }
+
+    /**
+     * Generate a unified, sequential monthly AR batch receipt code: BTH-AR-YYYYMM-XXXX.
+     */
+    public static function generateBatchCode(?CarbonInterface $date = null): string
+    {
+        $ym = ($date ?? now())->format('Ym');
+        $prefix = 'BTH-AR-' . $ym . '-';
+
+        $existing = self::query()
+            ->where('batch_code', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->pluck('batch_code');
+
+        $maxSeq = 0;
+        $regex = '/^' . preg_quote($prefix, '/') . '(\d+)$/';
+        foreach ($existing as $num) {
+            if (preg_match($regex, (string) $num, $m)) {
+                $seq = (int) $m[1];
+                if ($seq > $maxSeq) {
+                    $maxSeq = $seq;
+                }
+            }
+        }
+
+        $nextSeq = $maxSeq + 1;
+        $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
+
+        while (self::query()->where('batch_code', $candidate)->exists()) {
             $nextSeq++;
             $candidate = $prefix . str_pad((string) $nextSeq, 4, '0', STR_PAD_LEFT);
         }
