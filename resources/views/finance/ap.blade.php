@@ -574,6 +574,7 @@
                 }
             }
 
+            @if(auth()->user()?->canConfirmPayment())
             // Batch multi-select bayar tagihan hutang sekaligus (AP)
             const selectedAp = new Map();
             const fmtRpAp = (v) => 'Rp ' + Math.round(v || 0).toLocaleString('id-ID');
@@ -636,6 +637,7 @@
                 }
                 $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memproses...');
             });
+            @endif
 
             $(document).on('click', '.btn-pay', function(e) {
                 e.preventDefault();
