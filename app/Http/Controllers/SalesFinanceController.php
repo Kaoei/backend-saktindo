@@ -3072,12 +3072,8 @@ class SalesFinanceController extends Controller
             'amount' => [
                 'required',
                 'numeric',
-                'min:1',
-                'max:' . max(
-                    1,
-                    (float) $invoice
-                        ->outstanding_amount
-                ),
+                'min:0.01',
+                'max:9999999999999.99',
             ],
 
             'bank_name' => [
@@ -3114,6 +3110,22 @@ class SalesFinanceController extends Controller
             ],
         ]);
 
+        $preSettlement = InvoicePayment::calculateCashSettlement(
+            (string) $data['amount'],
+            (string) $invoice->outstanding_amount,
+            (string) $data['method']
+        );
+
+        if ($preSettlement['exceeds_limit']) {
+            return back()
+                ->withInput()
+                ->withErrors([
+                    'amount' => 'Jumlah pembayaran non-tunai tidak boleh melebihi sisa tagihan (Rp '
+                        . number_format((float) $invoice->outstanding_amount, 2, ',', '.')
+                        . ').',
+                ]);
+        }
+
         if (
             $data['method'] === 'giro' &&
             empty($data['giro_status'])
@@ -3145,6 +3157,28 @@ class SalesFinanceController extends Controller
                     $data,
                     $invoice
                 ) {
+                    $lockedInvoice = Invoice::query()
+                        ->where('id', $invoice->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    if ((float) $lockedInvoice->outstanding_amount <= 0) {
+                        return null;
+                    }
+
+                    $settlement = InvoicePayment::calculateCashSettlement(
+                        (string) $data['amount'],
+                        (string) $lockedInvoice->outstanding_amount,
+                        (string) $data['method']
+                    );
+
+                    if ($settlement['exceeds_limit']) {
+                        throw \Illuminate\Validation\ValidationException::withMessages([
+                            'amount' => 'Jumlah pembayaran non-tunai tidak boleh melebihi sisa tagihan (Rp '
+                                . number_format((float) $lockedInvoice->outstanding_amount, 2, ',', '.')
+                                . ').',
+                        ]);
+                    }
 
                     /*
                     |--------------------------------------------------------------------------
@@ -3162,7 +3196,7 @@ class SalesFinanceController extends Controller
                         InvoicePayment::query()
                             ->create([
                                 'invoice_id' =>
-                                    $invoice->id,
+                                    $lockedInvoice->id,
 
                                 'payment_number' =>
                                     InvoicePayment::generatePaymentNumber(),
@@ -3177,7 +3211,13 @@ class SalesFinanceController extends Controller
                                     $resolvedAccount,
 
                                 'amount' =>
-                                    $data['amount'],
+                                    $settlement['booked_amount'],
+
+                                'cash_received' =>
+                                    $settlement['cash_received'],
+
+                                'change_amount' =>
+                                    $settlement['change_amount'],
 
                                 'bank_name' =>
                                     $resolvedBank,
@@ -3210,21 +3250,21 @@ class SalesFinanceController extends Controller
                     */
 
                     if (
-                        $invoice->invoice_type ===
+                        $lockedInvoice->invoice_type ===
                         'normal'
                     ) {
 
                         $this->syncPaymentChain(
-                            $invoice
+                            $lockedInvoice
                         );
 
                     } elseif (
-                        $invoice->invoice_type ===
+                        $lockedInvoice->invoice_type ===
                         'gabungan'
                     ) {
 
                         $this->syncMergePaymentState(
-                            $invoice
+                            $lockedInvoice
                         );
                     }
 
@@ -3232,15 +3272,27 @@ class SalesFinanceController extends Controller
                 }
             );
 
+        if (!$payment) {
+            return back()->with('status', 'Invoice sudah lunas.');
+        }
+
         ActivityLogger::log(
             'create',
             'invoice_payment',
             $payment
         );
 
+        $statusMessage = ($payment->change_amount !== null && (float) $payment->change_amount > 0)
+            ? 'Pembayaran tunai berhasil dicatat (Uang diterima Rp '
+                . number_format((float) $payment->cash_received, 0, ',', '.')
+                . ', kembalian Rp '
+                . number_format((float) $payment->change_amount, 0, ',', '.')
+                . ') dan invoice terkait telah disinkronkan.'
+            : 'Pembayaran berhasil dicatat dan invoice terkait telah disinkronkan.';
+
         return back()->with(
             'status',
-            'Pembayaran berhasil dicatat dan invoice terkait telah disinkronkan.'
+            $statusMessage
         );
     }
 

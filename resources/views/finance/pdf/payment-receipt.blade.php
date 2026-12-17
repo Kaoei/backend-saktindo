@@ -297,7 +297,13 @@
                         <br><span style="color:#64748b; font-size:9px;">{{ $pay->notes }}</span>
                     @endif
                 </td>
-                <td class="text-right"><strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong></td>
+                <td class="text-right">
+                    <strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong>
+                    @if($pay->change_amount !== null && (float) $pay->change_amount > 0)
+                        <br><span style="color:#475569; font-size:9px;">Tunai: Rp {{ number_format((float) $pay->cash_received, 0, ',', '.') }}</span>
+                        <br><span style="color:#166534; font-size:9px;">Kembalian: Rp {{ number_format((float) $pay->change_amount, 0, ',', '.') }}</span>
+                    @endif
+                </td>
             </tr>
         @empty
             <tr>
@@ -320,6 +326,16 @@
                 <td>Nominal Pembayaran Ini</td>
                 <td class="text-right"><strong>Rp {{ number_format((float) $payment->amount, 0, ',', '.') }}</strong></td>
             </tr>
+            @if($payment->change_amount !== null && (float) $payment->change_amount > 0)
+                <tr>
+                    <td>Uang Tunai Diterima</td>
+                    <td class="text-right">Rp {{ number_format((float) $payment->cash_received, 0, ',', '.') }}</td>
+                </tr>
+                <tr>
+                    <td>Kembalian</td>
+                    <td class="text-right"><strong>Rp {{ number_format((float) $payment->change_amount, 0, ',', '.') }}</strong></td>
+                </tr>
+            @endif
         @endif
         <tr>
             <td>Total Sudah Dibayar</td>

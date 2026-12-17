@@ -576,7 +576,14 @@
                                             @endif
                                         </td>
                                         <td>{{ strtoupper($payment->receiving_account) }}</td>
-                                        <td class="text-end fw-bold text-success">Rp {{ number_format((float) $payment->amount, 0, ',', '.') }}</td>
+                                        <td class="text-end fw-bold text-success">
+                                            Rp {{ number_format((float) $payment->amount, 0, ',', '.') }}
+                                            @if($payment->change_amount !== null && (float) $payment->change_amount > 0)
+                                                <div class="text-muted fw-normal" style="font-size: 11px;">
+                                                    Tunai: Rp {{ number_format((float) $payment->cash_received, 0, ',', '.') }} &bull; Kembalian: Rp {{ number_format((float) $payment->change_amount, 0, ',', '.') }}
+                                                </div>
+                                            @endif
+                                        </td>
                                         @if($isSuperAdminPayment)
                                             <td class="text-center text-nowrap">
                                                 <form action="{{ route('finance.ar.payments.destroy', [$invoice->id, $payment->id]) }}"
@@ -1033,10 +1040,10 @@
                                 required
                             >
                                 <option value="">-- Pilih Metode Pembayaran --</option>
-                                <option value="cash">Tunai / Cash</option>
-                                <option value="transfer_bank">Transfer Bank</option>
-                                <option value="qris">QRIS</option>
-                                <option value="giro">Giro</option>
+                                <option value="cash" @selected(old('method') === 'cash')>Tunai / Cash</option>
+                                <option value="transfer_bank" @selected(old('method') === 'transfer_bank')>Transfer Bank</option>
+                                <option value="qris" @selected(old('method') === 'qris')>QRIS</option>
+                                <option value="giro" @selected(old('method') === 'giro')>Giro</option>
                             </select>
 
                         </div>
@@ -1150,20 +1157,44 @@
                         </div>
 
                         <div class="mb-3">
-
-                            <label class="form-label">Nominal</label>
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                                <label for="so-payment-amount" class="form-label mb-0" id="so-payment-amount-label">Nominal</label>
+                                <button type="button" id="btn-so-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
+                            </div>
 
                             <input
                                 type="number"
                                 step="0.01"
-                                min="1"
+                                min="0.01"
                                 max="{{ $invoice->outstanding_amount }}"
                                 name="amount"
+                                id="so-payment-amount"
                                 class="form-control"
-                                value="{{ $invoice->outstanding_amount }}"
+                                value="{{ old('amount', $invoice->outstanding_amount) }}"
                                 required
                             >
+                            <small class="text-muted d-block mt-1" id="so-cash-hint" style="display: none;">
+                                Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                            </small>
+                        </div>
 
+                        <div id="so-cash-change-box" class="border rounded p-2 mb-3 bg-light" style="display: none;">
+                            <div class="d-flex justify-content-between align-items-center small mb-1">
+                                <span class="text-muted">Sisa Tagihan</span>
+                                <span class="fw-semibold text-dark" id="so-cash-net-due">Rp 0</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center small mb-1">
+                                <span class="text-muted">Uang Tunai Diterima</span>
+                                <span class="fw-semibold text-dark" id="so-cash-received">Rp 0</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center small mb-1">
+                                <span class="text-muted">Nominal Dibukukan (Pelunasan)</span>
+                                <span class="fw-semibold text-primary" id="so-cash-booked">Rp 0</span>
+                            </div>
+                            <div class="d-flex justify-content-between align-items-center pt-1 border-top">
+                                <span class="fw-bold text-dark" id="so-cash-change-label">Kembalian</span>
+                                <span class="fw-bold fs-6 text-success" id="so-cash-change-amount">Rp 0</span>
+                            </div>
                         </div>
 
                         <div class="mb-3">
@@ -1877,6 +1908,58 @@
 @push('scripts')
 <script>
 $(function() {
+    const soInvoiceOutstanding = {{ round((float) ($invoice?->outstanding_amount ?? 0), 2) }};
+
+    function formatIdrSo(value) {
+        const num = Number(value) || 0;
+        const hasDecimals = Math.abs(num - Math.round(num)) > 0.001;
+        return 'Rp ' + new Intl.NumberFormat('id-ID', {
+            minimumFractionDigits: hasDecimals ? 2 : 0,
+            maximumFractionDigits: hasDecimals ? 2 : 0
+        }).format(num);
+    }
+
+    function updateSoCashChange() {
+        const method = $('#so-payment-method').val();
+        const inputVal = Math.max(0, parseFloat($('#so-payment-amount').val()) || 0);
+
+        if (method === 'cash') {
+            $('#so-payment-amount-label').text('Uang Tunai Diterima (Rp)');
+            $('#so-cash-hint').show();
+            $('#btn-so-exact-cash').show();
+            $('#so-cash-change-box').show();
+            $('#so-payment-amount').removeAttr('max');
+
+            const netDue = Math.round(soInvoiceOutstanding * 100) / 100;
+            const booked = Math.min(inputVal, netDue);
+            const change = Math.max(0, Math.round((inputVal - netDue) * 100) / 100);
+            const remaining = Math.max(0, Math.round((netDue - inputVal) * 100) / 100);
+
+            $('#so-cash-net-due').text(formatIdrSo(netDue));
+            $('#so-cash-received').text(formatIdrSo(inputVal));
+            $('#so-cash-booked').text(formatIdrSo(booked));
+
+            if (change > 0) {
+                $('#so-cash-change-label').text('Kembalian');
+                $('#so-cash-change-amount').removeClass('text-warning').addClass('text-success').text(formatIdrSo(change));
+            } else if (remaining > 0) {
+                $('#so-cash-change-label').text('Sisa Belum Terbayar (Sebagian)');
+                $('#so-cash-change-amount').removeClass('text-success').addClass('text-warning').text(formatIdrSo(remaining));
+            } else {
+                $('#so-cash-change-label').text('Kembalian');
+                $('#so-cash-change-amount').removeClass('text-warning').addClass('text-success').text('Rp 0 (Uang Pas)');
+            }
+        } else {
+            $('#so-payment-amount-label').text('Nominal');
+            $('#so-cash-hint').hide();
+            $('#btn-so-exact-cash').hide();
+            $('#so-cash-change-box').hide();
+            if (soInvoiceOutstanding > 0) {
+                $('#so-payment-amount').attr('max', soInvoiceOutstanding);
+            }
+        }
+    }
+
     $('#so-payment-method').on('change', function() {
         const method = $(this).val();
         if (method === 'giro') {
@@ -1890,7 +1973,15 @@ $(function() {
         if (method === 'cash' && !$('#so-receiving-account').val()) {
             $('#so-receiving-account').val('{{ ($invoice?->tax_type ?? '') === 'js' ? 'js' : 'sjb' }}');
         }
+
+        updateSoCashChange();
     });
+
+    $('#so-payment-amount').on('input change', updateSoCashChange);
+    $('#btn-so-exact-cash').on('click', function() {
+        $('#so-payment-amount').val(soInvoiceOutstanding).trigger('input');
+    });
+    updateSoCashChange();
 
     $('#so-payment-form').on('submit', function() {
         $('#btn-submit-so-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');

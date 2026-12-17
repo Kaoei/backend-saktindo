@@ -208,6 +208,11 @@
 
                                     <td class="text-end fw-bold text-success">
                                         Rp {{ number_format($payment->amount, 0, ',', '.') }}
+                                        @if($payment->change_amount !== null && (float) $payment->change_amount > 0)
+                                            <div class="text-muted fw-normal" style="font-size: 11px;">
+                                                Tunai: Rp {{ number_format((float) $payment->cash_received, 0, ',', '.') }} &bull; Kembalian: Rp {{ number_format((float) $payment->change_amount, 0, ',', '.') }}
+                                            </div>
+                                        @endif
                                     </td>
 
                                     <td class="text-center">

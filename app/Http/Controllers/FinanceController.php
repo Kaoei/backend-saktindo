@@ -511,14 +511,24 @@ class FinanceController extends Controller
                     return;
                 }
 
-                $lockedPayment->update([
+                $paymentUpdate = [
                     'amount' => $newAmount,
                     'payment_date' => $validated['payment_date'],
                     'method' => $validated['method'],
                     'receiving_account' => $validated['receiving_account'],
                     'reference_number' => $validated['reference_number'] ?? null,
                     'notes' => $validated['notes'] ?? null,
-                ]);
+                ];
+
+                if ($validated['method'] !== 'cash') {
+                    $paymentUpdate['cash_received'] = null;
+                    $paymentUpdate['change_amount'] = null;
+                } elseif (abs((float) $lockedPayment->amount - $newAmount) > 0.001) {
+                    $paymentUpdate['cash_received'] = $newAmount;
+                    $paymentUpdate['change_amount'] = 0;
+                }
+
+                $lockedPayment->update($paymentUpdate);
 
                 $outstandingAmount = max(0, round($invTotal - $newPaidTotal, 2));
                 $newStatus = $lockedInvoice->status === 'cancelled'
@@ -843,9 +853,9 @@ class FinanceController extends Controller
         $request->validate([
             'type' => 'required|in:ar,ap',
             'id' => 'required',
-            'amount' => 'required|numeric|min:0',
+            'amount' => 'required|numeric|min:0|max:9999999999999.99',
             'rounding_type' => 'nullable|in:none,underpayment,overpayment',
-            'rounding_amount' => 'nullable|numeric|min:0',
+            'rounding_amount' => 'nullable|numeric|min:0|max:9999999999999.99',
             'payment_date' => 'required|date',
             'payment_method' => 'required|in:cash,transfer_bank,qris,giro',
             'receiving_account' => 'required_if:type,ar|nullable|in:js,sjb,bca_sjb,mandiri_sjb,bca_js,mandiri_js',
@@ -864,6 +874,7 @@ class FinanceController extends Controller
 
         $type = $request->type;
         $id = $request->id;
+        $rawInputAmount = (string) $request->input('amount');
         $amount = round((float) $request->amount, 2);
         $roundingType = $request->input('rounding_type', 'none') ?: 'none';
         $roundingAmount = round((float) ($request->input('rounding_amount') ?? 0), 2);
@@ -879,16 +890,17 @@ class FinanceController extends Controller
             if ((float) $invoice->outstanding_amount <= 0 || $invoice->status === 'paid') {
                 return back()->with('error', 'Invoice ini sudah lunas.');
             }
-            $effectiveArSettlement = $roundingType === 'underpayment'
-                ? round($amount + $roundingAmount, 2)
-                : $amount;
-            if ($effectiveArSettlement <= 0) {
+            $preSettlement = InvoicePayment::calculateCashSettlement(
+                $rawInputAmount,
+                (string) $invoice->outstanding_amount,
+                (string) $request->payment_method,
+                $roundingType,
+                (string) $roundingAmount
+            );
+            if (bccomp($preSettlement['settled_delta'], '0.00', 2) <= 0) {
                 return back()->withInput()->with('error', 'Nominal bayar atau penghapusan selisih pembulatan harus lebih dari 0.');
             }
-            $maxAllowedAr = $roundingType === 'overpayment'
-                ? round((float) $invoice->outstanding_amount + $roundingAmount, 2)
-                : round((float) $invoice->outstanding_amount, 2);
-            if ($effectiveArSettlement > ($maxAllowedAr + 0.01)) {
+            if ($preSettlement['exceeds_limit']) {
                 return back()->withInput()->with('error', 'Jumlah pembayaran melebihi sisa piutang (Rp ' . number_format((float) $invoice->outstanding_amount, 2, ',', '.') . ').');
             }
         } else {
@@ -932,6 +944,7 @@ class FinanceController extends Controller
         }
 
         try {
+            $statusMessage = 'Pelunasan berhasil disimpan.';
             DB::beginTransaction();
 
             if ($type === 'ar') {
@@ -942,20 +955,38 @@ class FinanceController extends Controller
                     return back()->with('error', 'Invoice ini sudah lunas.');
                 }
 
-                $settledDelta = $roundingType === 'underpayment'
-                    ? round($amount + $roundingAmount, 2)
-                    : min($amount, round((float) $invoice->outstanding_amount, 2));
-                $paid = round(min((float) $invoice->grand_total, (float) $invoice->paid_amount + $settledDelta), 2);
-                $outstanding = round(max(0, (float) $invoice->grand_total - $paid), 2);
-                if ($outstanding <= 0.01) {
-                    $outstanding = 0.0;
-                    $paid = round((float) $invoice->grand_total, 2);
+                $method = $request->payment_method;
+                $settlement = InvoicePayment::calculateCashSettlement(
+                    $rawInputAmount,
+                    (string) $invoice->outstanding_amount,
+                    (string) $method,
+                    $roundingType,
+                    (string) $roundingAmount
+                );
+
+                if ($settlement['exceeds_limit']) {
+                    DB::rollBack();
+                    return back()->withInput()->with('error', 'Jumlah pembayaran melebihi sisa piutang (Rp ' . number_format((float) $invoice->outstanding_amount, 2, ',', '.') . ').');
                 }
-                $status = $outstanding <= 0 ? 'paid' : 'partial';
+
+                $bookedAmount = $settlement['booked_amount'];
+                $settledDelta = $settlement['settled_delta'];
+                $cashReceived = $settlement['cash_received'];
+                $changeAmount = $settlement['change_amount'];
+
+                $grandTotalDec = number_format((float) $invoice->grand_total, 2, '.', '');
+                $paidCandidate = bcadd(number_format((float) $invoice->paid_amount, 2, '.', ''), $settledDelta, 2);
+                $paidDec = bccomp($paidCandidate, $grandTotalDec, 2) > 0 ? $grandTotalDec : $paidCandidate;
+                $outstandingDec = bcsub($grandTotalDec, $paidDec, 2);
+                if (bccomp($outstandingDec, '0.01', 2) <= 0) {
+                    $outstandingDec = '0.00';
+                    $paidDec = $grandTotalDec;
+                }
+                $status = bccomp($outstandingDec, '0.00', 2) <= 0 ? 'paid' : 'partial';
 
                 $invoice->update([
-                    'paid_amount' => $paid,
-                    'outstanding_amount' => $outstanding,
+                    'paid_amount' => $paidDec,
+                    'outstanding_amount' => $outstandingDec,
                     'status' => $status,
                 ]);
 
@@ -963,8 +994,6 @@ class FinanceController extends Controller
                 if ($status === 'paid' && $invoice->salesOrder) {
                     $invoice->salesOrder->update(['order_status' => 'completed']);
                 }
-
-                $method = $request->payment_method;
 
                 [$resolvedAccount, $resolvedBank] = self::resolveReceivingAccountAndBank(
                     $request->receiving_account,
@@ -991,16 +1020,28 @@ class FinanceController extends Controller
                     'giro_number' => $method === 'giro' ? ($request->giro_number ?: $request->reference_number) : null,
                     'giro_due_date' => $method === 'giro' ? $request->giro_due_date : null,
                     'giro_status' => $method === 'giro' ? ($request->giro_status ?: 'pending') : null,
-                    'amount' => $amount,
+                    'amount' => $bookedAmount,
+                    'cash_received' => $cashReceived,
+                    'change_amount' => $changeAmount,
                     'reference_number' => $request->reference_number ?: ($method === 'giro' ? $request->giro_number : null),
                     'notes' => $paymentNotes !== '' ? $paymentNotes : null,
                 ]);
+
+                if ($changeAmount !== null && bccomp($changeAmount, '0.00', 2) > 0) {
+                    $statusMessage = 'Pelunasan tunai berhasil disimpan. Uang diterima Rp '
+                        . number_format((float) $cashReceived, 0, ',', '.')
+                        . ', kembalian Rp '
+                        . number_format((float) $changeAmount, 0, ',', '.')
+                        . '.';
+                }
 
                 ActivityLogger::log('payment', 'finance', $invoice, [
                     'payment_number' => $payment->payment_number,
                     'method' => $method,
                     'receiving_account' => $request->receiving_account,
-                    'amount' => $amount,
+                    'amount' => (float) $bookedAmount,
+                    'cash_received' => $cashReceived !== null ? (float) $cashReceived : null,
+                    'change_amount' => $changeAmount !== null ? (float) $changeAmount : null,
                     'status' => $status,
                     'confirmed_by' => auth()->user()?->name ?? 'Finance',
                 ]);
@@ -1094,7 +1135,7 @@ class FinanceController extends Controller
             }
 
             DB::commit();
-            return back()->with('status', 'Pelunasan berhasil disimpan.');
+            return back()->with('status', $statusMessage);
 
         } catch (\Exception $e) {
             DB::rollBack();

@@ -116,7 +116,10 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label">Nominal Bayar</label>
+                        <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                            <label for="payment-amount-input" class="form-label mb-0" id="payment-amount-label">Nominal Bayar</label>
+                            <button type="button" id="btn-piutang-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
+                        </div>
                         <input type="number"
                                id="payment-amount-input"
                                name="amount"
@@ -127,10 +130,30 @@
                         @error('amount')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
-                        <small class="text-muted">
+                        <small class="text-muted d-block mt-1">
                             Sisa piutang saat ini:
                             <strong>Rp {{ number_format($invoice->outstanding_amount, 2, ',', '.') }}</strong>
+                            <span id="piutang-cash-hint" style="display: none;"> &bull; Untuk tunai, boleh isi lebih besar dari tagihan untuk menghitung kembalian.</span>
                         </small>
+                    </div>
+
+                    <div id="piutang-cash-change-box" class="border rounded p-3 mb-3 bg-light" style="display: none;">
+                        <div class="d-flex justify-content-between align-items-center small mb-1">
+                            <span class="text-muted">Tagihan Efektif</span>
+                            <span class="fw-semibold text-dark" id="piutang-cash-net-due">Rp 0</span>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center small mb-1">
+                            <span class="text-muted">Uang Tunai Diterima</span>
+                            <span class="fw-semibold text-dark" id="piutang-cash-received">Rp 0</span>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center small mb-1">
+                            <span class="text-muted">Nominal Dibukukan (Pelunasan)</span>
+                            <span class="fw-semibold text-primary" id="piutang-cash-booked">Rp 0</span>
+                        </div>
+                        <div class="d-flex justify-content-between align-items-center pt-2 border-top">
+                            <span class="fw-bold text-dark" id="piutang-cash-change-label">Kembalian</span>
+                            <span class="fw-bold fs-5 text-success" id="piutang-cash-change-amount">Rp 0</span>
+                        </div>
                     </div>
 
                     <div class="card bg-light border p-3 mb-3">
@@ -246,7 +269,14 @@
                                             <div class="text-muted" style="font-size: 11px;">{{ $pay->bank_name ?: strtoupper((string) $pay->receiving_account) }}</div>
                                         @endif
                                     </td>
-                                    <td class="text-end fw-semibold text-success">Rp {{ number_format($pay->amount, 2, ',', '.') }}</td>
+                                    <td class="text-end fw-semibold text-success">
+                                        Rp {{ number_format($pay->amount, 2, ',', '.') }}
+                                        @if($pay->change_amount !== null && (float) $pay->change_amount > 0)
+                                            <div class="text-muted fw-normal" style="font-size: 11px;">
+                                                Tunai: Rp {{ number_format((float) $pay->cash_received, 0, ',', '.') }} &bull; Kembalian: Rp {{ number_format((float) $pay->change_amount, 0, ',', '.') }}
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td class="small text-muted">{{ $pay->notes ?: '-' }}</td>
                                     @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
                                         <td class="text-end">
@@ -413,6 +443,58 @@
 <script>
 $(function() {
     const invoiceTaxType = @json($invoice->tax_type ?? 'sjb_non_pajak');
+    const invoiceOutstanding = {{ round((float) $invoice->outstanding_amount, 2) }};
+
+    function formatIdrPiutang(value) {
+        const num = Number(value) || 0;
+        const hasDecimals = Math.abs(num - Math.round(num)) > 0.001;
+        return 'Rp ' + new Intl.NumberFormat('id-ID', {
+            minimumFractionDigits: hasDecimals ? 2 : 0,
+            maximumFractionDigits: hasDecimals ? 2 : 0
+        }).format(num);
+    }
+
+    function updatePiutangCashChange() {
+        const method = $('#payment-method-select').val();
+        const roundingType = $('#rounding-type-select').val() || 'none';
+        const roundingAmount = Math.max(0, parseFloat($('#rounding-amount-input').val()) || 0);
+        const inputVal = Math.max(0, parseFloat($('#payment-amount-input').val()) || 0);
+
+        if (method === 'cash' && roundingType !== 'overpayment') {
+            $('#payment-amount-label').text('Uang Tunai Diterima (Rp)');
+            $('#piutang-cash-hint').show();
+            $('#btn-piutang-exact-cash').show();
+            $('#piutang-cash-change-box').show();
+            $('#payment-amount-input').removeAttr('max');
+
+            const netDue = roundingType === 'underpayment'
+                ? Math.max(0, Math.round((invoiceOutstanding - roundingAmount) * 100) / 100)
+                : Math.round(invoiceOutstanding * 100) / 100;
+            const booked = Math.min(inputVal, netDue);
+            const change = Math.max(0, Math.round((inputVal - netDue) * 100) / 100);
+            const remaining = Math.max(0, Math.round((netDue - inputVal) * 100) / 100);
+
+            $('#piutang-cash-net-due').text(formatIdrPiutang(netDue));
+            $('#piutang-cash-received').text(formatIdrPiutang(inputVal));
+            $('#piutang-cash-booked').text(formatIdrPiutang(booked));
+
+            if (change > 0) {
+                $('#piutang-cash-change-label').text('Kembalian');
+                $('#piutang-cash-change-amount').removeClass('text-warning').addClass('text-success').text(formatIdrPiutang(change));
+            } else if (remaining > 0) {
+                $('#piutang-cash-change-label').text('Sisa Belum Terbayar (Sebagian)');
+                $('#piutang-cash-change-amount').removeClass('text-success').addClass('text-warning').text(formatIdrPiutang(remaining));
+            } else {
+                $('#piutang-cash-change-label').text('Kembalian');
+                $('#piutang-cash-change-amount').removeClass('text-warning').addClass('text-success').text('Rp 0 (Uang Pas)');
+            }
+        } else {
+            $('#payment-amount-label').text('Nominal Bayar');
+            $('#piutang-cash-hint').hide();
+            $('#btn-piutang-exact-cash').hide();
+            $('#piutang-cash-change-box').hide();
+        }
+    }
 
     function toggleGiro() {
         const method = $('#payment-method-select').val();
@@ -427,9 +509,21 @@ $(function() {
         if (method === 'cash' && !$('#payment-receiving-account').val()) {
             $('#payment-receiving-account').val(invoiceTaxType === 'js' ? 'js' : 'sjb');
         }
+
+        updatePiutangCashChange();
     }
 
     $('#payment-method-select').on('change', toggleGiro);
+    $('#payment-amount-input, #rounding-type-select, #rounding-amount-input').on('input change', updatePiutangCashChange);
+    $('#btn-piutang-exact-cash').on('click', function() {
+        const roundingType = $('#rounding-type-select').val() || 'none';
+        const roundingAmount = Math.max(0, parseFloat($('#rounding-amount-input').val()) || 0);
+        const netDue = roundingType === 'underpayment'
+            ? Math.max(0, Math.round((invoiceOutstanding - roundingAmount) * 100) / 100)
+            : Math.round(invoiceOutstanding * 100) / 100;
+        $('#payment-amount-input').val(netDue).trigger('input');
+    });
+    toggleGiro();
     $('#btn-writeoff-rounding').on('click', function() {
         const sisa = {{ round((float) $invoice->outstanding_amount, 2) }};
         $('#payment-amount-input').val(0);

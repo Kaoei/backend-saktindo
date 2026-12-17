@@ -1411,8 +1411,32 @@
                 </div>
 
                 <div class="mb-3">
-                    <label for="sf-modal-payment-amount" class="form-label fw-semibold">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                        <label for="sf-modal-payment-amount" class="form-label fw-semibold mb-0" id="sf-modal-amount-label">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                        <button type="button" id="btn-sf-modal-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
+                    </div>
                     <input type="number" name="amount" id="sf-modal-payment-amount" class="form-control" min="0" step="any" required>
+                    <small class="text-muted d-block mt-1" id="sf-modal-cash-hint" style="display: none;">
+                        Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                    </small>
+                </div>
+                <div id="sf-modal-cash-change-box" class="border rounded p-2 mb-3 bg-light" style="display: none;">
+                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="text-muted">Tagihan Efektif</span>
+                        <span class="fw-semibold text-dark" id="sf-cash-net-due">Rp 0</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="text-muted">Uang Tunai Diterima</span>
+                        <span class="fw-semibold text-dark" id="sf-cash-received">Rp 0</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="text-muted">Nominal Dibukukan (Pelunasan)</span>
+                        <span class="fw-semibold text-primary" id="sf-cash-booked">Rp 0</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center pt-1 border-top">
+                        <span class="fw-bold text-dark" id="sf-cash-change-label">Kembalian</span>
+                        <span class="fw-bold fs-6 text-success" id="sf-cash-change-amount">Rp 0</span>
+                    </div>
                 </div>
                 <div class="card bg-light border p-2 mb-3">
                     <div class="fw-semibold small text-dark mb-1">Penghapusan Selisih / Pembulatan (Opsional)</div>
@@ -1632,6 +1656,58 @@
 
         // Modal Konfirmasi Pembayaran Finance langsung dari daftar Invoice JS / SJB / Nearby
         let sfActiveTaxType = 'sjb_non_pajak';
+        let sfActiveOutstanding = 0;
+
+        function formatIdrSfModal(value) {
+            const num = Number(value) || 0;
+            const hasDecimals = Math.abs(num - Math.round(num)) > 0.001;
+            return 'Rp ' + new Intl.NumberFormat('id-ID', {
+                minimumFractionDigits: hasDecimals ? 2 : 0,
+                maximumFractionDigits: hasDecimals ? 2 : 0
+            }).format(num);
+        }
+
+        function updateSfModalCashChange() {
+            const method = $('#sf-modal-payment-method').val();
+            const roundingType = $('#sf-modal-rounding-type').val() || 'none';
+            const roundingAmount = Math.max(0, parseFloat($('#sf-modal-rounding-amount').val()) || 0);
+            const inputVal = Math.max(0, parseFloat($('#sf-modal-payment-amount').val()) || 0);
+
+            if (method === 'cash' && roundingType !== 'overpayment') {
+                $('#sf-modal-amount-label').html('Uang Tunai Diterima (Rp) <span class="text-danger">*</span>');
+                $('#sf-modal-cash-hint').show();
+                $('#btn-sf-modal-exact-cash').show();
+                $('#sf-modal-cash-change-box').show();
+                $('#sf-modal-payment-amount').removeAttr('max');
+
+                const netDue = roundingType === 'underpayment'
+                    ? Math.max(0, Math.round((sfActiveOutstanding - roundingAmount) * 100) / 100)
+                    : Math.round(sfActiveOutstanding * 100) / 100;
+                const booked = Math.min(inputVal, netDue);
+                const change = Math.max(0, Math.round((inputVal - netDue) * 100) / 100);
+                const remaining = Math.max(0, Math.round((netDue - inputVal) * 100) / 100);
+
+                $('#sf-cash-net-due').text(formatIdrSfModal(netDue));
+                $('#sf-cash-received').text(formatIdrSfModal(inputVal));
+                $('#sf-cash-booked').text(formatIdrSfModal(booked));
+
+                if (change > 0) {
+                    $('#sf-cash-change-label').text('Kembalian');
+                    $('#sf-cash-change-amount').removeClass('text-warning').addClass('text-success').text(formatIdrSfModal(change));
+                } else if (remaining > 0) {
+                    $('#sf-cash-change-label').text('Sisa Belum Terbayar (Sebagian)');
+                    $('#sf-cash-change-amount').removeClass('text-success').addClass('text-warning').text(formatIdrSfModal(remaining));
+                } else {
+                    $('#sf-cash-change-label').text('Kembalian');
+                    $('#sf-cash-change-amount').removeClass('text-warning').addClass('text-success').text('Rp 0 (Uang Pas)');
+                }
+            } else {
+                $('#sf-modal-amount-label').html('Jumlah Pembayaran (Rp) <span class="text-danger">*</span>');
+                $('#sf-modal-cash-hint').hide();
+                $('#btn-sf-modal-exact-cash').hide();
+                $('#sf-modal-cash-change-box').hide();
+            }
+        }
 
         function toggleSfPaymentGiro() {
             const method = $('#sf-modal-payment-method').val();
@@ -1646,9 +1722,20 @@
             if (method === 'cash' && !$('#sf-modal-receiving-account').val()) {
                 $('#sf-modal-receiving-account').val(sfActiveTaxType === 'js' ? 'js' : 'sjb');
             }
+
+            updateSfModalCashChange();
         }
 
         $('#sf-modal-payment-method').on('change', toggleSfPaymentGiro);
+        $('#sf-modal-payment-amount, #sf-modal-rounding-type, #sf-modal-rounding-amount').on('input change', updateSfModalCashChange);
+        $('#btn-sf-modal-exact-cash').on('click', function () {
+            const roundingType = $('#sf-modal-rounding-type').val() || 'none';
+            const roundingAmount = Math.max(0, parseFloat($('#sf-modal-rounding-amount').val()) || 0);
+            const netDue = roundingType === 'underpayment'
+                ? Math.max(0, Math.round((sfActiveOutstanding - roundingAmount) * 100) / 100)
+                : Math.round(sfActiveOutstanding * 100) / 100;
+            $('#sf-modal-payment-amount').val(netDue).trigger('input');
+        });
 
         $('#sfConfirmPaymentForm').on('submit', function () {
             $('#btn-submit-sf-confirm-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
@@ -1662,6 +1749,7 @@
             const number = $btn.data('number') || '-';
             const customer = $btn.data('customer') || '-';
             const outstanding = parseFloat($btn.data('outstanding')) || 0;
+            sfActiveOutstanding = outstanding;
             sfActiveTaxType = String($btn.data('tax-type') || 'sjb_non_pajak');
 
             $('#sfConfirmPaymentForm').attr('action', action);

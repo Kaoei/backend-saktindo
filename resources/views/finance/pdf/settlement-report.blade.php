@@ -322,7 +322,12 @@
                             <td>{{ $pay->invoice->invoice_number ?? '-' }}</td>
                             <td>{{ $pay->invoice?->salesOrder?->customer_name ?? '-' }}</td>
                             <td>{{ $pay->bank_name ?: strtoupper((string) ($pay->receiving_account ?? '-')) }}{{ $pay->reference_number ? ' / ' . $pay->reference_number : '' }}</td>
-                            <td class="text-right text-success"><strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong></td>
+                            <td class="text-right text-success">
+                                <strong>Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</strong>
+                                @if($pay->change_amount !== null && (float) $pay->change_amount > 0)
+                                    <br><span style="color:#475569; font-size:8.5px; font-weight:normal;">Tunai: Rp {{ number_format((float) $pay->cash_received, 0, ',', '.') }} | Kembali: Rp {{ number_format((float) $pay->change_amount, 0, ',', '.') }}</span>
+                                @endif
+                            </td>
                         </tr>
                     @endforeach
                 </tbody>

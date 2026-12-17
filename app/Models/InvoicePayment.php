@@ -29,6 +29,8 @@ class InvoicePayment extends Model
         'giro_due_date',
         'giro_status',
         'amount',
+        'cash_received',
+        'change_amount',
         'reference_number',
         'notes',
         'is_checked',
@@ -40,6 +42,8 @@ class InvoicePayment extends Model
         'payment_date' => 'date',
         'giro_due_date' => 'date',
         'amount' => 'decimal:2',
+        'cash_received' => 'decimal:2',
+        'change_amount' => 'decimal:2',
         'is_checked' => 'boolean',
         'checked_at' => 'datetime',
     ];
@@ -92,5 +96,124 @@ class InvoicePayment extends Model
     public function invoice(): BelongsTo
     {
         return $this->belongsTo(Invoice::class);
+    }
+
+    /**
+     * Calculate exact AR payment booking, cash received, and cash change using arbitrary-precision BCMath.
+     *
+     * For cash payments (without explicit overpayment rounding), customers may tender more cash than the
+     * remaining invoice balance (e.g. Rp 50.000 for a Rp 30.000 invoice). The booked `amount` is capped at
+     * the net amount due (Rp 30.000) so AR balances and cash settlement reports remain accurate, while
+     * `cash_received` (Rp 50.000) and `change_amount` (Rp 20.000) are preserved for receipts and audit logs.
+     *
+     * @return array{
+     *     booked_amount: string,
+     *     settled_delta: string,
+     *     cash_received: ?string,
+     *     change_amount: ?string,
+     *     exceeds_limit: bool,
+     *     max_allowed: string
+     * }
+     */
+    public static function calculateCashSettlement(
+        string|int|float $inputAmount,
+        string|int|float $outstandingAmount,
+        string $method,
+        string $roundingType = 'none',
+        string|int|float $roundingAmount = 0
+    ): array {
+        $toDec = static function (string|int|float $value): string {
+            if (is_string($value)) {
+                $clean = trim($value);
+                if (preg_match('/^-?\d+(\.\d{1,2})?$/', $clean) === 1) {
+                    return bcadd($clean, '0', 2);
+                }
+            }
+
+            return number_format(round((float) $value, 2), 2, '.', '');
+        };
+
+        $input = $toDec($inputAmount);
+        if (bccomp($input, '0.00', 2) < 0) {
+            $input = '0.00';
+        }
+
+        $outstanding = $toDec($outstandingAmount);
+        if (bccomp($outstanding, '0.00', 2) < 0) {
+            $outstanding = '0.00';
+        }
+
+        $rounding = $roundingType === 'none' ? '0.00' : $toDec($roundingAmount);
+        if (bccomp($rounding, '0.00', 2) < 0) {
+            $rounding = '0.00';
+        }
+
+        $tolerance = '0.01';
+
+        if ($method === 'cash' && $roundingType !== 'overpayment') {
+            if ($roundingType === 'underpayment') {
+                if (bccomp($rounding, bcadd($outstanding, $tolerance, 2), 2) > 0) {
+                    return [
+                        'booked_amount' => $input,
+                        'settled_delta' => bcadd($input, $rounding, 2),
+                        'cash_received' => $input,
+                        'change_amount' => '0.00',
+                        'exceeds_limit' => true,
+                        'max_allowed' => $outstanding,
+                    ];
+                }
+
+                $netDue = bcsub($outstanding, $rounding, 2);
+                if (bccomp($netDue, '0.00', 2) < 0) {
+                    $netDue = '0.00';
+                }
+            } else {
+                $netDue = $outstanding;
+            }
+
+            if (bccomp($input, $netDue, 2) > 0) {
+                $bookedAmount = $netDue;
+                $changeAmount = bcsub($input, $bookedAmount, 2);
+            } else {
+                $bookedAmount = $input;
+                $changeAmount = '0.00';
+            }
+
+            $settledDelta = $roundingType === 'underpayment'
+                ? bcadd($bookedAmount, $rounding, 2)
+                : $bookedAmount;
+
+            return [
+                'booked_amount' => $bookedAmount,
+                'settled_delta' => $settledDelta,
+                'cash_received' => $input,
+                'change_amount' => $changeAmount,
+                'exceeds_limit' => false,
+                'max_allowed' => $outstanding,
+            ];
+        }
+
+        $effectiveSettlement = $roundingType === 'underpayment'
+            ? bcadd($input, $rounding, 2)
+            : $input;
+
+        $maxAllowed = $roundingType === 'overpayment'
+            ? bcadd($outstanding, $rounding, 2)
+            : $outstanding;
+
+        $exceedsLimit = bccomp($effectiveSettlement, bcadd($maxAllowed, $tolerance, 2), 2) > 0;
+
+        $settledDelta = $roundingType === 'underpayment'
+            ? bcadd($input, $rounding, 2)
+            : (bccomp($input, $outstanding, 2) > 0 ? $outstanding : $input);
+
+        return [
+            'booked_amount' => $input,
+            'settled_delta' => $settledDelta,
+            'cash_received' => $method === 'cash' ? $input : null,
+            'change_amount' => $method === 'cash' ? '0.00' : null,
+            'exceeds_limit' => $exceedsLimit,
+            'max_allowed' => $maxAllowed,
+        ];
     }
 }

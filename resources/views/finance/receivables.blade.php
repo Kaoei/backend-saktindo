@@ -264,8 +264,32 @@
                     </select>
                 </div>
                 <div class="mb-3">
-                    <label class="form-label">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                    <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                        <label for="modal-payment-amount" class="form-label mb-0" id="rec-modal-amount-label">Jumlah Pembayaran (Rp) <span class="text-danger">*</span></label>
+                        <button type="button" id="btn-rec-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
+                    </div>
                     <input type="number" name="amount" id="modal-payment-amount" class="form-control" min="0.01" step="0.01" required>
+                    <small class="text-muted d-block mt-1" id="rec-cash-hint" style="display: none;">
+                        Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                    </small>
+                </div>
+                <div id="rec-cash-change-box" class="border rounded p-2 mb-3 bg-light" style="display: none;">
+                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="text-muted">Sisa Tagihan</span>
+                        <span class="fw-semibold text-dark" id="rec-cash-net-due">Rp 0</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="text-muted">Uang Tunai Diterima</span>
+                        <span class="fw-semibold text-dark" id="rec-cash-received">Rp 0</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                        <span class="text-muted">Nominal Dibukukan (Pelunasan)</span>
+                        <span class="fw-semibold text-primary" id="rec-cash-booked">Rp 0</span>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center pt-1 border-top">
+                        <span class="fw-bold text-dark" id="rec-cash-change-label">Kembalian</span>
+                        <span class="fw-bold fs-6 text-success" id="rec-cash-change-amount">Rp 0</span>
+                    </div>
                 </div>
                 <div class="mb-3">
                     <label class="form-label">Nomor Referensi (Opsional)</label>
@@ -306,6 +330,57 @@ $(function () {
     });
 
     let activeTaxType = 'sjb_non_pajak';
+    let activeOutstanding = 0;
+
+    function formatIdrRec(value) {
+        const num = Number(value) || 0;
+        const hasDecimals = Math.abs(num - Math.round(num)) > 0.001;
+        return 'Rp ' + new Intl.NumberFormat('id-ID', {
+            minimumFractionDigits: hasDecimals ? 2 : 0,
+            maximumFractionDigits: hasDecimals ? 2 : 0
+        }).format(num);
+    }
+
+    function updateRecCashChange() {
+        const method = $('#modal-payment-method').val();
+        const inputVal = Math.max(0, parseFloat($('#modal-payment-amount').val()) || 0);
+
+        if (method === 'cash') {
+            $('#rec-modal-amount-label').html('Uang Tunai Diterima (Rp) <span class="text-danger">*</span>');
+            $('#rec-cash-hint').show();
+            $('#btn-rec-exact-cash').show();
+            $('#rec-cash-change-box').show();
+            $('#modal-payment-amount').removeAttr('max');
+
+            const netDue = Math.round(activeOutstanding * 100) / 100;
+            const booked = Math.min(inputVal, netDue);
+            const change = Math.max(0, Math.round((inputVal - netDue) * 100) / 100);
+            const remaining = Math.max(0, Math.round((netDue - inputVal) * 100) / 100);
+
+            $('#rec-cash-net-due').text(formatIdrRec(netDue));
+            $('#rec-cash-received').text(formatIdrRec(inputVal));
+            $('#rec-cash-booked').text(formatIdrRec(booked));
+
+            if (change > 0) {
+                $('#rec-cash-change-label').text('Kembalian');
+                $('#rec-cash-change-amount').removeClass('text-warning').addClass('text-success').text(formatIdrRec(change));
+            } else if (remaining > 0) {
+                $('#rec-cash-change-label').text('Sisa Belum Terbayar (Sebagian)');
+                $('#rec-cash-change-amount').removeClass('text-success').addClass('text-warning').text(formatIdrRec(remaining));
+            } else {
+                $('#rec-cash-change-label').text('Kembalian');
+                $('#rec-cash-change-amount').removeClass('text-warning').addClass('text-success').text('Rp 0 (Uang Pas)');
+            }
+        } else {
+            $('#rec-modal-amount-label').html('Jumlah Pembayaran (Rp) <span class="text-danger">*</span>');
+            $('#rec-cash-hint').hide();
+            $('#btn-rec-exact-cash').hide();
+            $('#rec-cash-change-box').hide();
+            if (activeOutstanding > 0) {
+                $('#modal-payment-amount').attr('max', activeOutstanding);
+            }
+        }
+    }
 
     function toggleGiroFields() {
         const method = $('#modal-payment-method').val();
@@ -319,9 +394,14 @@ $(function () {
         if (method === 'cash' && !$('#modal-receiving-account').val()) {
             $('#modal-receiving-account').val(activeTaxType === 'js' ? 'js' : 'sjb');
         }
+        updateRecCashChange();
     }
 
     $('#modal-payment-method').on('change', toggleGiroFields);
+    $('#modal-payment-amount').on('input change', updateRecCashChange);
+    $('#btn-rec-exact-cash').on('click', function () {
+        $('#modal-payment-amount').val(activeOutstanding).trigger('input');
+    });
 
     $('#paymentModalForm').on('submit', function () {
         $('#btn-submit-receivable-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
@@ -333,13 +413,14 @@ $(function () {
         const number = $(this).data('number');
         const customer = $(this).data('customer') || '-';
         const outstanding = parseFloat($(this).data('outstanding')) || 0;
+        activeOutstanding = outstanding;
         activeTaxType = String($(this).data('tax-type') || 'sjb_non_pajak');
 
         $('#paymentModalForm').attr('action', action);
         $('#modal-invoice-number').val(number);
         $('#modal-customer-name').val(customer);
         $('#modal-invoice-outstanding-display').val('Rp ' + new Intl.NumberFormat('id-ID').format(outstanding));
-        $('#modal-payment-amount').val(outstanding).attr('max', outstanding);
+        $('#modal-payment-amount').val(outstanding).removeAttr('max');
 
         $('#modal-payment-method').val('');
         $('#modal-receiving-account').val('');

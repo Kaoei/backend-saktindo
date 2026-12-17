@@ -202,7 +202,14 @@
                                             {{ $pay->bank_name ?: strtoupper((string) ($pay->receiving_account ?? '-')) }}
                                         </span>
                                     </td>
-                                    <td class="text-end fw-bold text-success">Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</td>
+                                    <td class="text-end fw-bold text-success">
+                                        Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}
+                                        @if($pay->change_amount !== null && (float) $pay->change_amount > 0)
+                                            <div class="text-muted fw-normal" style="font-size: 11px;">
+                                                Tunai: Rp {{ number_format((float) $pay->cash_received, 0, ',', '.') }} &bull; Kembalian: Rp {{ number_format((float) $pay->change_amount, 0, ',', '.') }}
+                                            </div>
+                                        @endif
+                                    </td>
                                     <td class="text-center">
                                         @if(auth()->user()?->hasRole(\App\Models\User::ROLE_SUPER_ADMIN) || auth()->user()?->hasRole(\App\Models\User::ROLE_FINANCE))
                                             <form action="{{ route('finance.payments.toggle-check', $pay->id) }}" method="POST" class="d-inline">
