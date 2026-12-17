@@ -174,6 +174,7 @@ Route::middleware('auth')->group(function () {
         Route::put('/ap/{supplierPo}/payments/{payment}', [FinanceController::class, 'updateHutangPayment'])->name('ap.payments.update');
         Route::delete('/ap/{supplierPo}/payments/{payment}', [FinanceController::class, 'destroyHutangPayment'])->name('ap.payments.destroy');
         Route::get('/ap/{supplierPo}/receipt', [FinanceController::class, 'printApReceipt'])->name('ap.receipt');
+        Route::post('/ap-payment-batch', [FinanceController::class, 'storeApBatchPayment'])->name('ap.payment.batch');
         Route::post('/payment-batch', [FinanceController::class, 'storeBatchPayment'])->name('payment.batch');
         Route::post('/payment/{invoice?}', [FinanceController::class, 'storePayment'])->name('payment.store');
         Route::post('/invoices/{invoice}/faktur-pajak', [FinanceController::class, 'updateFakturPajak'])->name('invoices.update-faktur');

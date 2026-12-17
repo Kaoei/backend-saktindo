@@ -1575,6 +1575,139 @@ class FinanceController extends Controller
     }
 
     /**
+     * Bayar Tagihan Hutang (AP / Supplier PO) Sekaligus untuk beberapa PO terpilih (Batch Payment)
+     */
+    public function storeApBatchPayment(Request $request): RedirectResponse
+    {
+        if (!$request->user()?->canConfirmPayment()) {
+            abort(403, 'Hanya tim Finance atau Admin yang berwenang mengonfirmasi pembayaran.');
+        }
+
+        if (!$request->has('payment_method') && $request->has('method')) {
+            $request->merge(['payment_method' => $request->input('method')]);
+        }
+
+        $rawMethod = strtolower(trim((string) $request->input('payment_method', '')));
+        if ($rawMethod === 'transfer') {
+            $request->merge(['payment_method' => 'transfer_bank']);
+        } elseif ($rawMethod === 'cheque') {
+            $request->merge(['payment_method' => 'giro']);
+        } elseif ($rawMethod !== '') {
+            $request->merge(['payment_method' => $rawMethod]);
+        }
+
+        $data = $request->validate([
+            'supplier_po_ids' => ['required', 'array', 'min:1'],
+            'supplier_po_ids.*' => ['required', 'distinct', 'exists:supplier_pos,id'],
+            'payment_date' => ['required', 'date'],
+            'payment_method' => ['required', 'in:transfer_bank,cash,qris,giro'],
+            'bank_name' => ['nullable', 'string', 'max:100'],
+            'bank_account_number' => ['nullable', 'string', 'max:100'],
+            'reference_number' => ['nullable', 'string', 'max:255'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ], [
+            'supplier_po_ids.required' => 'Pilih minimal 1 tagihan hutang supplier untuk dibayar.',
+            'supplier_po_ids.min' => 'Pilih minimal 1 tagihan hutang supplier untuk dibayar.',
+            'payment_method.required' => 'Pilih metode pembayaran terlebih dahulu.',
+            'payment_method.in' => 'Metode pembayaran tidak valid. Pilih Transfer Bank, Tunai / Kas, QRIS, atau Giro.',
+        ]);
+
+        try {
+            $summary = DB::transaction(function () use ($data) {
+                $pos = SupplierPO::query()
+                    ->whereIn('id', $data['supplier_po_ids'])
+                    ->lockForUpdate()
+                    ->get();
+
+                if ($pos->isEmpty()) {
+                    throw new \RuntimeException('Tidak ada tagihan hutang supplier yang valid.');
+                }
+
+                $settledCount = 0;
+                $totalSettled = '0.00';
+                $batchRef = trim((string) ($data['reference_number'] ?? ''));
+                $batchNotes = trim((string) ($data['notes'] ?? ''));
+
+                foreach ($pos as $po) {
+                    if ($po->status === 'cancelled') {
+                        throw new \RuntimeException("Tagihan {$po->po_number} berstatus dibatalkan.");
+                    }
+
+                    $totalAmount = number_format((float) $po->total_amount, 2, '.', '');
+                    $paidSoFar = number_format((float) ($po->paid_amount ?? 0), 2, '.', '');
+                    $outstanding = $po->outstanding_amount !== null
+                        ? number_format((float) $po->outstanding_amount, 2, '.', '')
+                        : bcsub($totalAmount, $paidSoFar, 2);
+
+                    if (bccomp($outstanding, '0.00', 2) <= 0 || $po->payment_status === 'paid') {
+                        continue;
+                    }
+
+                    $paymentNumber = SupplierPoPayment::generatePaymentNumber();
+                    $outstandingFloat = round((float) $outstanding, 2);
+
+                    $paymentData = [
+                        'supplier_po_id' => $po->id,
+                        'payment_number' => $paymentNumber,
+                        'payment_date' => $data['payment_date'],
+                        'amount' => $outstandingFloat,
+                        'payment_method' => $data['payment_method'],
+                        'bank_name' => $data['bank_name'] ?? null,
+                        'bank_account_number' => $data['bank_account_number'] ?? null,
+                        'reference_number' => $batchRef !== '' ? $batchRef : null,
+                        'notes' => $batchNotes !== '' ? $batchNotes : 'Pembayaran tagihan hutang sekaligus (batch)',
+                        'created_by' => auth()->id(),
+                    ];
+
+                    try {
+                        $apPayment = SupplierPoPayment::create($paymentData);
+                    } catch (\Illuminate\Database\QueryException $e) {
+                        if (str_contains($e->getMessage(), 'created_by') || (string) $e->getCode() === '1366' || str_contains($e->getMessage(), '1366')) {
+                            $paymentData['created_by'] = null;
+                            $apPayment = SupplierPoPayment::create($paymentData);
+                        } else {
+                            throw $e;
+                        }
+                    }
+
+                    $po->update([
+                        'paid_amount' => (float) $totalAmount,
+                        'outstanding_amount' => 0,
+                        'payment_status' => 'paid',
+                    ]);
+
+                    ActivityLogger::log('payment_batch', 'supplier_po', $po, [
+                        'payment_id' => $apPayment->id,
+                        'payment_number' => $paymentNumber,
+                        'amount' => $outstandingFloat,
+                        'payment_method' => $data['payment_method'],
+                        'bank_name' => $data['bank_name'] ?? null,
+                        'outstanding_amount' => 0,
+                        'payment_status' => 'paid',
+                    ]);
+
+                    $settledCount++;
+                    $totalSettled = bcadd($totalSettled, $outstanding, 2);
+                }
+
+                if ($settledCount === 0) {
+                    throw new \RuntimeException('Semua tagihan hutang yang dipilih sudah berstatus lunas.');
+                }
+
+                return [
+                    'count' => $settledCount,
+                    'total' => (float) $totalSettled,
+                ];
+            });
+
+            $fmtTotal = 'Rp ' . number_format($summary['total'], 0, ',', '.');
+            return back()->with('status', "Berhasil melunasi {$summary['count']} tagihan hutang sekaligus (Total: {$fmtTotal}).");
+        } catch (\Throwable $e) {
+            return back()->with('error', \App\Support\FriendlyError::message($e, 'Gagal memproses bayar tagihan sekaligus'));
+        }
+    }
+
+    /**
      * Input / Update Nomor Faktur Pajak langsung dari modul Finance Piutang (AR)
      */
     public function updateFakturPajak(Request $request, Invoice $invoice): RedirectResponse

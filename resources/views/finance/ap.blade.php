@@ -126,7 +126,12 @@
                     <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Hutang ke Supplier</h5>
                     <small class="text-muted">Total {{ number_format($purchases->total()) }} tagihan hutang ditemukan</small>
                 </div>
-                <div class="d-flex flex-wrap gap-2">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    @if(auth()->user()?->canConfirmPayment())
+                        <button type="button" id="btn-open-ap-batch-payment" class="btn btn-sm btn-danger text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#apBatchPaymentModal" data-toggle="modal" data-target="#apBatchPaymentModal" disabled>
+                            <i class="feather icon-check-square me-1"></i> Bayar Tagihan Sekaligus (<span id="selected-ap-count">0</span>)
+                        </button>
+                    @endif
                     <a href="{{ route('finance.report.print', ['type' => 'ap']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
                         <i class="feather icon-printer me-1"></i> Print Laporan Hutang
                     </a>
@@ -140,6 +145,11 @@
                     <table id="ap-table" class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
+                                <th class="text-center" style="width: 36px;">
+                                    @if(auth()->user()?->canConfirmPayment())
+                                        <input type="checkbox" id="select-all-ap-pos" class="form-check-input" title="Pilih semua tagihan belum lunas">
+                                    @endif
+                                </th>
                                 <th>Invoice Supplier</th>
                                 <th>Supplier</th>
                                 <th>Barang</th>
@@ -157,6 +167,7 @@
                                     $invNumber = $isPo ? ($purchase->reference_number ?: $purchase->po_number) : ($purchase->invoice_number ?: '-');
                                     $poNumber = $isPo ? $purchase->po_number : null;
                                     $supplierName = $purchase->supplier->name ?? 'N/A';
+                                    $canConfirm = (bool) auth()->user()?->canConfirmPayment();
                                     
                                     if ($isPo) {
                                         $items = $purchase->items ?? collect();
@@ -182,8 +193,23 @@
                                         $outstanding = $purchase->status === 'paid' ? 0 : $totalTagihan;
                                         $payStatus = $purchase->status === 'paid' ? 'paid' : 'unpaid';
                                     }
+                                    $canBatchPayAp = $isPo && $canConfirm && $payStatus !== 'paid' && $outstanding > 0;
                                 @endphp
                                 <tr>
+                                    <td class="text-center">
+                                        @if($canBatchPayAp)
+                                            <input type="checkbox"
+                                                   class="form-check-input ap-po-checkbox"
+                                                   value="{{ $purchase->id }}"
+                                                   data-number="{{ $invNumber }}"
+                                                   data-po="{{ $poNumber }}"
+                                                   data-supplier="{{ $supplierName }}"
+                                                   data-outstanding="{{ $outstanding }}"
+                                                   aria-label="Pilih {{ $invNumber }}">
+                                        @else
+                                            <span class="text-muted">-</span>
+                                        @endif
+                                    </td>
                                     <td>
                                         <span class="fw-semibold">{{ $invNumber }}</span>
                                         @if($poNumber && $poNumber !== $invNumber)
@@ -272,7 +298,7 @@
                                 </tr>
                             @empty
                                 <tr>
-                                    <td colspan="8" class="text-center py-5 text-muted">
+                                    <td colspan="9" class="text-center py-5 text-muted">
                                         <div class="fw-semibold mb-1">Tidak ada data hutang ditemukan.</div>
                                         @if($hasApFilter)
                                             <a href="{{ route('finance.ap') }}" class="btn btn-sm btn-outline-primary mt-2">Reset Filter</a>
@@ -463,6 +489,74 @@
         </div>
         @endif
 
+        @if(auth()->user()?->canConfirmPayment())
+        <!-- Batch AP Payment Modal (Bayar Tagihan Sekaligus) -->
+        <div class="modal fade" id="apBatchPaymentModal" tabindex="-1" aria-labelledby="apBatchPaymentModalLabel" aria-hidden="true">
+            <div class="modal-dialog modal-lg modal-dialog-scrollable">
+                <form id="apBatchPaymentForm" action="{{ route('finance.ap.payment.batch') }}" method="POST" class="modal-content">
+                    @csrf
+                    <div id="batch-ap-hidden-inputs"></div>
+                    <div class="modal-header bg-danger text-white">
+                        <h5 class="modal-title text-white fw-semibold" id="apBatchPaymentModalLabel">
+                            <i class="feather icon-check-square me-1"></i> Bayar Tagihan Hutang Sekaligus (<span id="ap-batch-modal-count">0</span> Tagihan)
+                        </h5>
+                        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" data-dismiss="modal" aria-label="Close"></button>
+                    </div>
+                    <div class="modal-body">
+                        <div class="alert alert-light border mb-3">
+                            <div class="fw-semibold text-dark mb-1">Daftar Tagihan Hutang yang Akan Dibayar:</div>
+                            <div id="ap-batch-modal-list" class="small text-secondary">Belum ada tagihan dipilih.</div>
+                            <div class="d-flex justify-content-between align-items-center mt-2 pt-2 border-top">
+                                <span class="fw-semibold">Total Pembayaran Gabungan:</span>
+                                <span class="fs-5 fw-bold text-danger" id="ap-batch-modal-total">Rp 0</span>
+                            </div>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-md-6">
+                                <label for="ap-batch-payment-date" class="form-label fw-semibold">Tanggal Pembayaran <span class="text-danger">*</span></label>
+                                <input type="date" id="ap-batch-payment-date" name="payment_date" class="form-control" value="{{ date('Y-m-d') }}" required>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="ap-batch-payment-method" class="form-label fw-semibold">Metode Pembayaran <span class="text-danger">*</span></label>
+                                <select name="payment_method" id="ap-batch-payment-method" class="form-select" required>
+                                    <option value="transfer_bank">Transfer Bank</option>
+                                    <option value="cash">Tunai / Kas</option>
+                                    <option value="qris">QRIS</option>
+                                    <option value="giro">Bilyet Giro / Cheque</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="ap-batch-bank-name" class="form-label fw-semibold">Bank / Rekening Pengirim</label>
+                                <select name="bank_name" id="ap-batch-bank-name" class="form-select">
+                                    <option value="">-- Pilih Rekening Bank --</option>
+                                    <option value="BCA SJB">BCA SJB</option>
+                                    <option value="Mandiri SJB">Mandiri SJB</option>
+                                    <option value="BCA JS">BCA JS</option>
+                                    <option value="Mandiri JS">Mandiri JS</option>
+                                </select>
+                            </div>
+                            <div class="col-md-6">
+                                <label for="ap-batch-reference-number" class="form-label fw-semibold">No. Bukti Transfer / Referensi / Giro</label>
+                                <input type="text" id="ap-batch-reference-number" name="reference_number" class="form-control" placeholder="Contoh: TRF-20261217-01 atau No. Giro">
+                            </div>
+                            <div class="col-12">
+                                <label for="ap-batch-notes" class="form-label fw-semibold">Catatan (Opsional)</label>
+                                <textarea id="ap-batch-notes" name="notes" class="form-control" rows="2" placeholder="Catatan pembayaran tagihan sekaligus..."></textarea>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="modal-footer">
+                        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" data-dismiss="modal">Batal</button>
+                        <button type="submit" id="btn-submit-ap-batch-payment" class="btn btn-danger fw-semibold">
+                            <i class="feather icon-check-circle me-1"></i> Proses Bayar Sekaligus
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+        @endif
+
     </div>
 </div>
 @endsection
@@ -470,6 +564,79 @@
 @push('scripts')
     <script>
         $(function () {
+            function showBsModal(id) {
+                const el = document.getElementById(id);
+                if (!el) return;
+                if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
+                    (bootstrap.Modal.getInstance(el) || new bootstrap.Modal(el)).show();
+                } else if (typeof $.fn.modal !== 'undefined') {
+                    $('#' + id).modal('show');
+                }
+            }
+
+            // Batch multi-select bayar tagihan hutang sekaligus (AP)
+            const selectedAp = new Map();
+            const fmtRpAp = (v) => 'Rp ' + Math.round(v || 0).toLocaleString('id-ID');
+
+            function refreshApBatchUI() {
+                const count = selectedAp.size;
+                $('#selected-ap-count').text(count);
+                $('#ap-batch-modal-count').text(count);
+                $('#btn-open-ap-batch-payment').prop('disabled', count === 0);
+
+                const $hidden = $('#batch-ap-hidden-inputs').empty();
+                let total = 0;
+                const rows = [];
+
+                selectedAp.forEach(function (item, id) {
+                    total += item.outstanding;
+                    $hidden.append($('<input>', { type: 'hidden', name: 'supplier_po_ids[]', value: id }));
+                    const labelNo = item.po && item.po !== item.number ? `${item.number} (${item.po})` : item.number;
+                    rows.push(
+                        '<div class="d-flex justify-content-between py-1 border-bottom">' +
+                        '<span><strong>' + $('<div>').text(labelNo).html() + '</strong> &mdash; ' + $('<div>').text(item.supplier).html() + '</span>' +
+                        '<span class="fw-semibold text-danger">' + fmtRpAp(item.outstanding) + '</span>' +
+                        '</div>'
+                    );
+                });
+
+                $('#ap-batch-modal-list').html(rows.length ? rows.join('') : 'Belum ada tagihan dipilih.');
+                $('#ap-batch-modal-total').text(fmtRpAp(total));
+            }
+
+            $(document).on('change', '.ap-po-checkbox', function () {
+                const $cb = $(this);
+                const id = String($cb.val());
+                if ($cb.is(':checked')) {
+                    selectedAp.set(id, {
+                        number: $cb.data('number') || id,
+                        po: $cb.data('po') || '',
+                        supplier: $cb.data('supplier') || '-',
+                        outstanding: parseFloat($cb.data('outstanding')) || 0,
+                    });
+                } else {
+                    selectedAp.delete(id);
+                }
+                const totalCbs = $('.ap-po-checkbox').length;
+                $('#select-all-ap-pos').prop('checked', totalCbs > 0 && $('.ap-po-checkbox:checked').length === totalCbs);
+                refreshApBatchUI();
+            });
+
+            $('#select-all-ap-pos').on('change', function () {
+                const checked = $(this).is(':checked');
+                $('.ap-po-checkbox').each(function () {
+                    $(this).prop('checked', checked).trigger('change');
+                });
+            });
+
+            $('#apBatchPaymentForm').on('submit', function () {
+                const $btn = $('#btn-submit-ap-batch-payment');
+                if ($btn.prop('disabled')) {
+                    return false;
+                }
+                $btn.prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Memproses...');
+            });
+
             $(document).on('click', '.btn-pay', function(e) {
                 e.preventDefault();
                 const id = $(this).data('id') || $(this).attr('data-id');
@@ -491,12 +658,7 @@
                 $('#ap-modal-rounding-type').val('none');
                 $('#ap-modal-rounding-amount').val(0);
 
-                // Show modal explicitly for compatibility across Bootstrap versions
-                if (typeof $.fn.modal !== 'undefined') {
-                    $('#paymentModal').modal('show');
-                } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
-                    new bootstrap.Modal(document.getElementById('paymentModal')).show();
-                }
+                showBsModal('paymentModal');
             });
 
             $('#formPaymentModal').on('submit', function() {
@@ -528,11 +690,7 @@
                 $('#edit-ap-notes').val($btn.data('notes') || '');
                 $('#edit-ap-items-link').attr('href', $btn.data('edit-items-url') || '#');
 
-                if (typeof $.fn.modal !== 'undefined') {
-                    $('#editApModal').modal('show');
-                } else if (typeof bootstrap !== 'undefined' && bootstrap.Modal) {
-                    new bootstrap.Modal(document.getElementById('editApModal')).show();
-                }
+                showBsModal('editApModal');
             });
 
             $('#formEditApModal').on('submit', function() {
