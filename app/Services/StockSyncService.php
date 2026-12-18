@@ -253,6 +253,211 @@ class StockSyncService
     }
 
     /**
+     * Resolve the latest StockMutation representing where an InBound is currently stored.
+     */
+    public static function resolveInboundPrimaryMutation(InBound $inbound): ?StockMutation
+    {
+        $rackChangeMut = StockMutation::where('reference_type', 'inbound_rack_change')
+            ->where('reference_id', $inbound->id)
+            ->where('supplier_product_id', $inbound->supplier_product_id)
+            ->where('qty_in', '>', 0)
+            ->orderByDesc('id')
+            ->first();
+
+        if ($rackChangeMut) {
+            return $rackChangeMut;
+        }
+
+        return StockMutation::where('reference_type', 'inbound')
+            ->where('reference_id', $inbound->id)
+            ->where('supplier_product_id', $inbound->supplier_product_id)
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * Resolve the current rack code where a stored/partial InBound is placed.
+     */
+    public static function resolveInboundCurrentRack(InBound $inbound): ?string
+    {
+        if (!in_array($inbound->status, ['stored', 'partial'], true)) {
+            return null;
+        }
+
+        $mut = self::resolveInboundPrimaryMutation($inbound);
+        if (!empty($mut?->rack_id)) {
+            return (string) $mut->rack_id;
+        }
+
+        if (!empty($mut?->gudang_product_id)) {
+            $gp = GudangProduct::find($mut->gudang_product_id);
+            if (!empty($gp?->rack_id)) {
+                return (string) $gp->rack_id;
+            }
+        }
+
+        $fallbackGp = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)
+            ->whereNotNull('rack_id')
+            ->orderByDesc('qty')
+            ->first();
+
+        return $fallbackGp?->rack_id ? (string) $fallbackGp->rack_id : null;
+    }
+
+    /**
+     * Move a stored/partial InBound's stock from its current rack to a new target rack
+     * while preserving 3-way parity between GudangProduct, StockMutation, and Product catalog.
+     */
+    public static function handleInboundRackChange(InBound $inbound, string $targetRackId, int $qty): bool
+    {
+        $targetRackId = trim($targetRackId);
+        if ($targetRackId === '' || !in_array($inbound->status, ['stored', 'partial'], true)) {
+            return false;
+        }
+
+        $inbound->loadMissing(['supplierProduct', 'supplierPo']);
+        $origMut = self::resolveInboundPrimaryMutation($inbound);
+
+        $oldGp = null;
+        if ($origMut?->gudang_product_id) {
+            $oldGp = GudangProduct::where('id', $origMut->gudang_product_id)->lockForUpdate()->first();
+        }
+        if (!$oldGp && $origMut?->rack_id) {
+            $oldGp = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)
+                ->where('rack_id', $origMut->rack_id)
+                ->lockForUpdate()
+                ->first();
+        }
+        if (!$oldGp) {
+            $oldGp = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)
+                ->orderByDesc('qty')
+                ->lockForUpdate()
+                ->first();
+        }
+
+        $currentRackId = $oldGp?->rack_id ?? $origMut?->rack_id;
+        if ($currentRackId === $targetRackId) {
+            return false;
+        }
+
+        $moveQty = ($inbound->status === 'partial' && (int) $inbound->qty_allocated > 0)
+            ? (int) $inbound->qty_allocated
+            : max(0, $qty);
+
+        if ($moveQty <= 0) {
+            return false;
+        }
+
+        $targetRack = Rak::where('rak_kode', $targetRackId)->first();
+        $targetGudangType = strtoupper($targetRack->gudang ?? ($oldGp?->gudang_type ?? 'JS'));
+        $resolvedUnitCost = (float) $inbound->hpp > 0
+            ? (float) $inbound->hpp
+            : (float) ($oldGp?->price ?? $inbound->supplierProduct?->last_purchase_price ?? 0);
+
+        $newGp = GudangProduct::where('supplier_product_id', $inbound->supplier_product_id)
+            ->where('rack_id', $targetRackId)
+            ->lockForUpdate()
+            ->first();
+
+        if ($oldGp) {
+            $oldGp->update([
+                'qty' => (int) $oldGp->qty - $moveQty,
+            ]);
+        }
+
+        if ($newGp) {
+            $newGp->update([
+                'qty' => (int) $newGp->qty + $moveQty,
+                'gudang_type' => $targetGudangType,
+                'price' => $resolvedUnitCost > 0 ? $resolvedUnitCost : (float) $newGp->price,
+                'status' => 'stored',
+            ]);
+        } else {
+            $sku = $inbound->supplierProduct?->sku ?? null;
+            $newGp = GudangProduct::create([
+                'id' => GudangProduct::generateId($sku),
+                'supplier_product_id' => $inbound->supplier_product_id,
+                'rack_id' => $targetRackId,
+                'gudang_type' => $targetGudangType,
+                'qty' => $moveQty,
+                'price' => $resolvedUnitCost,
+                'discount' => 0,
+                'status' => 'stored',
+            ]);
+        }
+
+        $resolvedRef = StockMutationService::resolveInboundReference($inbound);
+        $inboundMutsOnOldRack = $currentRackId
+            ? StockMutation::where('reference_id', $inbound->id)
+                ->where('supplier_product_id', $inbound->supplier_product_id)
+                ->whereIn('reference_type', ['inbound', 'inbound_adjustment'])
+                ->where('rack_id', $currentRackId)
+                ->get()
+            : collect();
+
+        $netOnOldRack = (int) $inboundMutsOnOldRack->sum(fn ($m) => (int) $m->qty_in - (int) $m->qty_out);
+
+        if ($origMut && $origMut->reference_type === 'inbound' && $inboundMutsOnOldRack->isNotEmpty() && $netOnOldRack === $moveQty) {
+            foreach ($inboundMutsOnOldRack as $mut) {
+                $mutUpdate = [
+                    'gudang_product_id' => $newGp->id,
+                    'rack_id' => $targetRackId,
+                    'gudang_type' => $targetGudangType,
+                ];
+                if ($mut->reference_type === 'inbound') {
+                    $mutUpdate['notes'] = 'Penerimaan Barang Masuk ke Rak ' . $targetRackId;
+                }
+                $mut->update($mutUpdate);
+            }
+            StockMutationService::recalculateBalances($inbound->supplier_product_id);
+        } else {
+            try {
+                if ($oldGp) {
+                    StockMutationService::recordMutation([
+                        'supplier_product_id' => $inbound->supplier_product_id,
+                        'gudang_product_id'   => $oldGp->id,
+                        'rack_id'             => $currentRackId,
+                        'gudang_type'         => $oldGp->gudang_type,
+                        'transaction_date'    => now(),
+                        'mutation_type'       => 'transfer',
+                        'reference_type'      => 'inbound_rack_change',
+                        'reference_id'        => $inbound->id,
+                        'reference_number'    => $resolvedRef,
+                        'qty_in'              => 0,
+                        'qty_out'             => $moveQty,
+                        'unit_cost'           => $resolvedUnitCost,
+                        'notes'               => "Pindah Rak Barang Masuk {$resolvedRef}: {$currentRackId} → {$targetRackId}",
+                    ]);
+                }
+
+                StockMutationService::recordMutation([
+                    'supplier_product_id' => $inbound->supplier_product_id,
+                    'gudang_product_id'   => $newGp->id,
+                    'rack_id'             => $targetRackId,
+                    'gudang_type'         => $targetGudangType,
+                    'transaction_date'    => now(),
+                    'mutation_type'       => 'transfer',
+                    'reference_type'      => 'inbound_rack_change',
+                    'reference_id'        => $inbound->id,
+                    'reference_number'    => $resolvedRef,
+                    'qty_in'              => $moveQty,
+                    'qty_out'             => 0,
+                    'unit_cost'           => $resolvedUnitCost,
+                    'notes'               => "Pindah Rak Barang Masuk {$resolvedRef}: {$currentRackId} → {$targetRackId}",
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('StockSyncService: Failed to record stock mutation in handleInboundRackChange: ' . $e->getMessage());
+            }
+        }
+
+        if ($inbound->supplierProduct) {
+            self::syncProductCatalog($inbound->supplierProduct);
+        }
+
+        return true;
+    }
+
+    /**
      * Adjust GudangProduct stock and Kartu Stok when an InBound record's quantity is changed.
      */
     public static function handleInboundQtyUpdate(InBound $inbound, int $oldQty, int $newQty): void
@@ -268,11 +473,8 @@ class StockSyncService
 
         $inbound->loadMissing(['supplierProduct', 'supplierPo']);
 
-        // Prefer the rack where this inbound was originally stored
-        $origMut = StockMutation::where('reference_type', 'inbound')
-            ->where('reference_id', $inbound->id)
-            ->orderByDesc('id')
-            ->first();
+        // Prefer the rack where this inbound is currently stored
+        $origMut = self::resolveInboundPrimaryMutation($inbound);
 
         $gudangProduct = null;
         if ($origMut?->gudang_product_id) {

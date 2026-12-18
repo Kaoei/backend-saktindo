@@ -45,7 +45,7 @@
                     </div>
                 @endif
 
-                <form method="POST" action="{{ route('inbound.update', $inbound->id) }}">
+                <form id="editInboundForm" method="POST" action="{{ route('inbound.update', $inbound->id) }}">
                     @csrf
                     @method('PUT')
 
@@ -63,7 +63,7 @@
                             <input type="date"
                                    name="received_date"
                                    class="form-control @error('received_date') is-invalid @enderror"
-                                   value="{{ old('received_date', $inbound->received_date) }}"
+                                   value="{{ old('received_date', $inbound->received_date ? \Carbon\Carbon::parse($inbound->received_date)->format('Y-m-d') : '') }}"
                                    required>
                             @error('received_date') <div class="invalid-feedback">{{ $message }}</div> @enderror
                         </div>
@@ -130,37 +130,76 @@
                     </div>
 
                     <div class="row">
-                        <div class="col-md-6 mb-3">
+                        <div class="col-md-4 mb-3">
                             <label class="form-label">Qty Diterima <span class="text-danger">*</span></label>
                             <input type="number"
                                    name="qty_received"
                                    class="form-control @error('qty_received') is-invalid @enderror"
                                    value="{{ old('qty_received', $inbound->qty_received) }}"
-                                   min="1"
+                                   min="0"
                                    required>
                             @error('qty_received') <div class="invalid-feedback">{{ $message }}</div> @enderror
                         </div>
 
-                        <div class="col-md-6 mb-3">
-                            <label class="form-label fw-semibold text-primary">
-                                <i class="feather icon-layers me-1"></i> Simpan Langsung ke Rak (Opsional)
+                        <div class="col-md-4 mb-3">
+                            <label class="form-label">HPP / Harga Beli Satuan (Rp)</label>
+                            <input type="number"
+                                   name="hpp"
+                                   step="0.01"
+                                   min="0"
+                                   class="form-control @error('hpp') is-invalid @enderror"
+                                   value="{{ old('hpp', $inbound->hpp) }}">
+                            @error('hpp') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                            <small class="text-muted">Harga pokok per unit dari supplier</small>
+                        </div>
+
+                        <div class="col-md-4 mb-3">
+                            @php
+                                $selectedRack = old('direct_rack_id', $currentRackId ?? '');
+                            @endphp
+                            <label class="form-label fw-semibold text-primary d-flex align-items-center justify-content-between gap-2">
+                                <span>
+                                    <i class="feather icon-layers me-1"></i>
+                                    {{ $inbound->status === 'stored' ? 'Rak Penyimpanan (Lokasi Stok)' : 'Simpan Langsung ke Rak (Opsional)' }}
+                                </span>
+                                @if(!empty($currentRackId))
+                                    <span class="badge bg-light text-dark border fw-normal">Saat ini: {{ $currentRackId }}</span>
+                                @endif
                             </label>
-                            <select name="direct_rack_id" class="form-select border-primary bg-white">
-                                <option value="">-- Pilih Rak Penyimpanan (Langsung Masuk Rak) --</option>
+                            <select name="direct_rack_id" class="form-select border-primary bg-white @error('direct_rack_id') is-invalid @enderror">
+                                <option value="">-- Pilih Rak Penyimpanan --</option>
                                 @if(isset($racks))
                                     @foreach($racks as $rack)
-                                        <option value="{{ $rack->rak_kode }}" {{ old('direct_rack_id') == $rack->rak_kode ? 'selected' : '' }}>
+                                        <option value="{{ $rack->rak_kode }}" {{ $selectedRack === $rack->rak_kode ? 'selected' : '' }}>
                                             {{ $rack->rak_kode }} - {{ $rack->location }} (Gudang {{ strtoupper($rack->gudang ?? 'JS') }})
                                         </option>
                                     @endforeach
                                 @endif
                             </select>
-                            <small class="text-muted">Pilih rak di sini jika ingin barang ini langsung tersimpan ke rak gudang saat diupdate.</small>
+                            @error('direct_rack_id') <div class="invalid-feedback">{{ $message }}</div> @enderror
+                            <small class="text-muted">
+                                @if($inbound->status === 'stored')
+                                    Mengubah rak akan otomatis memindahkan stok gudang & memperbarui Kartu Stok.
+                                @else
+                                    Pilih rak di sini jika ingin barang ini langsung tersimpan ke rak gudang saat diupdate.
+                                @endif
+                            </small>
+                        </div>
+                    </div>
+
+                    <div class="row">
+                        <div class="col-12 mb-3">
+                            <label class="form-label">Catatan (Opsional)</label>
+                            <textarea name="notes"
+                                      rows="2"
+                                      class="form-control @error('notes') is-invalid @enderror"
+                                      placeholder="Catatan penerimaan barang (opsional)">{{ old('notes', $inbound->notes) }}</textarea>
+                            @error('notes') <div class="invalid-feedback">{{ $message }}</div> @enderror
                         </div>
                     </div>
 
                     <div class="d-flex flex-wrap gap-2 mt-4">
-                        <button type="submit" class="btn btn-primary">
+                        <button type="submit" id="btnUpdateInbound" class="btn btn-primary">
                             Update Barang Masuk
                         </button>
 
@@ -184,3 +223,21 @@
 </div>
 
 @endsection
+
+@push('scripts')
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var form = document.getElementById('editInboundForm');
+    var submitBtn = document.getElementById('btnUpdateInbound');
+    if (form && submitBtn) {
+        form.addEventListener('submit', function () {
+            if (submitBtn.disabled) {
+                return false;
+            }
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...';
+        });
+    }
+});
+</script>
+@endpush

@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\GudangProduct;
 use App\Models\InBound;
+use App\Models\Product;
 use App\Models\Rak;
+use App\Models\StockMutation;
 use App\Models\Supplier;
 use App\Models\SupplierPO;
 use App\Models\SupplierPOItem;
@@ -215,5 +217,130 @@ class SupplierPoEditInboundSyncTest extends TestCase
         $this->assertSame('stored', $inbound->status);
         $this->assertSame(0, (int) GudangProduct::where('supplier_product_id', $data['product3000k']->id)->sum('qty'));
         $this->assertSame(10, (int) GudangProduct::where('supplier_product_id', $data['product6500k']->id)->where('rack_id', 'R-01')->sum('qty'));
+    }
+
+    public function test_editing_stored_inbound_rack_moves_stock_and_preserves_hpp_and_notes(): void
+    {
+        $data = $this->seedBaseData();
+
+        $rack2 = Rak::create([
+            'rak_kode' => 'R-02',
+            'location' => 'Lantai 2',
+            'gudang' => 'js',
+        ]);
+
+        $inbound = InBound::create([
+            'id' => InBound::generateId(),
+            'supplier_id' => $data['supplier']->id,
+            'supplier_product_id' => $data['product3000k']->id,
+            'qty_received' => 100,
+            'hpp' => 34249.88,
+            'supplier_po_id' => $data['po']->id,
+            'received_date' => '2026-12-18',
+            'status' => 'pending',
+            'notes' => 'Catatan penerimaan awal',
+        ]);
+        StockSyncService::storeInboundToRack($inbound, $data['rack']->rak_kode);
+
+        // Edit page pre-selects current rack R-01 and exposes HPP
+        $editPage = $this->actingAs($data['admin'])->get(route('inbound.edit', $inbound->id));
+        $editPage->assertOk();
+        $editPage->assertSee('Saat ini: R-01');
+        $editPage->assertSee('34249.88');
+
+        // Submit PUT changing rack to R-02 without sending hpp/notes
+        $response = $this->actingAs($data['admin'])->put(route('inbound.update', $inbound->id), [
+            'supplier_id' => $data['supplier']->id,
+            'supplier_product_id' => $data['product3000k']->id,
+            'qty_received' => 100,
+            'supplier_po_id' => $data['po']->id,
+            'received_date' => '2026-12-18',
+            'direct_rack_id' => $rack2->rak_kode,
+        ]);
+
+        $response->assertRedirect(route('inbound.index'));
+
+        $inbound->refresh();
+        $this->assertEquals(34249.88, (float) $inbound->hpp);
+        $this->assertSame('Catatan penerimaan awal', $inbound->notes);
+        $this->assertSame('R-02', StockSyncService::resolveInboundCurrentRack($inbound));
+
+        // 3-way stock parity: GudangProduct, StockMutation, and Product catalog
+        $this->assertSame(0, (int) GudangProduct::where('supplier_product_id', $data['product3000k']->id)->where('rack_id', 'R-01')->sum('qty'));
+        $this->assertSame(100, (int) GudangProduct::where('supplier_product_id', $data['product3000k']->id)->where('rack_id', 'R-02')->sum('qty'));
+
+        $latestMut = StockMutation::where('supplier_product_id', $data['product3000k']->id)
+            ->orderBy('transaction_date', 'desc')
+            ->orderBy('id', 'desc')
+            ->first();
+        $this->assertNotNull($latestMut);
+        $this->assertSame('R-02', $latestMut->rack_id);
+        $this->assertSame(100, (int) $latestMut->balance);
+        $this->assertSame(100, (int) $latestMut->rack_balance);
+
+        $catalogProduct = Product::where('sku', $data['product3000k']->sku)->first();
+        $this->assertNotNull($catalogProduct);
+        $this->assertSame(100, (int) $catalogProduct->qty);
+    }
+
+    public function test_editing_stored_inbound_rack_qty_date_and_hpp_simultaneously(): void
+    {
+        $data = $this->seedBaseData();
+
+        $rack2 = Rak::create([
+            'rak_kode' => 'R-02',
+            'location' => 'Lantai 2',
+            'gudang' => 'js',
+        ]);
+
+        $inbound = InBound::create([
+            'id' => InBound::generateId(),
+            'supplier_id' => $data['supplier']->id,
+            'supplier_product_id' => $data['product3000k']->id,
+            'qty_received' => 50,
+            'hpp' => 50000,
+            'supplier_po_id' => $data['po']->id,
+            'received_date' => '2026-12-12',
+            'status' => 'pending',
+        ]);
+        StockSyncService::storeInboundToRack($inbound, $data['rack']->rak_kode);
+
+        $response = $this->actingAs($data['admin'])->put(route('inbound.update', $inbound->id), [
+            'supplier_id' => $data['supplier']->id,
+            'supplier_product_id' => $data['product3000k']->id,
+            'qty_received' => 75,
+            'hpp' => 55000,
+            'supplier_po_id' => $data['po']->id,
+            'received_date' => '2026-12-15',
+            'direct_rack_id' => $rack2->rak_kode,
+            'notes' => 'Revisi rak dan qty',
+        ]);
+
+        $response->assertRedirect(route('inbound.index'));
+
+        $inbound->refresh();
+        $this->assertSame(75, (int) $inbound->qty_received);
+        $this->assertEquals(55000.0, (float) $inbound->hpp);
+        $this->assertSame('Revisi rak dan qty', $inbound->notes);
+        $this->assertSame('R-02', StockSyncService::resolveInboundCurrentRack($inbound));
+
+        // Old rack zeroed, new rack holds updated qty 75
+        $this->assertSame(0, (int) GudangProduct::where('supplier_product_id', $data['product3000k']->id)->where('rack_id', 'R-01')->sum('qty'));
+        $this->assertSame(75, (int) GudangProduct::where('supplier_product_id', $data['product3000k']->id)->where('rack_id', 'R-02')->sum('qty'));
+
+        $origInboundMut = StockMutation::where('reference_type', 'inbound')
+            ->where('reference_id', $inbound->id)
+            ->first();
+        $this->assertNotNull($origInboundMut);
+        $this->assertSame('R-02', $origInboundMut->rack_id);
+        $this->assertStringStartsWith('2026-12-15', (string) $origInboundMut->transaction_date);
+        $this->assertEquals(55000.0, (float) $origInboundMut->unit_cost);
+
+        $latestMut = StockMutation::where('supplier_product_id', $data['product3000k']->id)
+            ->orderBy('transaction_date', 'desc')
+            ->orderBy('id', 'desc')
+            ->first();
+        $this->assertSame(75, (int) $latestMut->balance);
+        $this->assertSame(75, (int) $latestMut->rack_balance);
     }
 }

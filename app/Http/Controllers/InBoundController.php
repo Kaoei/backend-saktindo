@@ -187,8 +187,9 @@ class InBoundController extends Controller
             ->get();
 
         $racks = Rak::orderBy('rak_kode')->get();
+        $currentRackId = StockSyncService::resolveInboundCurrentRack($inbound);
 
-        return view('inbound.edit', compact('inbound', 'suppliers', 'supplierProducts', 'supplierPos', 'racks'));
+        return view('inbound.edit', compact('inbound', 'suppliers', 'supplierProducts', 'supplierPos', 'racks', 'currentRackId'));
     }
 
     public function update(Request $request, InBound $inbound)
@@ -211,47 +212,105 @@ class InBoundController extends Controller
             'notes' => 'nullable|string',
         ]);
 
-        $oldProductId = (string) $inbound->supplier_product_id;
-        $newProductId = (string) $request->supplier_product_id;
-        $oldQty = (int) $inbound->qty_received;
-        $newQty = (int) $request->qty_received;
+        DB::transaction(function () use ($request, $inbound) {
+            $lockedInbound = InBound::where('id', $inbound->id)->lockForUpdate()->firstOrFail();
 
-        DB::transaction(function () use ($request, $inbound, $oldProductId, $newProductId, $oldQty, $newQty) {
-            $inbound->update([
+            $oldProductId = (string) $lockedInbound->supplier_product_id;
+            $newProductId = (string) $request->supplier_product_id;
+            $oldQty = (int) $lockedInbound->qty_received;
+            $newQty = (int) $request->qty_received;
+            $oldReceivedDate = $lockedInbound->received_date
+                ? \Carbon\Carbon::parse($lockedInbound->received_date)->toDateString()
+                : null;
+            $newReceivedDate = \Carbon\Carbon::parse($request->received_date)->toDateString();
+            $oldHpp = (float) $lockedInbound->hpp;
+            $newHpp = ($request->has('hpp') && $request->input('hpp') !== null && $request->input('hpp') !== '')
+                ? (float) $request->input('hpp')
+                : $oldHpp;
+
+            $updateData = [
                 'supplier_id' => $request->supplier_id,
                 'supplier_product_id' => $newProductId,
                 'qty_received' => $newQty,
-                'qty_damaged' => $request->qty_damaged ?? 0,
-                'qty_missing' => $request->qty_missing ?? 0,
-                'hpp' => $request->hpp ?: 0,
+                'qty_damaged' => ($request->has('qty_damaged') && $request->input('qty_damaged') !== null && $request->input('qty_damaged') !== '')
+                    ? (int) $request->input('qty_damaged')
+                    : (int) ($lockedInbound->qty_damaged ?? 0),
+                'qty_missing' => ($request->has('qty_missing') && $request->input('qty_missing') !== null && $request->input('qty_missing') !== '')
+                    ? (int) $request->input('qty_missing')
+                    : (int) ($lockedInbound->qty_missing ?? 0),
+                'hpp' => $newHpp,
                 'supplier_po_id' => $request->supplier_po_id,
                 'invoice_number' => $request->invoice_number,
                 'received_date' => $request->received_date,
-                'notes' => $request->notes,
-            ]);
+            ];
 
-            $inbound->unsetRelation('supplierPo');
-            \App\Models\StockMutation::where('reference_type', 'inbound')
-                ->where('reference_id', $inbound->id)
-                ->update([
-                    'reference_number' => \App\Services\StockMutationService::resolveInboundReference($inbound),
-                ]);
-
-            if ($oldProductId !== $newProductId && in_array($inbound->status, ['stored', 'partial'], true)) {
-                StockSyncService::handleInboundProductChange(
-                    $inbound,
-                    $oldProductId,
-                    $oldQty,
-                    $newProductId,
-                    $newQty,
-                    $request->direct_rack_id ?: null
-                );
-            } else {
-                StockSyncService::handleInboundQtyUpdate($inbound, $oldQty, $newQty);
+            if ($request->has('notes')) {
+                $updateData['notes'] = $request->notes;
             }
 
-            if (!empty($request->direct_rack_id) && $inbound->status !== 'stored') {
-                StockSyncService::storeInboundToRack($inbound, $request->direct_rack_id);
+            $lockedInbound->update($updateData);
+            $lockedInbound->unsetRelation('supplierPo');
+
+            $resolvedRef = \App\Services\StockMutationService::resolveInboundReference($lockedInbound);
+            $dateChanged = $oldReceivedDate !== $newReceivedDate;
+            $hppChanged = $newHpp > 0 && abs($newHpp - $oldHpp) > 0.0001;
+
+            if ($oldProductId === $newProductId) {
+                $existingInboundMuts = \App\Models\StockMutation::where('reference_type', 'inbound')
+                    ->where('reference_id', $lockedInbound->id)
+                    ->get();
+
+                foreach ($existingInboundMuts as $mut) {
+                    $mutUpdate = ['reference_number' => $resolvedRef];
+                    if ($dateChanged) {
+                        $origTime = $mut->transaction_date
+                            ? \Carbon\Carbon::parse($mut->transaction_date)->format('H:i:s')
+                            : '00:00:00';
+                        $mutUpdate['transaction_date'] = $newReceivedDate . ' ' . $origTime;
+                    }
+                    if ($hppChanged) {
+                        $mutQty = max((int) $mut->qty_in, (int) $mut->qty_out);
+                        $mutUpdate['unit_cost'] = $newHpp;
+                        $mutUpdate['total_cost'] = $mutQty * $newHpp;
+                        $mutUpdate['balance_value'] = (int) $mut->balance * $newHpp;
+                    }
+                    $mut->update($mutUpdate);
+                }
+
+                if ($hppChanged) {
+                    $primaryMut = StockSyncService::resolveInboundPrimaryMutation($lockedInbound);
+                    if ($primaryMut?->gudang_product_id) {
+                        \App\Models\GudangProduct::where('id', $primaryMut->gudang_product_id)
+                            ->update(['price' => $newHpp]);
+                    }
+                }
+
+                if ($request->filled('direct_rack_id') && in_array($lockedInbound->status, ['stored', 'partial'], true)) {
+                    StockSyncService::handleInboundRackChange($lockedInbound, (string) $request->direct_rack_id, $oldQty);
+                }
+
+                StockSyncService::handleInboundQtyUpdate($lockedInbound, $oldQty, $newQty);
+
+                if ($request->filled('direct_rack_id') && $lockedInbound->status === 'pending') {
+                    StockSyncService::storeInboundToRack($lockedInbound, (string) $request->direct_rack_id);
+                }
+
+                if ($dateChanged || $hppChanged) {
+                    \App\Services\StockMutationService::recalculateBalances($newProductId);
+                }
+            } else {
+                if (in_array($lockedInbound->status, ['stored', 'partial'], true)) {
+                    StockSyncService::handleInboundProductChange(
+                        $lockedInbound,
+                        $oldProductId,
+                        $oldQty,
+                        $newProductId,
+                        $newQty,
+                        $request->direct_rack_id ?: null
+                    );
+                } elseif ($request->filled('direct_rack_id') && $lockedInbound->status === 'pending') {
+                    StockSyncService::storeInboundToRack($lockedInbound, (string) $request->direct_rack_id);
+                }
             }
         });
 
