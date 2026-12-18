@@ -47,6 +47,7 @@ class SalesOrder extends Model
         'subtotal',
         'discount_amount',
         'tax_amount',
+        'is_tax_inclusive',
         'grand_total',
     ];
 
@@ -55,6 +56,7 @@ class SalesOrder extends Model
         'order_date' => 'date',
         'pre_order_eta' => 'date',
         'is_pre_order' => 'boolean',
+        'is_tax_inclusive' => 'boolean',
         'transferred_at' => 'datetime',
         'dp_amount' => 'decimal:2',
         'dp_paid' => 'decimal:2',

@@ -93,18 +93,25 @@
 
 @section('content')
 @php
+    $isOrderTaxInclusive = (bool) ($order->exists && ($order->is_tax_inclusive ?? false));
     $items = old('items', $order->exists ? $order->items->map(fn ($item) => [
         'product_code' => $item->product_code,
         'product_name' => $item->product_name,
         'rack_id' => $item->rack_id,
         'unit' => $item->unit,
         'quantity' => $item->quantity,
-        'unit_price' => $item->unit_price,
+        'unit_price' => ($isOrderTaxInclusive && $item->inclusive_unit_price !== null) ? $item->inclusive_unit_price : $item->unit_price,
         'discount_1' => $item->discount_1 ?? 0,
         'discount_2' => $item->discount_2 ?? 0,
         'discount_3' => $item->discount_3 ?? 0,
         'discount_4' => $item->discount_4 ?? 0,
     ])->toArray() : [['product_code' => '', 'product_name' => '', 'rack_id' => '', 'unit' => 'pcs', 'quantity' => 1, 'unit_price' => 0, 'discount_1' => 0, 'discount_2' => 0, 'discount_3' => 0, 'discount_4' => 0]]);
+    $formDiscountValue = old(
+        'discount_amount',
+        ($isOrderTaxInclusive && (float) ($order->discount_amount ?? 0) > 0)
+            ? round((float) $order->discount_amount * 1.11, 2)
+            : (float) ($order->discount_amount ?? 0)
+    );
 @endphp
 
 <div class="row">
@@ -526,7 +533,7 @@
                             <div class="card-body py-3">
                                 <h6 class="fw-bold mb-3">Ringkasan Pesanan</h6>
                                 <div class="d-flex justify-content-between mb-2">
-                                    <span class="text-muted">Sub Total</span>
+                                    <span id="summary-subtotal-label" class="text-muted">Sub Total</span>
                                     <span id="summary-subtotal" class="fw-semibold">Rp 0</span>
                                 </div>
 
@@ -538,18 +545,30 @@
                                     </div>
                                     <div class="input-group input-group-sm">
                                         <span class="input-group-text bg-white">Rp</span>
-                                        <input type="number" step="any" min="0" name="discount_amount" id="order_discount" class="form-control text-end" value="{{ old('discount_amount', (float)($order->discount_amount ?? 0)) }}" placeholder="0">
+                                        <input type="number" step="any" min="0" name="discount_amount" id="order_discount" class="form-control text-end" value="{{ $formDiscountValue }}" placeholder="0">
                                     </div>
                                 </div>
 
                                 {{-- PPN 11% --}}
-                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
                                     <div class="form-check mb-0">
                                         <input type="hidden" name="apply_ppn" value="0">
                                         <input class="form-check-input" type="checkbox" id="ppn_toggle" name="apply_ppn" value="1" {{ old('apply_ppn', $order->tax_amount > 0 ? '1' : '') == '1' ? 'checked' : '' }}>
                                         <label class="form-check-label text-muted" for="ppn_toggle">PPn (11%)</label>
                                     </div>
                                     <span id="summary-ppn" class="text-muted">Rp 0</span>
+                                </div>
+
+                                {{-- Mode Harga Sudah Termasuk PPN (Include PPN 11%) --}}
+                                <div id="tax_inclusive_wrapper" class="ps-4 mb-2" style="display: none;">
+                                    <div class="form-check mb-0">
+                                        <input type="hidden" name="is_tax_inclusive" value="0">
+                                        <input class="form-check-input" type="checkbox" id="tax_inclusive_toggle" name="is_tax_inclusive" value="1" {{ old('is_tax_inclusive', $isOrderTaxInclusive ? '1' : '0') == '1' ? 'checked' : '' }}>
+                                        <label class="form-check-label small fw-semibold text-primary" for="tax_inclusive_toggle">Harga Sudah Termasuk PPN (Include PPN)</label>
+                                    </div>
+                                    <div class="text-muted" style="font-size: 11px; line-height: 1.35;">
+                                        Input harga bulat (mis. 40.000) — DPP &amp; PPN 11% dihitung otomatis agar Total &amp; hasil print tetap pas.
+                                    </div>
                                 </div>
 
                                 {{-- Uang Muka (DP) Manual --}}
@@ -684,6 +703,19 @@
             });
         }
 
+        function round2(value) {
+            return Math.round((Number(value) || 0) * 100) / 100;
+        }
+
+        function formatCurrencyExact(value) {
+            const rounded = round2(value);
+            const hasDecimals = Math.abs(rounded - Math.round(rounded)) > 0.0001;
+            return 'Rp ' + new Intl.NumberFormat('id-ID', {
+                minimumFractionDigits: hasDecimals ? 2 : 0,
+                maximumFractionDigits: hasDecimals ? 2 : 0,
+            }).format(rounded);
+        }
+
         function calculateRowTotal($row) {
             const qty = parseFloat($row.find('.qty-input').val()) || 0;
             const price = parseFloat($row.find('.price-input').val()) || 0;
@@ -694,7 +726,7 @@
             const d4 = parseFloat($row.find('.disc4-input').val()) || 0;
 
             const netUnitPrice = price * (1 - d1 / 100) * (1 - d2 / 100) * (1 - d3 / 100) * (1 - d4 / 100);
-            const lineTotal = qty * netUnitPrice;
+            const lineTotal = round2(qty * netUnitPrice);
 
             $row.find('.total-display').val(formatNumber(lineTotal));
             calculateSummary();
@@ -703,30 +735,69 @@
         const dpPaid = {{ (float)($order->dp_paid ?? 0) }};
 
         function calculateSummary() {
-            let subtotal = 0;
-            $('#items-table tbody .item-row').each(function() {
-                const val = $(this).find('.total-display').val() || '0';
-                subtotal += parseFloat(val.replace(/\./g, '').replace(',', '.')) || 0;
-            });
-
-            const discount = parseFloat($('#order_discount').val()) || 0;
-            const taxableBase = Math.max(0, subtotal - discount);
-
             const applyPpn = $('#ppn_toggle').is(':checked');
-            const ppn = applyPpn ? taxableBase * 0.11 : 0;
-            const total = Math.max(0, taxableBase + ppn);
+            const isTaxInclusive = applyPpn && $('#tax_inclusive_toggle').is(':checked');
+            const discount = round2(parseFloat($('#order_discount').val()) || 0);
 
-            const dpInput = parseFloat($('#order_dp').val()) || 0;
+            let subtotalDisplay = 0;
+            let ppn = 0;
+            let total = 0;
+
+            if (isTaxInclusive) {
+                let inclusiveSubtotal = 0;
+                let subtotalDpp = 0;
+
+                $('#items-table tbody .item-row').each(function() {
+                    const $row = $(this);
+                    const qty = parseFloat($row.find('.qty-input').val()) || 0;
+                    const incPrice = round2(parseFloat($row.find('.price-input').val()) || 0);
+                    const d1 = parseFloat($row.find('.disc1-input').val()) || 0;
+                    const d2 = parseFloat($row.find('.disc2-input').val()) || 0;
+                    const d3 = parseFloat($row.find('.disc3-input').val()) || 0;
+                    const d4 = parseFloat($row.find('.disc4-input').val()) || 0;
+                    const mult = (1 - d1 / 100) * (1 - d2 / 100) * (1 - d3 / 100) * (1 - d4 / 100);
+
+                    inclusiveSubtotal += round2(qty * incPrice * mult);
+                    const dppPrice = round2(incPrice / 1.11);
+                    subtotalDpp += round2(qty * dppPrice * mult);
+                });
+
+                inclusiveSubtotal = round2(inclusiveSubtotal);
+                subtotalDpp = round2(subtotalDpp);
+                total = round2(Math.max(0, inclusiveSubtotal - discount));
+                const discountDpp = discount > 0 ? round2(discount / 1.11) : 0;
+                let taxableBase = round2(Math.max(0, subtotalDpp - discountDpp));
+                if (taxableBase > total) {
+                    taxableBase = total;
+                    subtotalDpp = round2(taxableBase + discountDpp);
+                }
+                ppn = round2(Math.max(0, total - taxableBase));
+                subtotalDisplay = subtotalDpp;
+                $('#summary-subtotal-label').text('Sub Total (DPP)');
+            } else {
+                let subtotal = 0;
+                $('#items-table tbody .item-row').each(function() {
+                    const val = $(this).find('.total-display').val() || '0';
+                    subtotal += parseFloat(val.replace(/\./g, '').replace(',', '.')) || 0;
+                });
+                subtotal = round2(subtotal);
+                const taxableBase = round2(Math.max(0, subtotal - discount));
+                ppn = applyPpn ? round2(taxableBase * 0.11) : 0;
+                total = round2(Math.max(0, taxableBase + ppn));
+                subtotalDisplay = subtotal;
+                $('#summary-subtotal-label').text('Sub Total');
+            }
+
+            const dpInput = round2(parseFloat($('#order_dp').val()) || 0);
             const dp = dpInput > 0 ? dpInput : dpPaid;
-            const sisa = Math.max(0, total - dp);
+            const sisa = round2(Math.max(0, total - dp));
 
-            const fmt = (v) => 'Rp ' + new Intl.NumberFormat('id-ID').format(Math.round(v));
-            $('#summary-subtotal').text(fmt(subtotal));
-            $('#summary-discount-display').text('- ' + fmt(discount));
-            $('#summary-ppn').text(applyPpn ? fmt(ppn) : 'Rp 0');
-            $('#summary-dp').text(fmt(dp));
-            $('#summary-total').text(fmt(total));
-            $('#summary-sisa').text(fmt(sisa));
+            $('#summary-subtotal').text(formatCurrencyExact(subtotalDisplay));
+            $('#summary-discount-display').text('- ' + formatCurrencyExact(discount));
+            $('#summary-ppn').text(applyPpn ? formatCurrencyExact(ppn) : 'Rp 0');
+            $('#summary-dp').text(formatCurrencyExact(dp));
+            $('#summary-total').text(formatCurrencyExact(total));
+            $('#summary-sisa').text(formatCurrencyExact(sisa));
         }
 
         $('#order_discount, #order_dp').on('input change', calculateSummary);
@@ -1086,10 +1157,23 @@
             }
         });
 
+        function syncTaxInclusiveUI() {
+            const isPpnChecked = $('#ppn_toggle').is(':checked');
+            $('#tax_inclusive_wrapper').toggle(isPpnChecked);
+            if (!isPpnChecked) {
+                $('#tax_inclusive_toggle').prop('checked', false);
+            }
+            calculateSummary();
+        }
+
         $('#ppn_toggle').on('change', function() {
             if ($('#sales_type_select').val() === 'nearby_store') {
                 $('#nearby_tax_mode_select').val($(this).is(':checked') ? 'pajak' : 'non_pajak');
             }
+            syncTaxInclusiveUI();
+        });
+
+        $('#tax_inclusive_toggle').on('change', function() {
             calculateSummary();
         });
 
@@ -1099,18 +1183,17 @@
             if (isNearby) {
                 const mode = $('#nearby_tax_mode_select').val();
                 $('#ppn_toggle').prop('checked', mode === 'pajak');
-                calculateSummary();
             }
             const stVal = ($('#sales_type_select').val() || '').toLowerCase();
             const showFaktur = stVal.includes('sjb') || (isNearby && $('#nearby_tax_mode_select').val() === 'pajak') || $('#ppn_toggle').is(':checked') || ($('#faktur_number_input').val() || '').trim() !== '';
             $('#faktur_number_wrapper').toggle(showFaktur);
+            syncTaxInclusiveUI();
         }
 
         $('#sales_type_select').on('change', syncNearbyTaxUI);
         $('#ppn_toggle').on('change', syncNearbyTaxUI);
         $('#nearby_tax_mode_select').on('change', function() {
             $('#ppn_toggle').prop('checked', $(this).val() === 'pajak');
-            calculateSummary();
             syncNearbyTaxUI();
         });
         syncNearbyTaxUI();

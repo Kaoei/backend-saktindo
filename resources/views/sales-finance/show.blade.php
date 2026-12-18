@@ -231,7 +231,7 @@
                             @if((float)($order->discount_amount ?? 0) > 0)
                                 <tr><th colspan="8" class="text-end text-danger">Diskon Tambahan</th><th class="text-end text-danger">- {{ $fmtRp($order->discount_amount) }}</th></tr>
                             @endif
-                            <tr><th colspan="8" class="text-end">Pajak (PPN)</th><th class="text-end">{{ $fmtRp($order->tax_amount) }}</th></tr>
+                            <tr><th colspan="8" class="text-end">Pajak (PPN)@if($order->is_tax_inclusive) <span class="badge bg-light text-primary border ms-1 fw-normal">Include PPN 11%</span>@endif</th><th class="text-end">{{ $fmtRp($order->tax_amount) }}</th></tr>
                             <tr><th colspan="8" class="text-end fw-bold fs-6">Grand Total</th><th class="text-end fw-bold text-primary fs-6">{{ $fmtRp($order->grand_total) }}</th></tr>
                             @if((float)($order->dp_amount ?? 0) > 0 || (float)($order->dp_paid ?? 0) > 0)
                                 @php $dpVal = (float)($order->dp_amount ?: $order->dp_paid); @endphp

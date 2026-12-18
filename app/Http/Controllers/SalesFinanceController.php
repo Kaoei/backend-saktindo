@@ -1453,15 +1453,20 @@ class SalesFinanceController extends Controller
                         default => $requestedTaxType,
                     };
 
-                    $taxAmount =
-                        $resolvedTaxType === 'sjb_pajak'
-                            ? round((float) $salesOrder->subtotal * 0.11, 2)
-                            : 0.0;
+                    if ($resolvedTaxType === 'sjb_pajak' && (bool) ($salesOrder->is_tax_inclusive ?? false) && (float) ($salesOrder->tax_amount ?? 0) > 0) {
+                        $taxAmount = round((float) $salesOrder->tax_amount, 2);
+                        $grandTotal = round((float) $salesOrder->grand_total, 2);
+                    } else {
+                        $taxAmount =
+                            $resolvedTaxType === 'sjb_pajak'
+                                ? round((float) $salesOrder->subtotal * 0.11, 2)
+                                : 0.0;
 
-                    $grandTotal = round(
-                        (float) $salesOrder->subtotal + $taxAmount,
-                        2
-                    );
+                        $grandTotal = round(
+                            (float) $salesOrder->subtotal + $taxAmount,
+                            2
+                        );
+                    }
 
                     $manualFaktur = trim((string) ($data['faktur_number'] ?? $salesOrder->faktur_number ?? ''));
                     $resolvedFaktur = $resolvedTaxType === 'sjb_pajak'
@@ -4060,6 +4065,11 @@ private function findActiveMergedInvoice(
                     'nullable',
                 ],
 
+            'is_tax_inclusive' =>
+                [
+                    'nullable',
+                ],
+
             'nearby_tax_mode' =>
                 [
                     'nullable',
@@ -4186,6 +4196,9 @@ private function findActiveMergedInvoice(
         $data['apply_ppn'] =
             $request->boolean('apply_ppn') || ($request->input('apply_ppn') == '1');
 
+        $data['is_tax_inclusive'] =
+            $request->boolean('is_tax_inclusive') || ($request->input('is_tax_inclusive') == '1');
+
         $data['pre_order_notes'] =
             $request->input(
                 'pre_order_notes'
@@ -4216,102 +4229,99 @@ private function findActiveMergedInvoice(
         array $data,
         array $items
     ): array {
-
-        $subtotal =
-            collect($items)
-                ->sum(
-                    function ($item) {
-
-                        $qty =
-                            (float) (
-                                $item['quantity']
-                                ?? 0
-                            );
-
-                        $price =
-                            (float) (
-                                $item['unit_price']
-                                ?? 0
-                            );
-
-                        $net =
-                            $price
-                            * (
-                                1 -
-                                (
-                                    (float) (
-                                        $item[
-                                            'discount_1'
-                                        ] ?? 0
-                                    ) / 100
-                                )
-                            )
-                            * (
-                                1 -
-                                (
-                                    (float) (
-                                        $item[
-                                            'discount_2'
-                                        ] ?? 0
-                                    ) / 100
-                                )
-                            )
-                            * (
-                                1 -
-                                (
-                                    (float) (
-                                        $item[
-                                            'discount_3'
-                                        ] ?? 0
-                                    ) / 100
-                                )
-                            )
-                            * (
-                                1 -
-                                (
-                                    (float) (
-                                        $item[
-                                            'discount_4'
-                                        ] ?? 0
-                                    ) / 100
-                                )
-                            );
-
-                        return $qty * $net;
-                    }
-                );
-
-        $discountAmount = (float) ($data['discount_amount'] ?? 0);
-        $taxableBase = max(0, $subtotal - $discountAmount);
-
         if (($data['sales_type'] ?? null) === 'nearby_store' && !empty($data['nearby_tax_mode'])) {
             $data['apply_ppn'] = $data['nearby_tax_mode'] === 'pajak' ? '1' : '0';
         }
         unset($data['nearby_tax_mode']);
 
-        $taxAmount = 0;
-        if (!empty($data['apply_ppn'])) {
-            $taxAmount = round($taxableBase * 0.11, 2);
-        } elseif (!empty($data['tax_amount'])) {
-            $taxAmount = (float) $data['tax_amount'];
+        $applyPpn = !empty($data['apply_ppn']);
+        $isTaxInclusive = $applyPpn && !empty($data['is_tax_inclusive']);
+        $discountInput = round((float) ($data['discount_amount'] ?? 0), 2);
+
+        if ($isTaxInclusive) {
+            $inclusiveSubtotal = 0.0;
+            $subtotalDpp = 0.0;
+
+            foreach ($items as $item) {
+                $qty = (float) ($item['quantity'] ?? 0);
+                $incPrice = round((float) ($item['unit_price'] ?? 0), 2);
+                $discMultiplier =
+                    (1 - ((float) ($item['discount_1'] ?? 0) / 100))
+                    * (1 - ((float) ($item['discount_2'] ?? 0) / 100))
+                    * (1 - ((float) ($item['discount_3'] ?? 0) / 100))
+                    * (1 - ((float) ($item['discount_4'] ?? 0) / 100));
+
+                $inclusiveSubtotal += round($qty * $incPrice * $discMultiplier, 2);
+
+                $dppPrice = round($incPrice / 1.11, 2);
+                $subtotalDpp += round($qty * $dppPrice * $discMultiplier, 2);
+            }
+
+            $inclusiveSubtotal = round($inclusiveSubtotal, 2);
+            $subtotalDpp = round($subtotalDpp, 2);
+            $grandTotal = round(max(0, $inclusiveSubtotal - $discountInput), 2);
+            $discountDpp = $discountInput > 0 ? round($discountInput / 1.11, 2) : 0.0;
+            $taxableBase = round(max(0, $subtotalDpp - $discountDpp), 2);
+
+            if ($taxableBase > $grandTotal) {
+                $taxableBase = $grandTotal;
+                $subtotalDpp = round($taxableBase + $discountDpp, 2);
+            }
+
+            $taxAmount = round(max(0, $grandTotal - $taxableBase), 2);
+
+            return array_merge(
+                $data,
+                [
+                    'is_tax_inclusive' => true,
+                    'subtotal' => $subtotalDpp,
+                    'discount_amount' => $discountDpp,
+                    'tax_amount' => $taxAmount,
+                    'grand_total' => $grandTotal,
+                ]
+            );
         }
 
-        $grandTotal = max(0, $taxableBase + $taxAmount);
+        $subtotal = round(
+            (float) collect($items)
+                ->sum(
+                    function ($item) {
+                        $qty = (float) ($item['quantity'] ?? 0);
+                        $price = (float) ($item['unit_price'] ?? 0);
+
+                        $net =
+                            $price
+                            * (1 - ((float) ($item['discount_1'] ?? 0) / 100))
+                            * (1 - ((float) ($item['discount_2'] ?? 0) / 100))
+                            * (1 - ((float) ($item['discount_3'] ?? 0) / 100))
+                            * (1 - ((float) ($item['discount_4'] ?? 0) / 100));
+
+                        return round($qty * $net, 2);
+                    }
+                ),
+            2
+        );
+
+        $discountAmount = $discountInput;
+        $taxableBase = round(max(0, $subtotal - $discountAmount), 2);
+
+        $taxAmount = 0.0;
+        if ($applyPpn) {
+            $taxAmount = round($taxableBase * 0.11, 2);
+        } elseif (!empty($data['tax_amount'])) {
+            $taxAmount = round((float) $data['tax_amount'], 2);
+        }
+
+        $grandTotal = round(max(0, $taxableBase + $taxAmount), 2);
 
         return array_merge(
             $data,
             [
-                'subtotal' =>
-                    $subtotal,
-
-                'discount_amount' =>
-                    $discountAmount,
-
-                'tax_amount' =>
-                    $taxAmount,
-
-                'grand_total' =>
-                    $grandTotal,
+                'is_tax_inclusive' => false,
+                'subtotal' => $subtotal,
+                'discount_amount' => $discountAmount,
+                'tax_amount' => $taxAmount,
+                'grand_total' => $grandTotal,
             ]
         );
     }
@@ -4341,6 +4351,8 @@ private function findActiveMergedInvoice(
                 ->get()
                 ->keyBy('id');
 
+        $isTaxInclusive = (bool) ($order->is_tax_inclusive ?? false);
+
         foreach (
             $items
             as $item
@@ -4354,8 +4366,11 @@ private function findActiveMergedInvoice(
             $quantity =
                 (float) $item['quantity'];
 
-            $unitPrice =
-                (float) $item['unit_price'];
+            $rawInputPrice =
+                round((float) $item['unit_price'], 2);
+
+            $inclusiveUnitPrice = $isTaxInclusive ? $rawInputPrice : null;
+            $unitPrice = $isTaxInclusive ? round($rawInputPrice / 1.11, 2) : $rawInputPrice;
 
             $d1 =
                 (float) (
@@ -4407,6 +4422,9 @@ private function findActiveMergedInvoice(
 
                 'unit_price' =>
                     $unitPrice,
+
+                'inclusive_unit_price' =>
+                    $inclusiveUnitPrice,
 
                 'discount_1' =>
                     $d1,
