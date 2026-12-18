@@ -278,9 +278,9 @@ class SupplierPoEditInboundSyncTest extends TestCase
         $this->assertSame(100, (int) $latestMut->balance);
         $this->assertSame(100, (int) $latestMut->rack_balance);
 
-        $catalogProduct = Product::where('sku', $data['product3000k']->sku)->first();
+        $catalogProduct = Product::where('seller_sku', $data['product3000k']->sku)->first();
         $this->assertNotNull($catalogProduct);
-        $this->assertSame(100, (int) $catalogProduct->qty);
+        $this->assertSame(100, (int) $catalogProduct->quantity);
     }
 
     public function test_editing_stored_inbound_rack_qty_date_and_hpp_simultaneously(): void
