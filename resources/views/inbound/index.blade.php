@@ -255,11 +255,13 @@
                                         @endif
                                     </td>
                                     <td class="text-center">
-                                        <form action="{{ route('inbound.toggle-check', $inbound->id) }}" method="POST" class="d-inline">
+                                        <form action="{{ route('inbound.toggle-check', $inbound->id) }}" method="POST" class="d-inline form-toggle-check-inbound">
                                             @csrf
                                             @method('PATCH')
                                             <button type="submit"
-                                                    class="btn btn-sm {{ $inbound->is_checked ? 'btn-success' : 'btn-outline-secondary' }} py-0 px-2"
+                                                    class="btn btn-sm {{ $inbound->is_checked ? 'btn-success' : 'btn-outline-secondary' }} py-0 px-2 btn-toggle-check-inbound"
+                                                    aria-pressed="{{ $inbound->is_checked ? 'true' : 'false' }}"
+                                                    aria-label="{{ $inbound->is_checked ? 'Batalkan status diperiksa' : 'Tandai sudah diperiksa' }}"
                                                     title="{{ $inbound->is_checked ? 'Sudah diperiksa oleh ' . ($inbound->checked_by ?: '-') . ($inbound->checked_at ? ' (' . $inbound->checked_at->format('d/m/Y H:i') . ')' : '') . ' — klik untuk batalkan' : 'Tandai sudah diperiksa' }}">
                                                 @if($inbound->is_checked)
                                                     <i class="feather icon-check"></i>
@@ -268,9 +270,7 @@
                                                 @endif
                                             </button>
                                         </form>
-                                        @if($inbound->is_checked && $inbound->checked_by)
-                                            <div class="text-muted mt-1" style="font-size: 10px;">{{ $inbound->checked_by }}</div>
-                                        @endif
+                                        <div class="checked-by-meta text-muted mt-1 {{ ($inbound->is_checked && $inbound->checked_by) ? '' : 'd-none' }}" style="font-size: 10px;">{{ ($inbound->is_checked && $inbound->checked_by) ? $inbound->checked_by : '' }}</div>
                                     </td>
                                     <td class="text-end">
                                         <a href="{{ route('inbound.pdf', $inbound->id) }}"
@@ -478,6 +478,95 @@ $(function () {
 
     $('#deleteForm').on('submit', function () {
         $('#btnConfirmDelete').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span> Menghapus...');
+    });
+
+    // AJAX toggle status "Diperiksa" tanpa reload halaman (posisi scroll, halaman DataTables & filter tetap terjaga)
+    function showInboundCheckError(message) {
+        let toastEl = document.getElementById('inbound-check-toast');
+        if (!toastEl) {
+            toastEl = document.createElement('div');
+            toastEl.id = 'inbound-check-toast';
+            toastEl.className = 'alert alert-danger shadow-sm position-fixed';
+            toastEl.style.cssText = 'bottom: 20px; right: 20px; z-index: 1080; max-width: 340px; margin: 0;';
+            document.body.appendChild(toastEl);
+        }
+        toastEl.textContent = message;
+        toastEl.classList.remove('d-none');
+        clearTimeout(toastEl._hideTimer);
+        toastEl._hideTimer = setTimeout(function () {
+            toastEl.classList.add('d-none');
+        }, 4000);
+    }
+
+    $(document).on('submit', '.form-toggle-check-inbound', async function (e) {
+        e.preventDefault();
+
+        const form = this;
+        const $td = $(form).closest('td');
+        const btn = form.querySelector('.btn-toggle-check-inbound');
+        if (!btn || btn.disabled) {
+            return;
+        }
+
+        const prevHtml = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+
+        try {
+            const response = await fetch(form.action, {
+                method: 'POST',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                },
+                body: new FormData(form),
+                credentials: 'same-origin'
+            });
+
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+
+            const data = await response.json();
+            if (!data || !data.success) {
+                throw new Error('Invalid response');
+            }
+
+            const isChecked = Boolean(data.is_checked);
+            btn.classList.toggle('btn-success', isChecked);
+            btn.classList.toggle('btn-outline-secondary', !isChecked);
+            btn.setAttribute('aria-pressed', isChecked ? 'true' : 'false');
+            btn.setAttribute('aria-label', isChecked ? 'Batalkan status diperiksa' : 'Tandai sudah diperiksa');
+            btn.innerHTML = isChecked
+                ? '<i class="feather icon-check"></i>'
+                : '<i class="feather icon-square"></i>';
+
+            const checkedBy = data.checked_by || '';
+            const checkedAt = data.checked_at ? (' (' + data.checked_at + ')') : '';
+            btn.title = isChecked
+                ? ('Sudah diperiksa oleh ' + (checkedBy || '-') + checkedAt + ' — klik untuk batalkan')
+                : 'Tandai sudah diperiksa';
+
+            const metaEl = $td.find('.checked-by-meta')[0];
+            if (metaEl) {
+                if (isChecked && checkedBy) {
+                    metaEl.textContent = checkedBy;
+                    metaEl.classList.remove('d-none');
+                } else {
+                    metaEl.textContent = '';
+                    metaEl.classList.add('d-none');
+                }
+            }
+
+            if ($td.length) {
+                table.cell($td[0]).invalidate('dom');
+            }
+        } catch (err) {
+            btn.innerHTML = prevHtml;
+            showInboundCheckError('Gagal memperbarui status ceklis. Silakan coba lagi.');
+        } finally {
+            btn.disabled = false;
+        }
     });
 
 });

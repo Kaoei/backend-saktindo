@@ -98,6 +98,33 @@ class Part5BugFixesTest extends TestCase
         $inbound->refresh();
         $this->assertTrue((bool) $inbound->is_checked);
         $this->assertNotNull($inbound->checked_at);
+
+        // AJAX toggle off returns JSON without redirect and clears checked state
+        $ajaxOff = $this->actingAs($gudang)
+            ->withHeader('X-Requested-With', 'XMLHttpRequest')
+            ->patchJson(route('inbound.toggle-check', $inbound->id));
+        $ajaxOff->assertOk()->assertJson([
+            'success' => true,
+            'is_checked' => false,
+            'checked_by' => null,
+            'checked_at' => null,
+        ]);
+
+        // AJAX toggle back on returns JSON with checker metadata
+        $ajaxOn = $this->actingAs($gudang)
+            ->withHeader('X-Requested-With', 'XMLHttpRequest')
+            ->patchJson(route('inbound.toggle-check', $inbound->id));
+        $ajaxOn->assertOk()->assertJson([
+            'success' => true,
+            'is_checked' => true,
+            'checked_by' => $gudang->name,
+        ]);
+
+        // Index page uses AJAX checklist handler class (prevents scroll jump on reload)
+        $index = $this->actingAs($gudang)->get(route('inbound.index'));
+        $index->assertOk();
+        $index->assertSee('form-toggle-check-inbound', false);
+        $index->assertSee('btn-toggle-check-inbound', false);
     }
 
     public function test_global_stock_adjustment_and_super_admin_mutation_delete(): void
