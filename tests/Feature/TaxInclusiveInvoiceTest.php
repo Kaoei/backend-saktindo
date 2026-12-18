@@ -192,7 +192,7 @@ class TaxInclusiveInvoiceTest extends TestCase
         );
 
         // Generate invoice from draft preserves exact 2,023,000.00 without .98 drift
-        $gen = $this->actingAs($data['admin'])->post(route('sales-finance.generate-invoice', $order->id), [
+        $gen = $this->actingAs($data['admin'])->post(route('sales-finance.invoice.generate', $order->id), [
             'tax_type' => 'sjb_pajak',
             'invoice_date' => '2026-12-18',
         ]);
