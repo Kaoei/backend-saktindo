@@ -43,24 +43,48 @@
             </div>
         @endif
 
+        @php
+            $activePrintParams = array_filter([
+                'search' => request('search'),
+                'ppn_type' => request('ppn_type'),
+                'tax_type' => request('tax_type'),
+                'status' => request('status'),
+                'revised_only' => request()->boolean('revised_only') ? '1' : null,
+                'start_date' => request('start_date'),
+                'end_date' => request('end_date'),
+            ], fn ($v) => $v !== null && $v !== '');
+
+            $settlementDateParams = array_filter([
+                'type' => 'ar',
+                'start_date' => request('start_date'),
+                'end_date' => request('end_date'),
+            ], fn ($v) => $v !== null && $v !== '');
+        @endphp
+
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <div class="d-flex flex-wrap align-items-center gap-2">
                     <h5 class="card-title mb-0 fw-semibold">Daftar Tagihan Piutang Customer</h5>
                     <div class="btn-group">
-                        <a href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
+                        <a href="{{ route('finance.ar.print', $activePrintParams) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold" title="Print Laporan Daftar Piutang sesuai filter aktif">
                             <i class="feather icon-printer me-1"></i> Print Laporan Piutang
                         </a>
                         <button type="button" class="btn btn-sm btn-outline-dark dropdown-toggle dropdown-toggle-split" data-bs-toggle="dropdown" data-toggle="dropdown" aria-expanded="false">
-                            <span class="visually-hidden">Pilih Metode</span>
+                            <span class="visually-hidden">Pilih Laporan</span>
                         </button>
                         <ul class="dropdown-menu">
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar']) }}" target="_blank">Semua Metode (Dikelompokkan)</a></li>
+                            <li>
+                                <a class="dropdown-item fw-semibold text-primary" href="{{ route('finance.ar.print', $activePrintParams) }}" target="_blank">
+                                    <i class="feather icon-file-text me-1"></i> Daftar Piutang Sesuai Filter (PDF)
+                                </a>
+                            </li>
                             <li><hr class="dropdown-divider"></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'cash']) }}" target="_blank">Per Cash / Tunai</a></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'qris']) }}" target="_blank">Per QRIS</a></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'transfer_js']) }}" target="_blank">Per Transfer JS</a></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', ['type' => 'ar', 'payment_group' => 'transfer_sjb']) }}" target="_blank">Per Transfer SJB</a></li>
+                            <li><h6 class="dropdown-header">Laporan Pelunasan Piutang</h6></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', $settlementDateParams) }}" target="_blank">Semua Metode (Dikelompokkan)</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'cash'])) }}" target="_blank">Per Cash / Tunai</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'qris'])) }}" target="_blank">Per QRIS</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'transfer_js'])) }}" target="_blank">Per Transfer JS</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'transfer_sjb'])) }}" target="_blank">Per Transfer SJB</a></li>
                         </ul>
                     </div>
                     @if(auth()->user()?->canConfirmPayment())
@@ -69,35 +93,79 @@
                         </button>
                     @endif
                 </div>
-                <form method="GET" action="{{ route('finance.ar') }}" class="d-flex flex-wrap align-items-center gap-2">
-                    <input type="text" name="search" value="{{ request('search') }}" class="form-control form-control-sm" style="width: 190px;" placeholder="Cari invoice / faktur / customer...">
-                    <select name="ppn_type" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-                        <option value="">PPN &amp; Non-PPN</option>
-                        <option value="ppn" @selected(request('ppn_type') === 'ppn')>PPN</option>
-                        <option value="non_ppn" @selected(request('ppn_type') === 'non_ppn')>Non-PPN</option>
-                    </select>
-                    <select name="tax_type" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-                        <option value="">Semua Entitas</option>
-                        <option value="js" @selected(request('tax_type') === 'js')>JS</option>
-                        <option value="sjb" @selected(request('tax_type') === 'sjb')>Semua SJB</option>
-                        <option value="sjb_pajak" @selected(request('tax_type') === 'sjb_pajak')>SJB Pajak</option>
-                        <option value="sjb_non_pajak" @selected(request('tax_type') === 'sjb_non_pajak')>SJB Non Pajak</option>
-                    </select>
-                    <select name="status" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-                        <option value="">Aktif (Belum &amp; Lunas)</option>
-                        <option value="outstanding" @selected(request('status') === 'outstanding')>Outstanding</option>
-                        <option value="partial" @selected(request('status') === 'partial')>Sebagian (Partial)</option>
-                        <option value="paid" @selected(request('status') === 'paid')>Lunas</option>
-                        <option value="cancelled" @selected(request('status') === 'cancelled')>Dibatalkan / Dialihkan</option>
-                    </select>
-                    <div class="form-check form-check-inline mb-0 ms-1">
-                        <input class="form-check-input" type="checkbox" id="filter-revised-only" name="revised_only" value="1" @checked(request()->boolean('revised_only')) onchange="this.form.submit()">
-                        <label class="form-check-label small" for="filter-revised-only">Sudah Diubah</label>
+            </div>
+
+            {{-- Filter Bar dengan Periode Tanggal --}}
+            <div class="card-body border-bottom bg-light py-3">
+                <form method="GET" action="{{ route('finance.ar') }}" id="ar-filter-form">
+                    <div class="row g-2 align-items-end">
+                        <div class="col-12 col-md-4 col-xl-3">
+                            <label for="ar-filter-search" class="form-label small fw-semibold text-dark mb-1">Cari Invoice / Faktur / Customer</label>
+                            <input type="text" id="ar-filter-search" name="search" value="{{ request('search') }}" class="form-control form-control-sm bg-white" placeholder="Cari invoice / faktur / customer...">
+                        </div>
+                        <div class="col-6 col-md-4 col-xl-2">
+                            <label for="ar-filter-start" class="form-label small fw-semibold text-dark mb-1">Dari Tanggal</label>
+                            <input type="date" id="ar-filter-start" name="start_date" value="{{ request('start_date') }}" class="form-control form-control-sm bg-white">
+                        </div>
+                        <div class="col-6 col-md-4 col-xl-2">
+                            <label for="ar-filter-end" class="form-label small fw-semibold text-dark mb-1">Sampai Tanggal</label>
+                            <input type="date" id="ar-filter-end" name="end_date" value="{{ request('end_date') }}" class="form-control form-control-sm bg-white">
+                        </div>
+                        <div class="col-6 col-md-3 col-xl-1">
+                            <label for="ar-filter-ppn" class="form-label small fw-semibold text-dark mb-1">Pajak</label>
+                            <select id="ar-filter-ppn" name="ppn_type" class="form-select form-select-sm bg-white no-select2" onchange="this.form.submit()">
+                                <option value="">Semua</option>
+                                <option value="ppn" @selected(request('ppn_type') === 'ppn')>PPN</option>
+                                <option value="non_ppn" @selected(request('ppn_type') === 'non_ppn')>Non-PPN</option>
+                            </select>
+                        </div>
+                        <div class="col-6 col-md-3 col-xl-2">
+                            <label for="ar-filter-entity" class="form-label small fw-semibold text-dark mb-1">Entitas</label>
+                            <select id="ar-filter-entity" name="tax_type" class="form-select form-select-sm bg-white no-select2" onchange="this.form.submit()">
+                                <option value="">Semua Entitas</option>
+                                <option value="js" @selected(request('tax_type') === 'js')>JS</option>
+                                <option value="sjb" @selected(request('tax_type') === 'sjb')>Semua SJB</option>
+                                <option value="sjb_pajak" @selected(request('tax_type') === 'sjb_pajak')>SJB Pajak</option>
+                                <option value="sjb_non_pajak" @selected(request('tax_type') === 'sjb_non_pajak')>SJB Non Pajak</option>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-6 col-xl-2">
+                            <label for="ar-filter-status" class="form-label small fw-semibold text-dark mb-1">Status</label>
+                            <select id="ar-filter-status" name="status" class="form-select form-select-sm bg-white no-select2" onchange="this.form.submit()">
+                                <option value="">Aktif (Belum &amp; Lunas)</option>
+                                <option value="outstanding" @selected(request('status') === 'outstanding')>Outstanding</option>
+                                <option value="partial" @selected(request('status') === 'partial')>Sebagian (Partial)</option>
+                                <option value="paid" @selected(request('status') === 'paid')>Lunas</option>
+                                <option value="cancelled" @selected(request('status') === 'cancelled')>Dibatalkan / Dialihkan</option>
+                            </select>
+                        </div>
                     </div>
-                    <button type="submit" class="btn btn-sm btn-primary">Filter</button>
-                    @if(request()->hasAny(['search', 'ppn_type', 'tax_type', 'status', 'revised_only']))
-                        <a href="{{ route('finance.ar') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
-                    @endif
+
+                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-2 pt-2 border-top">
+                        <div class="d-flex flex-wrap align-items-center gap-3 small">
+                            <div class="form-check mb-0">
+                                <input class="form-check-input" type="checkbox" id="filter-revised-only" name="revised_only" value="1" @checked(request()->boolean('revised_only')) onchange="this.form.submit()">
+                                <label class="form-check-label text-dark" for="filter-revised-only">Hanya Sudah Diubah</label>
+                            </div>
+                            @if(isset($arSummary))
+                                <span class="text-muted">
+                                    Total: <strong class="text-dark">{{ number_format($arSummary['count']) }}</strong> invoice
+                                    &bull; Tagihan: <strong class="text-primary">Rp {{ number_format($arSummary['total_tagihan'], 0, ',', '.') }}</strong>
+                                    &bull; Sisa Outstanding: <strong class="text-danger">Rp {{ number_format($arSummary['total_outstanding'], 0, ',', '.') }}</strong>
+                                </span>
+                            @endif
+                        </div>
+                        <div class="d-flex flex-wrap gap-2">
+                            <button type="submit" class="btn btn-sm btn-primary fw-semibold">
+                                <i class="feather icon-filter me-1"></i> Terapkan Filter
+                            </button>
+                            @if(request()->hasAny(['search', 'ppn_type', 'tax_type', 'status', 'revised_only', 'start_date', 'end_date']))
+                                <a href="{{ route('finance.ar') }}" class="btn btn-sm btn-outline-secondary fw-semibold">
+                                    <i class="feather icon-rotate-ccw me-1"></i> Reset
+                                </a>
+                            @endif
+                        </div>
+                    </div>
                 </form>
             </div>
             <div class="card-body">

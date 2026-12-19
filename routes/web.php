@@ -157,6 +157,7 @@ Route::middleware('auth')->group(function () {
     Route::prefix('finance')->name('finance.')->group(function () {
         Route::get('/', [FinanceController::class, 'index'])->name('index');
         Route::get('/ar', [FinanceController::class, 'ar'])->name('ar');
+        Route::get('/ar/print', [FinanceController::class, 'printAr'])->name('ar.print');
         Route::put('/ar/{invoice}', [FinanceController::class, 'updatePiutang'])->name('ar.update');
         Route::put('/ar/{invoice}/payments/{payment}', [FinanceController::class, 'updatePiutangPayment'])->name('ar.payments.update');
         Route::delete('/ar/{invoice}/payments/{payment}', [FinanceController::class, 'destroyPiutangPayment'])->name('ar.payments.destroy');

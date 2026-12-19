@@ -64,36 +64,46 @@ class FinanceController extends Controller
     }
 
     /**
-     * Accounts Receivable (Piutang)
+     * Build filtered Accounts Receivable (Piutang) query shared between list view and PDF print.
+     *
+     * @return array{query: \Illuminate\Database\Eloquent\Builder, filters: array<string, mixed>}
      */
-    public function ar(Request $request)
+    private function buildArQuery(Request $request): array
     {
         $query = Invoice::query()
             ->with(['salesOrder.customer', 'salesOrders', 'payments']);
 
-        if ($request->filled('status')) {
-            $query->where('status', $request->status);
+        $status = trim((string) $request->input('status', ''));
+        $taxType = trim((string) $request->input('tax_type', ''));
+        $ppnType = trim((string) $request->input('ppn_type', ''));
+        $search = trim((string) $request->input('search', ''));
+        $revisedOnly = $request->boolean('revised_only');
+        $startDate = trim((string) $request->input('start_date', ''));
+        $endDate = trim((string) $request->input('end_date', ''));
+
+        if ($status !== '') {
+            $query->where('status', $status);
         } else {
             // Secara default sembunyikan invoice yang sudah dibatalkan / dialihkan ke SJB gabungan agar tidak double tagihan
             $query->where('status', '!=', 'cancelled')
                 ->whereNull('merged_into_invoice_id');
         }
 
-        if ($request->filled('tax_type')) {
-            if ($request->tax_type === 'sjb') {
+        if ($taxType !== '') {
+            if ($taxType === 'sjb') {
                 $query->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']);
             } else {
-                $query->where('tax_type', $request->tax_type);
+                $query->where('tax_type', $taxType);
             }
         }
 
-        if ($request->filled('ppn_type')) {
-            if ($request->ppn_type === 'ppn') {
+        if ($ppnType !== '') {
+            if ($ppnType === 'ppn') {
                 $query->where(function ($q) {
                     $q->where('tax_type', 'sjb_pajak')
                       ->orWhere('tax_amount', '>', 0);
                 });
-            } elseif ($request->ppn_type === 'non_ppn') {
+            } elseif ($ppnType === 'non_ppn') {
                 $query->where('tax_type', '!=', 'sjb_pajak')
                     ->where(function ($q) {
                         $q->whereNull('tax_amount')->orWhere('tax_amount', '<=', 0);
@@ -101,12 +111,31 @@ class FinanceController extends Controller
             }
         }
 
-        if ($request->boolean('revised_only')) {
+        if ($revisedOnly) {
             $query->where('is_revised', true);
         }
 
-        if ($request->filled('search')) {
-            $search = trim((string) $request->search);
+        if ($startDate !== '') {
+            try {
+                $parsedStart = \Carbon\Carbon::parse($startDate)->toDateString();
+                $query->whereDate('invoice_date', '>=', $parsedStart);
+                $startDate = $parsedStart;
+            } catch (\Throwable $e) {
+                $startDate = '';
+            }
+        }
+
+        if ($endDate !== '') {
+            try {
+                $parsedEnd = \Carbon\Carbon::parse($endDate)->toDateString();
+                $query->whereDate('invoice_date', '<=', $parsedEnd);
+                $endDate = $parsedEnd;
+            } catch (\Throwable $e) {
+                $endDate = '';
+            }
+        }
+
+        if ($search !== '') {
             $query->where(function ($q) use ($search) {
                 $q->where('invoice_number', 'like', "%{$search}%")
                   ->orWhere('faktur_number', 'like', "%{$search}%")
@@ -117,6 +146,40 @@ class FinanceController extends Controller
                   });
             });
         }
+
+        return [
+            'query' => $query,
+            'filters' => [
+                'status' => $status,
+                'tax_type' => $taxType,
+                'ppn_type' => $ppnType,
+                'search' => $search,
+                'revised_only' => $revisedOnly,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+            ],
+        ];
+    }
+
+    /**
+     * Accounts Receivable (Piutang)
+     */
+    public function ar(Request $request)
+    {
+        $built = $this->buildArQuery($request);
+        $query = $built['query'];
+        $arFilters = $built['filters'];
+
+        $agg = (clone $query)
+            ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(grand_total), 0) as total_tagihan, COALESCE(SUM(paid_amount), 0) as total_dibayar, COALESCE(SUM(outstanding_amount), 0) as total_outstanding')
+            ->first();
+
+        $arSummary = [
+            'count' => (int) ($agg->cnt ?? 0),
+            'total_tagihan' => (float) ($agg->total_tagihan ?? 0),
+            'total_dibayar' => (float) ($agg->total_dibayar ?? 0),
+            'total_outstanding' => (float) ($agg->total_outstanding ?? 0),
+        ];
 
         $invoices = $query->latest('invoice_date')->latest('id')->paginate(15)->withQueryString();
 
@@ -133,7 +196,45 @@ class FinanceController extends Controller
                 ->pluck('cnt', 'batch_code')
             : collect();
 
-        return view('finance.ar', compact('invoices', 'arBatchCounts'));
+        return view('finance.ar', compact('invoices', 'arBatchCounts', 'arFilters', 'arSummary'));
+    }
+
+    /**
+     * Print PDF Laporan Daftar Piutang Customer (AR) sesuai seluruh filter aktif di halaman Piutang.
+     */
+    public function printAr(Request $request)
+    {
+        $built = $this->buildArQuery($request);
+        $invoices = $built['query']
+            ->orderBy('invoice_date', 'asc')
+            ->orderBy('id', 'asc')
+            ->get();
+
+        $filters = $built['filters'];
+
+        $totalTagihan = (float) $invoices->sum(fn (Invoice $i) => (float) $i->grand_total);
+        $totalDibayar = (float) $invoices->sum(fn (Invoice $i) => (float) $i->paid_amount);
+        $totalOutstanding = (float) $invoices->sum(fn (Invoice $i) => (float) $i->outstanding_amount);
+
+        $pdf = Pdf::loadView('finance.pdf.ar-report', [
+            'invoices' => $invoices,
+            'filters' => $filters,
+            'totalTagihan' => $totalTagihan,
+            'totalDibayar' => $totalDibayar,
+            'totalOutstanding' => $totalOutstanding,
+            'printedBy' => auth()->user()?->name ?? 'Finance',
+            'printedAt' => now(),
+        ]);
+
+        $pdf->setPaper('a4', 'landscape');
+
+        $filename = 'Laporan-Piutang-AR-' . now()->format('Ymd-His') . '.pdf';
+
+        if ($request->boolean('download')) {
+            return $pdf->download($filename);
+        }
+
+        return $pdf->stream($filename);
     }
 
     /**
