@@ -15,6 +15,53 @@ use Illuminate\Support\Facades\DB;
 class StockCardController extends Controller
 {
     /**
+     * Fetch active Pending/Partial InBound records (goods already arrived in warehouse, not yet placed in rack).
+     *
+     * @return array{items: \Illuminate\Support\Collection, totalQty: int, totalValue: float}
+     */
+    private function getPendingInboundSummary(?string $productId = null, ?string $rackId = null): array
+    {
+        // When filtering by a specific physical rack without a product filter, pending goods are not in that rack
+        if (!empty($rackId) && empty($productId)) {
+            return [
+                'items' => collect(),
+                'totalQty' => 0,
+                'totalValue' => 0.0,
+            ];
+        }
+
+        $query = InBound::with(['supplier', 'supplierProduct', 'supplierPo', 'creator'])
+            ->whereIn('status', ['pending', 'partial'])
+            ->whereRaw('(qty_received - COALESCE(qty_allocated, 0)) > 0')
+            ->orderBy('received_date', 'desc')
+            ->orderBy('id', 'desc');
+
+        if (!empty($productId)) {
+            $query->where('supplier_product_id', $productId);
+        }
+
+        $items = $query->get()->map(function (InBound $inb) {
+            $pendingQty = max(0, (int) $inb->qty_received - (int) ($inb->qty_allocated ?? 0));
+            $unitCost = (float) $inb->hpp > 0
+                ? (float) $inb->hpp
+                : (float) ($inb->supplierProduct?->last_purchase_price ?? 0);
+
+            $inb->pending_qty = $pendingQty;
+            $inb->pending_unit_cost = $unitCost;
+            $inb->pending_total_value = $pendingQty * $unitCost;
+            $inb->resolved_ref = StockMutationService::resolveInboundReference($inb);
+
+            return $inb;
+        });
+
+        return [
+            'items' => $items,
+            'totalQty' => (int) $items->sum('pending_qty'),
+            'totalValue' => (float) $items->sum('pending_total_value'),
+        ];
+    }
+
+    /**
      * Display the stock card for a specific warehouse, rack, or product.
      */
     public function index(Request $request)
@@ -163,6 +210,11 @@ class StockCardController extends Controller
 
         $rackAllocations = $currentProduct?->gudangProducts ?? collect();
 
+        $pendingSummary = $this->getPendingInboundSummary($productId, $rackId);
+        $pendingInbounds = $pendingSummary['items'];
+        $totalPendingQty = $pendingSummary['totalQty'];
+        $totalPendingValue = $pendingSummary['totalValue'];
+
         return view('stock_cards.index', compact(
             'currentProduct',
             'currentRack',
@@ -186,7 +238,10 @@ class StockCardController extends Controller
             'totalValuasiSaldo',
             'unitCost',
             'currentPhysicalStock',
-            'rackAllocations'
+            'rackAllocations',
+            'pendingInbounds',
+            'totalPendingQty',
+            'totalPendingValue'
         ));
     }
 
@@ -333,6 +388,11 @@ class StockCardController extends Controller
 
         $this->applyResolvedReferences($mutations);
 
+        $pendingSummary = $this->getPendingInboundSummary($productId, $rackId);
+        $pendingInbounds = $pendingSummary['items'];
+        $totalPendingQty = $pendingSummary['totalQty'];
+        $totalPendingValue = $pendingSummary['totalValue'];
+
         return view('stock_cards.print', compact(
             'currentProduct',
             'mutations',
@@ -348,7 +408,10 @@ class StockCardController extends Controller
             'totalNilaiKeluar',
             'saldoAkhirPeriode',
             'totalValuasiSaldo',
-            'unitCost'
+            'unitCost',
+            'pendingInbounds',
+            'totalPendingQty',
+            'totalPendingValue'
         ));
     }
 

@@ -224,12 +224,33 @@
                                         @endif
                                     </td>
                                     <td>
+                                        @php
+                                            $pendingQty = (int) (($pendingQtyByProduct[$product->id] ?? 0));
+                                            $unitText = $product->unit ?: 'pcs';
+                                        @endphp
                                         @if($totalQty > 20)
-                                            <span class="badge bg-success fs-6 px-3 py-1">{{ $totalQty }} {{ $product->unit ?: 'pcs' }}</span>
+                                            <span class="badge bg-success fs-6 px-3 py-1">{{ $totalQty }} {{ $unitText }}</span>
                                         @elseif($totalQty > 0)
-                                            <span class="badge bg-warning text-dark fs-6 px-3 py-1">{{ $totalQty }} {{ $product->unit ?: 'pcs' }}</span>
+                                            <span class="badge bg-warning text-dark fs-6 px-3 py-1">{{ $totalQty }} {{ $unitText }}</span>
+                                        @elseif($pendingQty > 0)
+                                            <span class="badge bg-warning text-dark fs-6 px-3 py-1" title="Barang sudah masuk gudang tetapi belum dimasukkan ke rak">
+                                                {{ number_format($pendingQty) }} {{ $unitText }} (Pending)
+                                            </span>
                                         @else
                                             <span class="badge bg-danger fs-6 px-3 py-1">Stok Kosong</span>
+                                        @endif
+                                        @if($totalQty > 0 && $pendingQty > 0)
+                                            <div class="mt-1">
+                                                <span class="badge bg-warning text-dark" title="Sudah masuk gudang, menunggu alokasi ke rak">
+                                                    +{{ number_format($pendingQty) }} {{ $unitText }} Pending
+                                                </span>
+                                            </div>
+                                        @elseif($totalQty <= 0 && $pendingQty > 0)
+                                            <div class="small mt-1">
+                                                <a href="{{ route('gudang-product.create') }}" class="text-primary fw-semibold text-decoration-none">
+                                                    <i class="feather icon-box me-1"></i>Belum masuk rak
+                                                </a>
+                                            </div>
                                         @endif
                                     </td>
                                     <td>

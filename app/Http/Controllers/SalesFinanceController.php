@@ -4513,6 +4513,12 @@ private function findActiveMergedInvoice(
             ])
             ->groupBy('supplier_product_id');
 
+        $pendingQtyByProduct = DB::table('in_bounds')
+            ->selectRaw('supplier_product_id, SUM(CASE WHEN qty_received > COALESCE(qty_allocated, 0) THEN (qty_received - COALESCE(qty_allocated, 0)) ELSE 0 END) as pending_qty')
+            ->whereIn('status', ['pending', 'partial'])
+            ->groupBy('supplier_product_id')
+            ->pluck('pending_qty', 'supplier_product_id');
+
         $allRacks = DB::table('raks')
             ->whereNull('deleted_at')
             ->orderBy('rak_kode')
@@ -4555,6 +4561,7 @@ private function findActiveMergedInvoice(
 
         return $products->map(function ($product) use (
             $gudangProductsByProduct,
+            $pendingQtyByProduct,
             $racksByCode,
             $nearbyRacks,
             $catalogBySku,
@@ -4623,6 +4630,11 @@ private function findActiveMergedInvoice(
                 }
             }
 
+            $pendingStock = (int) ($pendingQtyByProduct[$product->id] ?? 0);
+            if ($pendingStock > 0) {
+                $locations[] = "Pending belum di rak: +{$pendingStock} {$unitStr}";
+            }
+
             if (empty($locations)) {
                 if ($firstGp !== null) {
                     $gType = strtoupper((string) ($firstGp->gudang_type ?: 'JS'));
@@ -4688,6 +4700,7 @@ private function findActiveMergedInvoice(
                 'custom_price' => $price,
                 'discount_percent' => $gProduct ? (float) ($gProduct->discount ?? 0) : 0,
                 'available_stock' => $availableStock,
+                'pending_stock' => $pendingStock,
                 'warehouse_location' => implode(' | ', $locations),
                 'racks_list' => $racksList,
             ];

@@ -220,7 +220,18 @@
                                     <td><span class="badge bg-light-secondary text-dark">{{ $inbound->supplierProduct->sku ?? '-' }}</span></td>
                                     <td><span class="badge bg-primary fs-6">{{ $inbound->qty_received }}</span></td>
                                     <td>
-                                        <span class="badge bg-success fs-6">{{ $currentGudangStock }} {{ $inbound->supplierProduct->unit ?? 'pcs' }}</span>
+                                        @php
+                                            $unitLabel = $inbound->supplierProduct->unit ?? 'pcs';
+                                            $pendingProductQty = (int) (($pendingQtyByProduct[$inbound->supplier_product_id] ?? 0));
+                                        @endphp
+                                        <span class="badge bg-success fs-6">{{ $currentGudangStock }} {{ $unitLabel }}</span>
+                                        @if($pendingProductQty > 0)
+                                            <div class="mt-1">
+                                                <span class="badge bg-warning text-dark" title="Sudah masuk gudang, menunggu alokasi ke rak">
+                                                    +{{ number_format($pendingProductQty) }} {{ $unitLabel }} Pending
+                                                </span>
+                                            </div>
+                                        @endif
                                     </td>
                                     <td>
                                         @php

@@ -270,7 +270,12 @@
                         <div class="col-md-5 text-md-end mt-2 mt-md-0">
                             <div class="small text-muted mb-1">Total Stok Fisik Saat Ini:</div>
                             <div class="d-flex align-items-center justify-content-md-end gap-2 flex-wrap">
-                                <span class="badge bg-dark fs-6 px-3 py-2">{{ number_format($currentPhysicalStock) }} {{ $currentProduct->unit ?: 'pcs' }}</span>
+                                <span class="badge bg-dark fs-6 px-3 py-2">{{ number_format($currentPhysicalStock) }} {{ $currentProduct->unit ?: 'pcs' }} (Di Rak)</span>
+                                @if(($totalPendingQty ?? 0) > 0)
+                                    <span class="badge bg-warning text-dark fs-6 px-3 py-2" title="Barang sudah masuk gudang tetapi belum dialokasikan ke rak">
+                                        +{{ number_format($totalPendingQty) }} {{ $currentProduct->unit ?: 'pcs' }} Pending (Belum di Rak)
+                                    </span>
+                                @endif
                                 @foreach($rackAllocations as $alloc)
                                     <span class="badge bg-white text-dark border shadow-sm">
                                         <i class="feather icon-inbox text-primary me-1"></i> {{ $alloc->rack_id ?: 'Unassigned' }}: <b>{{ $alloc->qty }}</b>
@@ -344,8 +349,13 @@
                         </div>
                         <div class="col-md-5 text-md-end mt-2 mt-md-0">
                             <div class="small text-muted mb-1">Total Fisik Seluruh Gudang:</div>
-                            <div class="d-flex align-items-center justify-content-md-end gap-2">
-                                <span class="badge bg-dark fs-6 px-3 py-2">{{ number_format($currentPhysicalStock) }} pcs</span>
+                            <div class="d-flex align-items-center justify-content-md-end gap-2 flex-wrap">
+                                <span class="badge bg-dark fs-6 px-3 py-2">{{ number_format($currentPhysicalStock) }} pcs (Di Rak)</span>
+                                @if(($totalPendingQty ?? 0) > 0)
+                                    <span class="badge bg-warning text-dark fs-6 px-3 py-2" title="Barang sudah masuk gudang tetapi belum dialokasikan ke rak">
+                                        +{{ number_format($totalPendingQty) }} pcs Pending (Belum di Rak)
+                                    </span>
+                                @endif
                             </div>
                         </div>
                     </div>
@@ -420,9 +430,85 @@
                     <div class="text-muted small mt-2">
                         Total Valuasi: <b class="{{ $totalValuasiSaldo < 0 ? 'text-danger' : 'text-primary' }}">{{ $totalValuasiSaldo < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($totalValuasiSaldo), 0, ',', '.') }}</b>
                     </div>
+                    @if(($totalPendingQty ?? 0) > 0)
+                        <div class="small mt-1 fw-semibold text-warning">
+                            +{{ number_format($totalPendingQty) }} Pending belum di rak (Total: {{ number_format($saldoAkhirPeriode + $totalPendingQty) }})
+                        </div>
+                    @endif
                 </div>
             </div>
         </div>
+
+        @if(isset($pendingInbounds) && $pendingInbounds->isNotEmpty())
+            <!-- Panel Stok Pending (Barang Masuk Belum Dialokasikan ke Rak) -->
+            <div class="card shadow-sm border border-warning mb-4">
+                <div class="card-header bg-warning bg-opacity-25 py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
+                    <div>
+                        <h6 class="mb-0 fw-bold text-dark d-flex align-items-center">
+                            <i class="feather icon-clock text-warning me-2"></i>
+                            Stok Pending — Barang Sudah Masuk Gudang (Belum Masuk Rak)
+                        </h6>
+                        <small class="text-dark">
+                            Barang di bawah <strong>sudah fisik masuk gudang</strong> tetapi belum dialokasikan ke rak, sehingga belum masuk saldo rak berjalan. Klik <strong>Masuk Rak</strong> untuk mengalokasikannya.
+                        </small>
+                    </div>
+                    <span class="badge bg-warning text-dark fs-6 px-3 py-2">
+                        {{ $pendingInbounds->count() }} Dokumen &bull; +{{ number_format($totalPendingQty ?? 0) }} qty Pending
+                    </span>
+                </div>
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0">
+                        <thead class="table-light small">
+                            <tr>
+                                <th style="width: 110px;">Tgl Masuk</th>
+                                <th>Barang &amp; SKU</th>
+                                <th style="width: 150px;">No. Dokumen / PO</th>
+                                <th style="width: 120px;">Status</th>
+                                <th class="text-end" style="width: 120px;">Qty Pending (+)</th>
+                                <th class="text-end" style="width: 130px;">Estimasi Nilai</th>
+                                <th>PIC &amp; Catatan</th>
+                                <th class="text-end" style="width: 115px;">Aksi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($pendingInbounds as $pinb)
+                                <tr class="table-warning bg-opacity-10">
+                                    <td class="small fw-semibold">{{ $pinb->received_date ? \Carbon\Carbon::parse($pinb->received_date)->format('d/m/Y') : '-' }}</td>
+                                    <td>
+                                        <div class="fw-semibold text-dark">{{ $pinb->supplierProduct->item_name ?? '-' }}</div>
+                                        <small class="text-muted font-monospace">{{ $pinb->supplierProduct->sku ?? $pinb->supplier_product_id }}</small>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-light text-dark border font-monospace">{{ $pinb->resolved_ref ?? $pinb->id }}</span>
+                                        <div class="small text-muted font-monospace">{{ $pinb->id }}</div>
+                                    </td>
+                                    <td>
+                                        @if($pinb->status === 'partial')
+                                            <span class="badge bg-info text-white">Partial ({{ (int) $pinb->qty_allocated }}/{{ (int) $pinb->qty_received }})</span>
+                                        @else
+                                            <span class="badge bg-warning text-dark">Pending</span>
+                                        @endif
+                                    </td>
+                                    <td class="text-end fw-bold text-warning">+{{ number_format($pinb->pending_qty ?? $pinb->remaining_qty) }} {{ $pinb->supplierProduct->unit ?? 'pcs' }}</td>
+                                    <td class="text-end small fw-semibold text-dark">Rp {{ number_format((float) ($pinb->pending_total_value ?? 0), 0, ',', '.') }}</td>
+                                    <td class="small text-muted">
+                                        <div>{{ $pinb->notes ?: 'Menunggu alokasi rak gudang' }}</div>
+                                        @if($pinb->pic_display_name !== '-')
+                                            <div><i class="feather icon-user me-1"></i>{{ $pinb->pic_display_name }}</div>
+                                        @endif
+                                    </td>
+                                    <td class="text-end">
+                                        <a href="{{ route('gudang-product.create', ['inbound_id' => $pinb->id]) }}" class="btn btn-xs btn-primary py-1 px-2 text-nowrap fw-semibold">
+                                            <i class="feather icon-box me-1"></i>Masuk Rak
+                                        </a>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        @endif
 
         <!-- Main Stock Card Table -->
         <div class="card shadow-sm border-0 mb-4">
@@ -593,16 +679,58 @@
                                 @endif
                             </tr>
                         @empty
-                            <tr>
-                                <td colspan="{{ auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN ? 14 : 13 }}" class="text-center py-5">
-                                    <div class="text-muted">
-                                        <i class="feather icon-inbox text-secondary" style="font-size: 3rem;"></i>
-                                        <p class="mt-2 mb-1 fw-bold">Belum ada catatan mutasi transaksi pada periode ini.</p>
-                                        <small>Saldo awal barang/lokasi pada periode ini tetap tercatat dan aman.</small>
-                                    </div>
-                                </td>
-                            </tr>
+                            @if(empty($pendingInbounds) || $pendingInbounds->isEmpty())
+                                <tr>
+                                    <td colspan="{{ auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN ? 14 : 13 }}" class="text-center py-5">
+                                        <div class="text-muted">
+                                            <i class="feather icon-inbox text-secondary" style="font-size: 3rem;"></i>
+                                            <p class="mt-2 mb-1 fw-bold">Belum ada catatan mutasi transaksi pada periode ini.</p>
+                                            <small>Saldo awal barang/lokasi pada periode ini tetap tercatat dan aman.</small>
+                                        </div>
+                                    </td>
+                                </tr>
+                            @endif
                         @endforelse
+
+                        {{-- Tampilkan baris Stok Pending (Belum Masuk Rak) di akhir tabel Kartu Stok --}}
+                        @if(isset($pendingInbounds) && $pendingInbounds->isNotEmpty() && $mutations->currentPage() === $mutations->lastPage())
+                            @foreach($pendingInbounds as $pinb)
+                                <tr class="table-warning">
+                                    <td class="text-center fw-bold text-warning">P</td>
+                                    <td class="small fw-semibold">
+                                        {{ $pinb->received_date ? \Carbon\Carbon::parse($pinb->received_date)->format('d M Y') : '-' }}
+                                    </td>
+                                    <td>
+                                        <div class="fw-bold text-dark">{{ $pinb->supplierProduct->item_name ?? '-' }}</div>
+                                        <small class="text-muted font-monospace">{{ $pinb->supplierProduct->sku ?? $pinb->supplier_product_id }}</small>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-white text-dark border font-monospace">{{ $pinb->resolved_ref ?? $pinb->id }}</span>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-warning text-dark">Pending (Belum di Rak)</span>
+                                    </td>
+                                    <td>
+                                        <span class="badge bg-light text-dark border">Belum di Rak</span>
+                                    </td>
+                                    <td class="text-end fw-bold text-warning">+{{ number_format($pinb->pending_qty ?? $pinb->remaining_qty) }}</td>
+                                    <td class="text-end text-muted">-</td>
+                                    <td class="text-end small text-muted fst-italic">Belum di rak</td>
+                                    <td class="text-end text-muted small">Rp {{ number_format((float) ($pinb->pending_unit_cost ?? 0), 0, ',', '.') }}</td>
+                                    <td class="text-end small fw-semibold text-dark text-nowrap">Rp {{ number_format((float) ($pinb->pending_total_value ?? 0), 0, ',', '.') }}</td>
+                                    <td class="text-end text-muted small">-</td>
+                                    <td class="small">
+                                        <div>Barang sudah masuk ({{ $pinb->id }}), menunggu alokasi rak.</div>
+                                        <a href="{{ route('gudang-product.create', ['inbound_id' => $pinb->id]) }}" class="text-primary fw-semibold text-decoration-none">
+                                            <i class="feather icon-box me-1"></i>Masuk Rak Sekarang
+                                        </a>
+                                    </td>
+                                    @if(auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN)
+                                        <td class="text-center text-muted small">-</td>
+                                    @endif
+                                </tr>
+                            @endforeach
+                        @endif
                     </tbody>
                     <tfoot class="table-light">
                         <tr>

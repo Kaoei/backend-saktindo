@@ -221,14 +221,44 @@
                     <a href="{{ route('gudang-product.create') }}" class="btn btn-outline-primary btn-sm d-inline-flex align-items-center" style="width: auto !important; flex: none !important;">
                         <i class="feather icon-download me-1"></i>
                         Dari Inbound
+                        @if(($pendingInboundsCount ?? 0) > 0)
+                            <span class="badge bg-warning text-dark ms-1" title="{{ $pendingInboundsCount }} barang masuk belum dialokasikan ke rak">{{ $pendingInboundsCount }} Pending</span>
+                        @endif
                         @if(isset($partialInbounds) && $partialInbounds->count() > 0)
-                            <span class="badge bg-warning text-dark ms-1" title="{{ $partialInbounds->count() }} barang baru masuk sebagian">{{ $partialInbounds->count() }} Partial</span>
+                            <span class="badge bg-info text-white ms-1" title="{{ $partialInbounds->count() }} barang baru masuk sebagian">{{ $partialInbounds->count() }} Partial</span>
                         @endif
                     </a>
                 </div>
             </div>
 
             <div class="card-body">
+
+                @if(isset($pendingInbounds) && $pendingInbounds->count() > 0)
+                    @php
+                        $totalPendingBannerQty = (int) $pendingInbounds->sum('qty_received');
+                    @endphp
+                    <div class="alert alert-warning border border-warning d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3 shadow-sm" role="alert">
+                        <div>
+                            <div class="fw-bold text-dark">
+                                <i class="feather icon-clock me-1 text-warning"></i>
+                                Terdapat {{ $pendingInbounds->count() }} Barang Masuk Pending (Total +{{ number_format($totalPendingBannerQty) }} qty Belum Masuk Rak):
+                            </div>
+                            <div class="small text-muted mt-1 d-flex flex-wrap gap-1">
+                                @foreach($pendingInbounds->take(6) as $pnd)
+                                    <a href="{{ route('gudang-product.create', ['inbound_id' => $pnd->id]) }}" class="badge bg-white text-dark border text-decoration-none" title="Klik untuk masukkan ke rak gudang">
+                                        {{ $pnd->supplierProduct->item_name ?? '-' }} (<b>+{{ (int) $pnd->qty_received }}</b> {{ $pnd->supplierProduct->unit ?? 'pcs' }}) <i class="feather icon-arrow-right ms-1 text-primary"></i>
+                                    </a>
+                                @endforeach
+                                @if($pendingInbounds->count() > 6)
+                                    <a href="{{ route('gudang-product.create') }}" class="badge bg-warning text-dark text-decoration-none">+{{ $pendingInbounds->count() - 6 }} lainnya</a>
+                                @endif
+                            </div>
+                        </div>
+                        <a href="{{ route('gudang-product.create') }}" class="btn btn-sm btn-primary fw-semibold text-nowrap">
+                            <i class="feather icon-box me-1"></i> Alokasi ke Rak
+                        </a>
+                    </div>
+                @endif
 
                 @if(isset($partialInbounds) && $partialInbounds->count() > 0)
                     <div class="alert alert-warning border border-warning d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4 shadow-sm" role="alert">

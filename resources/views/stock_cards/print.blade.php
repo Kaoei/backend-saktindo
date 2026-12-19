@@ -178,6 +178,9 @@
             <div class="label">Saldo Akhir Periode</div>
             <div class="val" style="color: {{ $saldoAkhirPeriode < 0 ? '#b30000' : '#0033cc' }};">{{ number_format($saldoAkhirPeriode) }} {{ $currentProduct?->unit ?: 'pcs' }}</div>
             <div class="subval">Valuasi: {{ $totalValuasiSaldo < 0 ? '-Rp ' : 'Rp ' }}{{ number_format(abs($totalValuasiSaldo), 0, ',', '.') }}</div>
+            @if(($totalPendingQty ?? 0) > 0)
+                <div class="subval" style="color: #b45309; font-weight: bold;">+{{ number_format($totalPendingQty) }} Pending belum di rak</div>
+            @endif
         </td>
     </tr>
 </table>
@@ -254,10 +257,31 @@
                 <td>{{ $m->notes ?: '-' }}</td>
             </tr>
         @empty
-            <tr>
-                <td colspan="13" class="text-center" style="padding: 15px;">Belum ada catatan mutasi transaksi pada rentang periode ini.</td>
-            </tr>
+            @if(empty($pendingInbounds) || $pendingInbounds->isEmpty())
+                <tr>
+                    <td colspan="13" class="text-center" style="padding: 15px;">Belum ada catatan mutasi transaksi pada rentang periode ini.</td>
+                </tr>
+            @endif
         @endforelse
+        @if(isset($pendingInbounds) && $pendingInbounds->isNotEmpty())
+            @foreach($pendingInbounds as $pinb)
+                <tr style="background-color: #fffbeb;">
+                    <td class="text-center fw-bold">P</td>
+                    <td class="text-center">{{ $pinb->received_date ? \Carbon\Carbon::parse($pinb->received_date)->format('d/m/Y') : '-' }}</td>
+                    <td>{{ $pinb->supplierProduct ? ($pinb->supplierProduct->item_name . ' (' . ($pinb->supplierProduct->sku ?: '-') . ')') : '-' }}</td>
+                    <td>{{ $pinb->resolved_ref ?? $pinb->id }}</td>
+                    <td>Pending (Belum di Rak)</td>
+                    <td class="text-center">Belum di Rak</td>
+                    <td class="text-end fw-bold" style="color: #b45309;">+{{ number_format($pinb->pending_qty ?? $pinb->remaining_qty) }}</td>
+                    <td class="text-end">-</td>
+                    <td class="text-end">Belum di rak</td>
+                    <td class="text-end">Rp {{ number_format((float) ($pinb->pending_unit_cost ?? 0), 0, ',', '.') }}</td>
+                    <td class="text-end">Rp {{ number_format((float) ($pinb->pending_total_value ?? 0), 0, ',', '.') }}</td>
+                    <td class="text-end">-</td>
+                    <td>Barang masuk {{ $pinb->id }} menunggu alokasi rak</td>
+                </tr>
+            @endforeach
+        @endif
     </tbody>
     <tfoot>
         <tr class="bg-light fw-bold">

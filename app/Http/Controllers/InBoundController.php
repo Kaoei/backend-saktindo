@@ -44,7 +44,12 @@ class InBoundController extends Controller
                 ->orWhere('notes', 'like', '%Migrasi%');
         })->count();
 
-        return view('inbound.index', compact('inbounds', 'showSaldoAwal', 'saldoAwalCount'));
+        $pendingQtyByProduct = InBound::selectRaw('supplier_product_id, SUM(CASE WHEN qty_received > COALESCE(qty_allocated, 0) THEN (qty_received - COALESCE(qty_allocated, 0)) ELSE 0 END) as pending_qty')
+            ->whereIn('status', ['pending', 'partial'])
+            ->groupBy('supplier_product_id')
+            ->pluck('pending_qty', 'supplier_product_id');
+
+        return view('inbound.index', compact('inbounds', 'showSaldoAwal', 'saldoAwalCount', 'pendingQtyByProduct'));
     }
 
     public function create()

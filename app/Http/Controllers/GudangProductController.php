@@ -109,7 +109,13 @@ class GudangProductController extends Controller
             ->where('status', 'partial')
             ->latest()
             ->get();
-        $pendingInboundsCount = InBound::where('status', 'pending')->count();
+        $pendingInbounds = InBound::with(['supplierProduct', 'supplierPo'])
+            ->where('status', 'pending')
+            ->where('qty_received', '>', 0)
+            ->latest('received_date')
+            ->latest('id')
+            ->get();
+        $pendingInboundsCount = $pendingInbounds->count();
 
         return view('gudang_product.index', compact(
             'products',
@@ -127,6 +133,7 @@ class GudangProductController extends Controller
             'subCategories',
             'supplierProducts',
             'partialInbounds',
+            'pendingInbounds',
             'pendingInboundsCount'
         ));
     }

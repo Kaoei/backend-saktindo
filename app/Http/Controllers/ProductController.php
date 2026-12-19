@@ -61,6 +61,15 @@ class ProductController extends Controller
 
         $products = $query->latest()->paginate(15)->withQueryString();
 
+        $pageProductIds = $products->getCollection()->pluck('id')->filter()->values();
+        $pendingQtyByProduct = $pageProductIds->isNotEmpty()
+            ? \App\Models\InBound::selectRaw('supplier_product_id, SUM(CASE WHEN qty_received > COALESCE(qty_allocated, 0) THEN (qty_received - COALESCE(qty_allocated, 0)) ELSE 0 END) as pending_qty')
+                ->whereIn('supplier_product_id', $pageProductIds)
+                ->whereIn('status', ['pending', 'partial'])
+                ->groupBy('supplier_product_id')
+                ->pluck('pending_qty', 'supplier_product_id')
+            : collect();
+
         return view('products.index', compact(
             'products',
             'search',
@@ -68,7 +77,8 @@ class ProductController extends Controller
             'brand',
             'stockStatus',
             'categoriesList',
-            'brandsList'
+            'brandsList',
+            'pendingQtyByProduct'
         ));
     }
 
