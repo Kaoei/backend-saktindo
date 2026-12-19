@@ -333,7 +333,13 @@ Route::middleware('auth')->group(function () {
     Route::resource('/categories', CategoryController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::resource('/sub-categories', SubCategoryController::class)->only(['index', 'store', 'update', 'destroy']);
     Route::resource('/variants', VariantController::class)->only(['index', 'store', 'update', 'destroy']);
-    Route::resource('/returs', ReturController::class)->only(['index', 'store', 'update', 'destroy']);
+    Route::get('/returs/api/sales-order/{salesOrder}/items', [ReturController::class, 'apiSalesOrderItems'])->name('returs.api.sales-order-items');
+    Route::get('/returs/api/supplier-po/{supplierPo}/items', [ReturController::class, 'apiSupplierPoItems'])->name('returs.api.supplier-po-items');
+    Route::get('/returs/create', [ReturController::class, 'create'])->name('returs.create');
+    Route::get('/returs/{retur}/pdf', [ReturController::class, 'pdf'])->name('returs.pdf');
+    Route::patch('/returs/{retur}/receive', [ReturController::class, 'receive'])->name('returs.receive');
+    Route::patch('/returs/{retur}/cancel', [ReturController::class, 'cancel'])->name('returs.cancel');
+    Route::resource('/returs', ReturController::class)->only(['index', 'store', 'show', 'update', 'destroy']);
     Route::resource('/internal-invoices', InternalInvoiceController::class)->only(['index', 'create', 'store', 'destroy']);
     Route::resource('/rekening-banks', RekeningBankController::class)->except(['show']);
 });

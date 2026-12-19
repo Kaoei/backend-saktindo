@@ -9,13 +9,20 @@
     <!-- PO Details -->
     <div class="col-md-4">
         <div class="card border-0 shadow-sm mb-4">
-            <div class="card-header bg-white py-3 d-flex align-items-center justify-content-between">
+            <div class="card-header bg-white py-3 d-flex align-items-center justify-content-between flex-wrap gap-2">
                 <h5 class="card-title mb-0 fw-semibold">Informasi PO</h5>
-                @if(($canEditPo ?? false) && $supplierPo->status !== 'cancelled')
-                    <a href="{{ route('supplier-po.edit', $supplierPo->id) }}" class="btn btn-sm btn-outline-warning">
-                        <i class="feather icon-edit me-1"></i> Edit PO
-                    </a>
-                @endif
+                <div class="d-flex flex-wrap gap-1">
+                    @if($supplierPo->status !== 'cancelled')
+                        <a href="{{ route('returs.create', ['type' => 'purchase', 'supplier_po_id' => $supplierPo->id]) }}" class="btn btn-sm btn-outline-danger">
+                            <i class="feather icon-rotate-ccw me-1"></i> Retur ke Supplier
+                        </a>
+                    @endif
+                    @if(($canEditPo ?? false) && $supplierPo->status !== 'cancelled')
+                        <a href="{{ route('supplier-po.edit', $supplierPo->id) }}" class="btn btn-sm btn-outline-warning">
+                            <i class="feather icon-edit me-1"></i> Edit PO
+                        </a>
+                    @endif
+                </div>
             </div>
             <div class="card-body">
                 <table class="table table-borderless align-middle mb-0">

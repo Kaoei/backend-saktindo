@@ -8,6 +8,8 @@ use App\Models\GudangProduct;
 use App\Models\InBound;
 use App\Models\Product;
 use App\Models\Rak;
+use App\Models\Retur;
+use App\Models\ReturItem;
 use App\Models\SalesOrder;
 use App\Models\StockMutation;
 use App\Models\SubCategory;
@@ -16,6 +18,7 @@ use App\Models\SupplierPO;
 use App\Models\SupplierProduct;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class StockSyncService
 {
@@ -1626,6 +1629,249 @@ class StockSyncService
                     self::syncProductCatalog($sp);
                 }
             }
+        });
+    }
+
+    /**
+     * Synchronize physical rack stock & Kartu Stok (StockMutation) when a Retur Barang
+     * reaches status 'received'. Idempotent via returs.stock_synced flag.
+     *
+     * Rules:
+     * - Retur Penjualan (sales): only items with condition = 'good' add stock to target rack.
+     *   Items with condition = 'damaged' are recorded for audit only and do NOT add sellable stock.
+     * - Retur Pembelian (purchase): items with a rack_id deduct stock from that rack (validating availability).
+     */
+    public static function syncReturStock(Retur $retur): void
+    {
+        DB::transaction(function () use ($retur) {
+            $lockedRetur = Retur::with(['items', 'supplier', 'supplierPo.supplier', 'salesOrder', 'customer'])
+                ->where('id', $retur->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            if ($lockedRetur->stock_synced || $lockedRetur->status !== 'received') {
+                return;
+            }
+
+            if ($lockedRetur->items->isEmpty()) {
+                return;
+            }
+
+            $isPurchase = $lockedRetur->is_purchase;
+            $partyName = $lockedRetur->party_display_name;
+            $txDate = $lockedRetur->received_date
+                ? $lockedRetur->received_date->format('Y-m-d') . ' ' . now()->format('H:i:s')
+                : now();
+
+            foreach ($lockedRetur->items as $item) {
+                $qty = (int) $item->qty;
+                if ($qty <= 0) {
+                    continue;
+                }
+
+                $sp = $item->supplier_product_id ? SupplierProduct::find($item->supplier_product_id) : null;
+                if (!$sp) {
+                    $sp = self::resolveSupplierProductForSalesItem($item);
+                }
+                if (!$sp) {
+                    continue;
+                }
+
+                $rackId = trim((string) ($item->rack_id ?? ''));
+
+                if ($isPurchase) {
+                    // Retur Pembelian (ke Supplier): potong stok dari rak asal
+                    if ($rackId === '') {
+                        if ($item->condition === ReturItem::CONDITION_DAMAGED) {
+                            // Barang reject yang belum pernah masuk rak: tidak potong stok rak
+                            continue;
+                        }
+                        throw ValidationException::withMessages([
+                            'items' => "Rak asal wajib dipilih untuk barang retur ke supplier ({$item->product_name}).",
+                        ]);
+                    }
+
+                    $gp = GudangProduct::where('supplier_product_id', $sp->id)
+                        ->where('rack_id', $rackId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    $available = (int) ($gp?->qty ?? 0);
+                    if (!$gp || $available < $qty) {
+                        throw ValidationException::withMessages([
+                            'items' => "Stok {$item->product_name} di rak {$rackId} tidak mencukupi untuk retur ke supplier (tersedia: {$available}, diretur: {$qty}).",
+                        ]);
+                    }
+
+                    $gp->update(['qty' => $available - $qty]);
+
+                    $unitCost = (float) $item->unit_price > 0
+                        ? (float) $item->unit_price
+                        : (float) ($sp->last_purchase_price ?: $gp->price ?: 0);
+
+                    StockMutationService::recordMutation([
+                        'supplier_product_id' => $sp->id,
+                        'gudang_product_id'   => $gp->id,
+                        'rack_id'             => $gp->rack_id,
+                        'gudang_type'         => $gp->gudang_type,
+                        'transaction_date'    => $txDate,
+                        'mutation_type'       => 'return',
+                        'reference_type'      => 'retur',
+                        'reference_id'        => $lockedRetur->id,
+                        'reference_number'    => $lockedRetur->id,
+                        'qty_in'              => 0,
+                        'qty_out'             => $qty,
+                        'unit_cost'           => $unitCost,
+                        'notes'               => "Retur Pembelian ke Supplier ({$partyName})" . ($item->reason ? " - {$item->reason}" : ''),
+                    ]);
+
+                    self::syncProductCatalog($sp);
+                } else {
+                    // Retur Penjualan (dari Customer): hanya kondisi Baik yang menambah stok rak
+                    if ($item->condition === ReturItem::CONDITION_DAMAGED) {
+                        continue;
+                    }
+
+                    if ($rackId === '') {
+                        throw ValidationException::withMessages([
+                            'items' => "Rak tujuan wajib dipilih untuk retur penjualan kondisi baik ({$item->product_name}).",
+                        ]);
+                    }
+
+                    $rack = Rak::where('rak_kode', $rackId)->first();
+                    $gudangType = strtoupper($rack->gudang ?? 'JS');
+
+                    $gp = GudangProduct::where('supplier_product_id', $sp->id)
+                        ->where('rack_id', $rackId)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($gp) {
+                        $gp->update([
+                            'qty' => (int) $gp->qty + $qty,
+                            'status' => 'stored',
+                        ]);
+                    } else {
+                        $gp = GudangProduct::create([
+                            'id' => GudangProduct::generateId($sp->sku ?? null),
+                            'supplier_product_id' => $sp->id,
+                            'rack_id' => $rackId,
+                            'gudang_type' => $gudangType,
+                            'qty' => $qty,
+                            'price' => (float) ($sp->last_purchase_price ?: $item->unit_price ?: 0),
+                            'discount' => 0,
+                            'status' => 'stored',
+                        ]);
+                    }
+
+                    $unitCost = (float) ($sp->last_purchase_price > 0 ? $sp->last_purchase_price : ($item->unit_price ?: $gp->price ?: 0));
+
+                    StockMutationService::recordMutation([
+                        'supplier_product_id' => $sp->id,
+                        'gudang_product_id'   => $gp->id,
+                        'rack_id'             => $rackId,
+                        'gudang_type'         => $gp->gudang_type ?? $gudangType,
+                        'transaction_date'    => $txDate,
+                        'mutation_type'       => 'return',
+                        'reference_type'      => 'retur',
+                        'reference_id'        => $lockedRetur->id,
+                        'reference_number'    => $lockedRetur->id,
+                        'qty_in'              => $qty,
+                        'qty_out'             => 0,
+                        'unit_cost'           => $unitCost,
+                        'notes'               => "Retur Penjualan Kondisi Baik ({$partyName})" . ($item->reason ? " - {$item->reason}" : ''),
+                    ]);
+
+                    self::syncProductCatalog($sp);
+                }
+            }
+
+            $lockedRetur->update([
+                'stock_synced' => true,
+                'received_date' => $lockedRetur->received_date ?: now()->toDateString(),
+            ]);
+        });
+    }
+
+    /**
+     * Reverse any previously synced stock mutations when a received Retur is cancelled,
+     * reverted to pending, or deleted.
+     */
+    public static function reverseReturStock(Retur $retur, ?string $reason = null): void
+    {
+        DB::transaction(function () use ($retur, $reason) {
+            $lockedRetur = Retur::where('id', $retur->id)->lockForUpdate()->firstOrFail();
+
+            if (!$lockedRetur->stock_synced) {
+                return;
+            }
+
+            $mutations = StockMutation::whereIn('reference_type', ['retur', 'retur_reversal'])
+                ->where('reference_id', $lockedRetur->id)
+                ->orderBy('id')
+                ->get();
+
+            $grouped = [];
+            foreach ($mutations as $mut) {
+                $key = $mut->supplier_product_id . '|' . ($mut->gudang_product_id ?: '') . '|' . ($mut->rack_id ?: '');
+                if (!isset($grouped[$key])) {
+                    $grouped[$key] = [
+                        'supplier_product_id' => $mut->supplier_product_id,
+                        'gudang_product_id'   => $mut->gudang_product_id,
+                        'rack_id'             => $mut->rack_id,
+                        'gudang_type'         => $mut->gudang_type,
+                        'unit_cost'           => (float) $mut->unit_cost,
+                        'net_in'              => 0, // positive = stock was added, negative = stock was deducted
+                    ];
+                }
+                $grouped[$key]['net_in'] += ((int) $mut->qty_in - (int) $mut->qty_out);
+            }
+
+            foreach ($grouped as $entry) {
+                $netIn = (int) $entry['net_in'];
+                if ($netIn === 0) {
+                    continue;
+                }
+
+                $gp = !empty($entry['gudang_product_id'])
+                    ? GudangProduct::where('id', $entry['gudang_product_id'])->lockForUpdate()->first()
+                    : GudangProduct::where('supplier_product_id', $entry['supplier_product_id'])
+                        ->when(!empty($entry['rack_id']), fn ($q) => $q->where('rack_id', $entry['rack_id']))
+                        ->lockForUpdate()
+                        ->first();
+
+                if ($gp) {
+                    // Reverse: if netIn > 0 (was added), subtract; if netIn < 0 (was deducted), add back
+                    $gp->update(['qty' => (int) $gp->qty - $netIn]);
+                }
+
+                $sp = SupplierProduct::find($entry['supplier_product_id']);
+                $unitCost = $entry['unit_cost'] > 0
+                    ? $entry['unit_cost']
+                    : (float) ($sp?->last_purchase_price ?? $gp?->price ?? 0);
+
+                StockMutationService::recordMutation([
+                    'supplier_product_id' => $entry['supplier_product_id'],
+                    'gudang_product_id'   => $gp?->id ?? $entry['gudang_product_id'],
+                    'rack_id'             => $gp?->rack_id ?? $entry['rack_id'],
+                    'gudang_type'         => $gp?->gudang_type ?? $entry['gudang_type'],
+                    'transaction_date'    => now(),
+                    'mutation_type'       => 'adjustment',
+                    'reference_type'      => 'retur_reversal',
+                    'reference_id'        => $lockedRetur->id,
+                    'reference_number'    => 'REV-' . $lockedRetur->id,
+                    'qty_in'              => $netIn < 0 ? abs($netIn) : 0,
+                    'qty_out'             => $netIn > 0 ? $netIn : 0,
+                    'unit_cost'           => $unitCost,
+                    'notes'               => $reason ?: ('Pembatalan/Penghapusan Retur ' . $lockedRetur->id),
+                ]);
+
+                if ($sp) {
+                    self::syncProductCatalog($sp);
+                }
+            }
+
+            $lockedRetur->update(['stock_synced' => false]);
         });
     }
 }

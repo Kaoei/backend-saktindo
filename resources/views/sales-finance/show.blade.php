@@ -121,6 +121,11 @@
                     );
                 @endphp
                 <div class="d-flex flex-wrap gap-2">
+                    @if($order->order_status !== 'cancelled')
+                        <a href="{{ route('returs.create', ['type' => 'sales', 'sales_order_id' => $order->id]) }}" class="btn btn-outline-warning btn-sm">
+                            <i class="feather icon-rotate-ccw me-1"></i> Buat Retur
+                        </a>
+                    @endif
                     @if($canEditSo)
                         <a href="{{ route('sales-finance.edit', $order) }}" class="btn btn-outline-primary btn-sm">
                             <i class="feather icon-edit me-1"></i> Edit SO
