@@ -101,13 +101,31 @@
         <tbody>
             @php
                 $printItems = $warehouseTask->ordered_items;
+                $availableRacksByItem = $availableRacksByItem ?? [];
             @endphp
             @if($printItems && $printItems->isNotEmpty())
                 @foreach($printItems as $item)
+                    @php
+                        $availRacks = $availableRacksByItem[$item->id] ?? [];
+                        $availText = collect($availRacks)
+                            ->map(fn ($ar) => $ar['rack_id'] . ' (' . $ar['qty'] . ')')
+                            ->implode(', ');
+                    @endphp
                     <tr>
                         <td class="text-center">[ ]</td>
                         <td>{{ $item->product_name }}</td>
-                        <td class="text-center">{{ $item->rack_id ?: '-' }}</td>
+                        <td class="text-center">
+                            @if(!empty($item->rack_id))
+                                {{ $item->rack_id }}
+                                @if($availText !== '' && count($availRacks) > 1)
+                                    <div style="font-size: 9px; font-weight: 400; margin-top: 2px;">Rak: {{ $availText }}</div>
+                                @endif
+                            @elseif($availText !== '')
+                                {{ $availText }}
+                            @else
+                                -
+                            @endif
+                        </td>
                         <td class="text-center">{{ number_format((float) $item->quantity, 2, ',', '.') }} {{ $item->unit ?: 'pcs' }}</td>
                         <td class="text-center">___________</td>
                     </tr>

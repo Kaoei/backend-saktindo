@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\WarehouseTask;
 use App\Models\SalesOrder;
+use App\Models\SupplierProduct;
 use App\Models\Invoice;
 use App\Models\User;
 use App\Services\StockSyncService;
@@ -147,6 +148,85 @@ class WarehouseTaskController extends Controller
             ->with('success', 'Warehouse task berhasil dibuat');
     }
 
+    /**
+     * Build a map of available storage racks (qty > 0) keyed by SalesOrderItem ID
+     * using a single batch query (zero N+1).
+     *
+     * @param  \Illuminate\Support\Collection  $orderedItems
+     * @return array<int|string, array<int, array{rack_id: string, gudang: string, location: string, qty: int}>>
+     */
+    private function buildAvailableRacksByItem($orderedItems): array
+    {
+        if (!$orderedItems || $orderedItems->isEmpty()) {
+            return [];
+        }
+
+        $codes = $orderedItems->pluck('product_code')->map(fn ($v) => trim((string) $v))->filter()->unique()->values();
+        $names = $orderedItems->pluck('product_name')->map(fn ($v) => trim((string) $v))->filter()->unique()->values();
+
+        if ($codes->isEmpty() && $names->isEmpty()) {
+            return [];
+        }
+
+        $supplierProducts = SupplierProduct::with(['gudangProducts' => function ($q) {
+            $q->with('rack')
+                ->where('qty', '>', 0)
+                ->whereNotNull('rack_id')
+                ->where('rack_id', '!=', '')
+                ->orderByDesc('qty');
+        }])
+            ->where(function ($q) use ($codes, $names) {
+                if ($codes->isNotEmpty()) {
+                    $q->whereIn('id', $codes)
+                        ->orWhereIn('sku', $codes)
+                        ->orWhereIn('part_number', $codes);
+                }
+                if ($names->isNotEmpty()) {
+                    $q->orWhereIn('item_name', $names);
+                }
+            })
+            ->get();
+
+        $result = [];
+        foreach ($orderedItems as $item) {
+            $code = trim((string) ($item->product_code ?? ''));
+            $name = trim((string) ($item->product_name ?? ''));
+
+            $matchedSp = null;
+            if ($code !== '') {
+                $matchedSp = $supplierProducts->first(fn (SupplierProduct $sp) =>
+                    (string) $sp->id === $code
+                    || (string) ($sp->sku ?? '') === $code
+                    || (string) ($sp->part_number ?? '') === $code
+                );
+            }
+            if (!$matchedSp && $name !== '') {
+                $nameLower = strtolower($name);
+                $matchedSp = $supplierProducts->first(fn (SupplierProduct $sp) => strtolower(trim((string) $sp->item_name)) === $nameLower);
+            }
+
+            $racksList = [];
+            if ($matchedSp && $matchedSp->gudangProducts) {
+                foreach ($matchedSp->gudangProducts as $gp) {
+                    $rackCode = trim((string) ($gp->rack_id ?? ''));
+                    if ($rackCode === '' || (int) $gp->qty <= 0) {
+                        continue;
+                    }
+                    $racksList[] = [
+                        'rack_id' => $rackCode,
+                        'gudang' => strtoupper((string) ($gp->rack->gudang ?? $gp->gudang_type ?? '-')),
+                        'location' => (string) ($gp->rack->location ?? ''),
+                        'qty' => (int) $gp->qty,
+                    ];
+                }
+            }
+
+            $result[$item->id] = $racksList;
+        }
+
+        return $result;
+    }
+
     public function edit(WarehouseTask $warehouseTask)
     {
         $warehouseTask->load([
@@ -158,8 +238,9 @@ class WarehouseTaskController extends Controller
         $salesOrders = SalesOrder::with('items')->latest()->get();
         $invoices = Invoice::latest()->get();
         $racks = \App\Models\Rak::orderBy('rak_kode')->get();
+        $availableRacksByItem = $this->buildAvailableRacksByItem($warehouseTask->ordered_items);
 
-        return view('warehouse-task.edit', compact('warehouseTask', 'salesOrders', 'invoices', 'racks'));
+        return view('warehouse-task.edit', compact('warehouseTask', 'salesOrders', 'invoices', 'racks', 'availableRacksByItem'));
     }
 
     public function update(Request $request, WarehouseTask $warehouseTask)
@@ -291,12 +372,15 @@ class WarehouseTaskController extends Controller
         $warehouseTask->load([
             'salesOrder.items',
             'salesOrder.creator',
+            'invoice.salesOrders.items',
             'invoice.salesOrders.creator',
         ]);
 
+        $availableRacksByItem = $this->buildAvailableRacksByItem($warehouseTask->ordered_items);
+
         $pdf = \Barryvdh\DomPDF\Facade\Pdf::loadView(
             'warehouse-task.print',
-            compact('warehouseTask')
+            compact('warehouseTask', 'availableRacksByItem')
         );
 
         return $pdf->download(
