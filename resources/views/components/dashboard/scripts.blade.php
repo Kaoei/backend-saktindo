@@ -114,4 +114,75 @@
             }
         });
     });
+
+    // Global anti-accidental-submit guard for multi-item ERP forms (prevents Enter key / scanner from auto-saving mid-entry)
+    (function () {
+        function markExplicitSubmit(form) {
+            if (!form) return;
+            form.dataset.allowExplicitSubmit = '1';
+            clearTimeout(form._explicitSubmitTimer);
+            form._explicitSubmitTimer = setTimeout(function () {
+                delete form.dataset.allowExplicitSubmit;
+            }, 2500);
+        }
+
+        function isSubmitControl(el) {
+            if (!el || !el.closest) return false;
+            return Boolean(el.closest('button[type="submit"], input[type="submit"]'));
+        }
+
+        // Capture mouse/touch click on actual submit buttons
+        ['pointerdown', 'mousedown', 'click'].forEach(function (evtName) {
+            document.addEventListener(evtName, function (e) {
+                const submitBtn = e.target && e.target.closest ? e.target.closest('button[type="submit"], input[type="submit"]') : null;
+                if (!submitBtn) return;
+                const form = submitBtn.form || submitBtn.closest('form[data-prevent-enter-submit="true"]');
+                if (form && form.getAttribute('data-prevent-enter-submit') === 'true') {
+                    markExplicitSubmit(form);
+                }
+            }, true);
+        });
+
+        // Layer 1: Block Enter key inside inputs/selects on guarded forms (allow Enter in textarea & on focused submit button)
+        document.addEventListener('keydown', function (e) {
+            if (e.key !== 'Enter' && e.keyCode !== 13) return;
+            const target = e.target;
+            if (!target || !target.closest) return;
+
+            const form = target.closest('form[data-prevent-enter-submit="true"]');
+            if (!form) return;
+
+            const tag = (target.tagName || '').toUpperCase();
+            if (tag === 'TEXTAREA') return;
+
+            if (isSubmitControl(target)) {
+                markExplicitSubmit(form);
+                return;
+            }
+
+            // Allow Select2 search input to select highlighted option without submitting the form
+            if (target.classList && target.classList.contains('select2-search__field')) {
+                return;
+            }
+
+            e.preventDefault();
+        }, true);
+
+        // Layer 2: Block any implicit submit that did NOT originate from explicitly activating a submit button
+        document.addEventListener('submit', function (e) {
+            const form = e.target;
+            if (!form || !form.getAttribute || form.getAttribute('data-prevent-enter-submit') !== 'true') return;
+
+            const isExplicit = form.dataset.allowExplicitSubmit === '1';
+            const activeIsSubmit = isSubmitControl(document.activeElement);
+
+            if (!isExplicit && !activeIsSubmit) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                return false;
+            }
+
+            delete form.dataset.allowExplicitSubmit;
+        }, true);
+    })();
 </script>

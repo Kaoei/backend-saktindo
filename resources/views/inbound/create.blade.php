@@ -60,7 +60,7 @@
                     </div>
                 @endif
 
-                <form method="POST" action="{{ route('inbound.store') }}" id="inbound-form">
+                <form method="POST" action="{{ route('inbound.store') }}" id="inbound-form" data-prevent-enter-submit="true">
                     @csrf
 
                     <!-- Selection Header -->

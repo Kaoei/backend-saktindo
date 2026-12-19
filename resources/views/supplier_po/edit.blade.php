@@ -83,7 +83,7 @@
     </div>
 </div>
 
-<form action="{{ route('supplier-po.update', $supplierPo->id) }}" method="POST" id="po-form" class="mt-4">
+<form action="{{ route('supplier-po.update', $supplierPo->id) }}" method="POST" id="po-form" class="mt-4" data-prevent-enter-submit="true">
     @csrf
     @method('PUT')
     <div class="row">
@@ -552,8 +552,12 @@
                 </tr>
             `;
 
-            $('#items-body').append(newRow);
+            const $newRow = $(newRow);
+            $('#items-body').append($newRow);
             rowCount++;
+            if (typeof window.initSelect2 === 'function') {
+                window.initSelect2($newRow.find('.product-select'));
+            }
             calculateGrandTotal();
         });
 

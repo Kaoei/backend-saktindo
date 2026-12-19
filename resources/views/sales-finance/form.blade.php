@@ -116,7 +116,7 @@
 
 <div class="row">
     <div class="col-12">
-        <form method="POST" action="{{ $action }}" class="card">
+        <form method="POST" action="{{ $action }}" class="card" data-prevent-enter-submit="true">
             @csrf
             @if($method !== 'POST') @method($method) @endif
             <div class="card-header">

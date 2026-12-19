@@ -113,7 +113,7 @@
     </div>
 </div>
 
-<form action="{{ route('supplier-po.store') }}" method="POST" id="po-form" class="mt-4">
+<form action="{{ route('supplier-po.store') }}" method="POST" id="po-form" class="mt-4" data-prevent-enter-submit="true">
     @csrf
     <div class="row">
         <!-- Main Form -->
@@ -589,6 +589,9 @@
             $('#items-body').append($newRow);
             rowCount++;
             bindRowEvents($newRow);
+            if (typeof window.initSelect2 === 'function') {
+                window.initSelect2($newRow.find('.product-select'));
+            }
         });
 
         // Remove row
@@ -1137,12 +1140,21 @@
         updateGrandTotal();
         updateLinkedInboundBanner();
 
-        // Proteksi double-submit pada form buat PO
-        $('#po-form').on('submit', function() {
+        // Konfirmasi & proteksi double-submit pada form buat PO (mencegah tersimpan tak sengaja saat masih input barang)
+        $('#po-form').on('submit', function(e) {
             const $btn = $('#btn-submit-po');
             if ($btn.prop('disabled')) {
+                e.preventDefault();
                 return false;
             }
+
+            const itemCount = $('#items-body .item-row').length;
+            const totalText = ($('#grand-total').text() || 'Rp 0').trim();
+            if (!confirm(`Simpan Supplier PO dengan ${itemCount} barang (Grand Total: ${totalText})?\nPastikan seluruh barang sudah selesai diinput.`)) {
+                e.preventDefault();
+                return false;
+            }
+
             $btn.prop('disabled', true)
                 .html('<span class="spinner-border spinner-border-sm me-1" role="status" aria-hidden="true"></span> Menyimpan...');
         });
