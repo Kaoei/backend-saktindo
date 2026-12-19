@@ -91,6 +91,9 @@
                         <button type="button" id="btn-open-batch-payment" class="btn btn-sm btn-success text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#batchPaymentModal" data-toggle="modal" data-target="#batchPaymentModal" disabled>
                             <i class="feather icon-check-square me-1"></i> Pelunasan Sekaligus (<span id="selected-ar-count">0</span>)
                         </button>
+                        <button type="button" id="btn-clear-ar-selection" class="btn btn-sm btn-outline-secondary d-none" title="Kosongkan semua invoice yang dipilih">
+                            <i class="feather icon-x me-1"></i> Kosongkan Pilihan
+                        </button>
                     @endif
                 </div>
             </div>
@@ -200,7 +203,7 @@
                                         ? ($invoice->tax_type === 'sjb_pajak' ? 'NEARBY PAJAK' : 'NEARBY NON PAJAK')
                                         : strtoupper(str_replace('_', ' ', (string) $invoice->tax_type));
                                 @endphp
-                                <tr>
+                                <tr data-invoice-id="{{ $invoice->id }}" data-can-batch-pay="{{ $canBatchPay ? '1' : '0' }}">
                                     <td class="text-center">
                                         @if($canBatchPay)
                                             <input type="checkbox"
@@ -744,8 +747,9 @@
     <script src="https://cdn.datatables.net/1.13.8/js/dataTables.bootstrap5.min.js"></script>
     <script>
         $(function () {
+            let arTable = null;
             if ($('#ar-table').length) {
-                $('#ar-table').DataTable({
+                arTable = $('#ar-table').DataTable({
                     paging: false,
                     info: false,
                     order: [],
@@ -762,15 +766,92 @@
                 $('#formEditFakturPajakAr').attr('action', $(this).data('action') || '');
             });
 
-            // Batch multi-select pelunasan piutang
+            // Batch multi-select pelunasan piutang (persisted across search, filter, and pagination via sessionStorage)
+            const AR_SELECTION_STORAGE_KEY = 'finance_ar_selected_invoices_v1';
+            const arBatchJustCompleted = @json((bool) session('ar_batch_code'));
             const selectedAr = new Map();
-            const fmtRp = (v) => 'Rp ' + Math.round(v || 0).toLocaleString('id-ID');
+            const fmtRp = (v) => {
+                const num = Math.round((Number(v) || 0) * 100) / 100;
+                const hasDecimals = Math.abs(num - Math.round(num)) > 0.001;
+                return 'Rp ' + new Intl.NumberFormat('id-ID', {
+                    minimumFractionDigits: hasDecimals ? 2 : 0,
+                    maximumFractionDigits: hasDecimals ? 2 : 0
+                }).format(num);
+            };
+
+            function saveSelectedAr() {
+                try {
+                    const serialized = Array.from(selectedAr.entries());
+                    if (serialized.length > 0) {
+                        sessionStorage.setItem(AR_SELECTION_STORAGE_KEY, JSON.stringify(serialized));
+                    } else {
+                        sessionStorage.removeItem(AR_SELECTION_STORAGE_KEY);
+                    }
+                } catch (e) {}
+            }
+
+            function loadSelectedAr() {
+                try {
+                    if (arBatchJustCompleted) {
+                        sessionStorage.removeItem(AR_SELECTION_STORAGE_KEY);
+                        return;
+                    }
+                    const raw = sessionStorage.getItem(AR_SELECTION_STORAGE_KEY);
+                    if (!raw) return;
+                    const parsed = JSON.parse(raw);
+                    if (!Array.isArray(parsed)) return;
+                    parsed.forEach(function (entry) {
+                        if (Array.isArray(entry) && entry.length === 2 && entry[0] && entry[1]) {
+                            const id = String(entry[0]);
+                            selectedAr.set(id, {
+                                number: String(entry[1].number || id),
+                                customer: String(entry[1].customer || '-'),
+                                outstanding: parseFloat(entry[1].outstanding) || 0,
+                            });
+                        }
+                    });
+                } catch (e) {}
+            }
+
+            function syncVisibleArCheckboxes() {
+                const $visibleCbs = $('#ar-table tbody .ar-invoice-checkbox');
+                let checkedVisible = 0;
+
+                // Prune any row currently on screen that is already paid / cancelled
+                $('#ar-table tbody tr[data-invoice-id]').each(function () {
+                    const rowId = String($(this).attr('data-invoice-id') || '');
+                    const canPay = String($(this).attr('data-can-batch-pay') || '0') === '1';
+                    if (rowId && !canPay && selectedAr.has(rowId)) {
+                        selectedAr.delete(rowId);
+                    }
+                });
+
+                $visibleCbs.each(function () {
+                    const $cb = $(this);
+                    const id = String($cb.val());
+                    const isSelected = selectedAr.has(id);
+                    $cb.prop('checked', isSelected);
+                    if (isSelected) {
+                        checkedVisible++;
+                        // Keep live outstanding & metadata fresh if visible
+                        selectedAr.set(id, {
+                            number: $cb.data('number') || id,
+                            customer: $cb.data('customer') || '-',
+                            outstanding: parseFloat($cb.data('outstanding')) || 0,
+                        });
+                    }
+                });
+
+                $('#select-all-ar-invoices').prop('checked', $visibleCbs.length > 0 && checkedVisible === $visibleCbs.length);
+            }
 
             function refreshBatchUI() {
                 const count = selectedAr.size;
                 $('#selected-ar-count').text(count);
                 $('#batch-modal-count').text(count);
                 $('#btn-open-batch-payment').prop('disabled', count === 0);
+                $('#btn-submit-batch-payment').prop('disabled', count === 0);
+                $('#btn-clear-ar-selection').toggleClass('d-none', count === 0);
 
                 const $hidden = $('#batch-ar-hidden-inputs').empty();
                 let total = 0;
@@ -780,15 +861,19 @@
                     total += item.outstanding;
                     $hidden.append($('<input>', { type: 'hidden', name: 'invoice_ids[]', value: id }));
                     rows.push(
-                        '<div class="d-flex justify-content-between py-1 border-bottom">' +
+                        '<div class="d-flex justify-content-between align-items-center gap-2 py-1 border-bottom">' +
                         '<span><strong>' + $('<div>').text(item.number).html() + '</strong> &mdash; ' + $('<div>').text(item.customer).html() + '</span>' +
+                        '<span class="d-flex align-items-center gap-2 shrink-0">' +
                         '<span class="fw-semibold text-danger">' + fmtRp(item.outstanding) + '</span>' +
+                        '<button type="button" class="btn btn-sm btn-link text-muted p-0 btn-remove-selected-ar" data-id="' + $('<div>').text(id).html() + '" title="Hapus dari pilihan" aria-label="Hapus dari pilihan">&times;</button>' +
+                        '</span>' +
                         '</div>'
                     );
                 });
 
                 $('#batch-modal-list').html(rows.length ? rows.join('') : 'Belum ada invoice dipilih.');
                 $('#batch-modal-total').text(fmtRp(total));
+                saveSelectedAr();
             }
 
             $(document).on('change', '.ar-invoice-checkbox', function () {
@@ -802,17 +887,54 @@
                     });
                 } else {
                     selectedAr.delete(id);
-                    $('#select-all-ar-invoices').prop('checked', false);
                 }
+                const $visibleCbs = $('#ar-table tbody .ar-invoice-checkbox');
+                $('#select-all-ar-invoices').prop('checked', $visibleCbs.length > 0 && $visibleCbs.filter(':checked').length === $visibleCbs.length);
                 refreshBatchUI();
             });
 
             $('#select-all-ar-invoices').on('change', function () {
                 const checked = $(this).is(':checked');
-                $('.ar-invoice-checkbox').each(function () {
-                    $(this).prop('checked', checked).trigger('change');
+                $('#ar-table tbody .ar-invoice-checkbox').each(function () {
+                    const $cb = $(this);
+                    const id = String($cb.val());
+                    $cb.prop('checked', checked);
+                    if (checked) {
+                        selectedAr.set(id, {
+                            number: $cb.data('number') || id,
+                            customer: $cb.data('customer') || '-',
+                            outstanding: parseFloat($cb.data('outstanding')) || 0,
+                        });
+                    } else {
+                        selectedAr.delete(id);
+                    }
                 });
+                refreshBatchUI();
             });
+
+            $(document).on('click', '.btn-remove-selected-ar', function () {
+                const id = String($(this).attr('data-id') || '');
+                if (!id) return;
+                selectedAr.delete(id);
+                syncVisibleArCheckboxes();
+                refreshBatchUI();
+            });
+
+            $('#btn-clear-ar-selection').on('click', function () {
+                selectedAr.clear();
+                syncVisibleArCheckboxes();
+                refreshBatchUI();
+            });
+
+            if (arTable) {
+                arTable.on('draw.dt', function () {
+                    syncVisibleArCheckboxes();
+                });
+            }
+
+            loadSelectedAr();
+            syncVisibleArCheckboxes();
+            refreshBatchUI();
 
             $('#batch-payment-method').on('change', function () {
                 const isGiro = $(this).val() === 'giro';
@@ -908,6 +1030,11 @@
             });
 
             $('#arPaymentModalForm').on('submit', function () {
+                const paidId = String($('#modal-invoice-id').val() || '');
+                if (paidId && selectedAr.has(paidId)) {
+                    selectedAr.delete(paidId);
+                    saveSelectedAr();
+                }
                 $('#btn-submit-ar-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
             });
 

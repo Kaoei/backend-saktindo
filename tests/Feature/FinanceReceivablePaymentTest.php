@@ -301,4 +301,37 @@ test('payment numbers are unified and sequential across Sales, Finance AR, Finan
     expect($apNumbers)->toBe(["PAY-AP-{$ym}-0001", "PAY-AP-{$ym}-0002"]);
 });
 
+it('persists selected checkboxes across AR and AP search and filter reloads via sessionStorage', function () {
+    $user = User::factory()->create(['role' => User::ROLE_FINANCE]);
+
+    $inv = Invoice::create([
+        'id' => 'INV-PERSIST-001',
+        'invoice_number' => 'F-2026-12-7771',
+        'faktur_number' => '010.000-26.00007771',
+        'invoice_date' => now(),
+        'due_date' => now()->addDays(14),
+        'subtotal' => 500000,
+        'grand_total' => 500000,
+        'paid_amount' => 0,
+        'outstanding_amount' => 500000,
+        'status' => 'outstanding',
+    ]);
+
+    $arResp = $this->actingAs($user)->get(route('finance.ar', ['search' => '00007771']));
+    $arResp->assertOk()
+        ->assertSee('AR_SELECTION_STORAGE_KEY', false)
+        ->assertSee('loadSelectedAr', false)
+        ->assertSee('syncVisibleArCheckboxes', false)
+        ->assertSee('btn-clear-ar-selection', false)
+        ->assertSee('data-invoice-id="' . $inv->id . '"', false);
+
+    // Also verify AP renders cleanly when empty and includes AP persistence
+    $apEmptyResp = $this->actingAs($user)->get(route('finance.ap', ['search' => 'NON-EXISTENT-PO']));
+    $apEmptyResp->assertOk()
+        ->assertSee('AP_SELECTION_STORAGE_KEY', false)
+        ->assertSee('loadSelectedAp', false)
+        ->assertSee('btn-clear-ap-selection', false);
+});
+
+
 

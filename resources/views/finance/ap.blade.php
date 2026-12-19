@@ -140,6 +140,9 @@
                         <button type="button" id="btn-open-ap-batch-payment" class="btn btn-sm btn-danger text-white fw-semibold" data-bs-toggle="modal" data-bs-target="#apBatchPaymentModal" data-toggle="modal" data-target="#apBatchPaymentModal" disabled>
                             <i class="feather icon-check-square me-1"></i> Bayar Tagihan Sekaligus (<span id="selected-ap-count">0</span>)
                         </button>
+                        <button type="button" id="btn-clear-ap-selection" class="btn btn-sm btn-outline-secondary d-none" title="Kosongkan semua tagihan yang dipilih">
+                            <i class="feather icon-x me-1"></i> Kosongkan Pilihan
+                        </button>
                     @endif
                     <a href="{{ route('finance.report.print', ['type' => 'ap']) }}" target="_blank" class="btn btn-sm btn-outline-dark fw-semibold">
                         <i class="feather icon-printer me-1"></i> Print Laporan Hutang
@@ -204,7 +207,7 @@
                                     }
                                     $canBatchPayAp = $isPo && $canConfirm && $payStatus !== 'paid' && $outstanding > 0;
                                 @endphp
-                                <tr>
+                                <tr data-ap-po-id="{{ $purchase->id }}" data-can-batch-pay="{{ $canBatchPayAp ? '1' : '0' }}">
                                     <td class="text-center">
                                         @if($canBatchPayAp)
                                             <input type="checkbox"
@@ -620,11 +623,79 @@
             }
 
             @if(auth()->user()?->canConfirmPayment())
-            // Batch multi-select bayar tagihan hutang sekaligus (AP)
+            // Batch multi-select bayar tagihan hutang sekaligus (AP — persisted across search, filter, and pagination)
+            const AP_SELECTION_STORAGE_KEY = 'finance_ap_selected_pos_v1';
+            const apBatchJustCompleted = @json((bool) session('ap_batch_code'));
             const selectedAp = new Map();
             let currentApBatchTotal = 0;
             const fmtRpAp = (v) => 'Rp ' + Math.round(v || 0).toLocaleString('id-ID');
             const fmtRpApDec = (v) => 'Rp ' + Number(v || 0).toLocaleString('id-ID', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+
+            function saveSelectedAp() {
+                try {
+                    const serialized = Array.from(selectedAp.entries());
+                    if (serialized.length > 0) {
+                        sessionStorage.setItem(AP_SELECTION_STORAGE_KEY, JSON.stringify(serialized));
+                    } else {
+                        sessionStorage.removeItem(AP_SELECTION_STORAGE_KEY);
+                    }
+                } catch (e) {}
+            }
+
+            function loadSelectedAp() {
+                try {
+                    if (apBatchJustCompleted) {
+                        sessionStorage.removeItem(AP_SELECTION_STORAGE_KEY);
+                        return;
+                    }
+                    const raw = sessionStorage.getItem(AP_SELECTION_STORAGE_KEY);
+                    if (!raw) return;
+                    const parsed = JSON.parse(raw);
+                    if (!Array.isArray(parsed)) return;
+                    parsed.forEach(function (entry) {
+                        if (Array.isArray(entry) && entry.length === 2 && entry[0] && entry[1]) {
+                            const id = String(entry[0]);
+                            selectedAp.set(id, {
+                                number: String(entry[1].number || id),
+                                po: String(entry[1].po || ''),
+                                supplier: String(entry[1].supplier || '-'),
+                                outstanding: parseFloat(entry[1].outstanding) || 0,
+                            });
+                        }
+                    });
+                } catch (e) {}
+            }
+
+            function syncVisibleApCheckboxes() {
+                const $visibleCbs = $('#ap-table tbody .ap-po-checkbox');
+                let checkedVisible = 0;
+
+                $('#ap-table tbody tr[data-ap-po-id]').each(function () {
+                    const rowId = String($(this).attr('data-ap-po-id') || '');
+                    const canPay = String($(this).attr('data-can-batch-pay') || '0') === '1';
+                    if (rowId && !canPay && selectedAp.has(rowId)) {
+                        selectedAp.delete(rowId);
+                    }
+                });
+
+                $visibleCbs.each(function () {
+                    const $cb = $(this);
+                    const id = String($cb.val());
+                    const isSelected = selectedAp.has(id);
+                    $cb.prop('checked', isSelected);
+                    if (isSelected) {
+                        checkedVisible++;
+                        selectedAp.set(id, {
+                            number: $cb.data('number') || id,
+                            po: $cb.data('po') || '',
+                            supplier: $cb.data('supplier') || '-',
+                            outstanding: parseFloat($cb.data('outstanding')) || 0,
+                        });
+                    }
+                });
+
+                $('#select-all-ap-pos').prop('checked', $visibleCbs.length > 0 && checkedVisible === $visibleCbs.length);
+            }
 
             function updateApBatchDiffInfo() {
                 const paid = parseFloat($('#ap-batch-payment-amount').val()) || 0;
@@ -664,6 +735,8 @@
                 $('#selected-ap-count').text(count);
                 $('#ap-batch-modal-count').text(count);
                 $('#btn-open-ap-batch-payment').prop('disabled', count === 0);
+                $('#btn-submit-ap-batch-payment').prop('disabled', count === 0);
+                $('#btn-clear-ap-selection').toggleClass('d-none', count === 0);
 
                 const $hidden = $('#batch-ap-hidden-inputs').empty();
                 let total = 0;
@@ -674,9 +747,12 @@
                     $hidden.append($('<input>', { type: 'hidden', name: 'supplier_po_ids[]', value: id }));
                     const labelNo = item.po && item.po !== item.number ? `${item.number} (${item.po})` : item.number;
                     rows.push(
-                        '<div class="d-flex justify-content-between py-1 border-bottom">' +
+                        '<div class="d-flex justify-content-between align-items-center gap-2 py-1 border-bottom">' +
                         '<span><strong>' + $('<div>').text(labelNo).html() + '</strong> &mdash; ' + $('<div>').text(item.supplier).html() + '</span>' +
+                        '<span class="d-flex align-items-center gap-2 shrink-0">' +
                         '<span class="fw-semibold text-danger">' + fmtRpAp(item.outstanding) + '</span>' +
+                        '<button type="button" class="btn btn-sm btn-link text-muted p-0 btn-remove-selected-ap" data-id="' + $('<div>').text(id).html() + '" title="Hapus dari pilihan" aria-label="Hapus dari pilihan">&times;</button>' +
+                        '</span>' +
                         '</div>'
                     );
                 });
@@ -688,6 +764,7 @@
                 $('#ap-batch-rounding-type').val('none');
                 $('#ap-batch-rounding-amount').val(0);
                 updateApBatchDiffInfo();
+                saveSelectedAp();
             }
 
             $('#ap-batch-rounding-type').on('change', function () {
@@ -725,10 +802,41 @@
 
             $('#select-all-ap-pos').on('change', function () {
                 const checked = $(this).is(':checked');
-                $('.ap-po-checkbox').each(function () {
-                    $(this).prop('checked', checked).trigger('change');
+                $('#ap-table tbody .ap-po-checkbox').each(function () {
+                    const $cb = $(this);
+                    const id = String($cb.val());
+                    $cb.prop('checked', checked);
+                    if (checked) {
+                        selectedAp.set(id, {
+                            number: $cb.data('number') || id,
+                            po: $cb.data('po') || '',
+                            supplier: $cb.data('supplier') || '-',
+                            outstanding: parseFloat($cb.data('outstanding')) || 0,
+                        });
+                    } else {
+                        selectedAp.delete(id);
+                    }
                 });
+                refreshApBatchUI();
             });
+
+            $(document).on('click', '.btn-remove-selected-ap', function () {
+                const id = String($(this).attr('data-id') || '');
+                if (!id) return;
+                selectedAp.delete(id);
+                syncVisibleApCheckboxes();
+                refreshApBatchUI();
+            });
+
+            $('#btn-clear-ap-selection').on('click', function () {
+                selectedAp.clear();
+                syncVisibleApCheckboxes();
+                refreshApBatchUI();
+            });
+
+            loadSelectedAp();
+            syncVisibleApCheckboxes();
+            refreshApBatchUI();
 
             $('#apBatchPaymentForm').on('submit', function () {
                 const $btn = $('#btn-submit-ap-batch-payment');
