@@ -78,7 +78,9 @@
                         <label class="form-label">Filter Status</label>
                         <select id="filterStatus" class="form-select">
                             <option value="">Semua Status</option>
+                            <option value="belum_di_rak">Belum di rak</option>
                             <option value="Pending">Pending</option>
+                            <option value="Partial">Partial</option>
                             <option value="Stored">Stored</option>
                             <option value="Cancelled">Cancelled</option>
                         </select>
@@ -408,9 +410,14 @@ $(function () {
         ]
     });
 
-    // Filter Status (kolom 10)
+    // Filter Status (kolom 10) + Filter khusus "Belum di rak" (kolom 9 & 10)
     $('#filterStatus').on('change', function () {
-        table.column(10).search(this.value).draw();
+        const val = this.value || '';
+        if (val === 'belum_di_rak') {
+            table.column(10).search('').draw();
+        } else {
+            table.column(10).search(val).draw();
+        }
     });
 
     // Filter Supplier (kolom 4)
@@ -418,12 +425,24 @@ $(function () {
         table.column(4).search(this.value).draw();
     });
 
-    // Filter Rentang Periode Tanggal Masuk (kolom 1: dd/mm/yyyy)
+    // Filter Khusus: Status "Belum di rak" & Rentang Periode Tanggal Masuk (kolom 1: dd/mm/yyyy)
     $.fn.dataTable.ext.search.push(function (settings, data) {
         if (settings.nTable && settings.nTable.id !== 'inbound-table') {
             return true;
         }
 
+        // 1. Cek Filter Status "Belum di rak"
+        if ($('#filterStatus').val() === 'belum_di_rak') {
+            const rakText = (data[9] || '').toLowerCase();
+            const statusText = (data[10] || '').toLowerCase();
+            const isCancelled = statusText.includes('cancel');
+            const isUnracked = rakText.includes('belum di rak') || statusText.includes('pending') || statusText.includes('partial');
+            if (isCancelled || !isUnracked) {
+                return false;
+            }
+        }
+
+        // 2. Cek Filter Rentang Tanggal Masuk
         const startDate = $('#filterStartDate').val();
         const endDate = $('#filterEndDate').val();
         if (!startDate && !endDate) {
@@ -461,8 +480,8 @@ $(function () {
     // Reset Filter
     $('#resetFilter').on('click', function () {
 
-        $('#filterStatus').val('');
-        $('#filterSupplier').val('');
+        $('#filterStatus').val('').trigger('change.select2');
+        $('#filterSupplier').val('').trigger('change.select2');
         $('#filterStartDate').val('');
         $('#filterEndDate').val('');
 

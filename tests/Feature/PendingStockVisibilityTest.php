@@ -83,11 +83,13 @@ class PendingStockVisibilityTest extends TestCase
             ->assertSee('50 pcs (Pending)')
             ->assertDontSee('Stok Kosong');
 
-        // 4. Daftar Barang Masuk menampilkan badge +50 pcs Pending
+        // 4. Daftar Barang Masuk menampilkan badge +50 pcs Pending & opsi filter "Belum di rak"
         $this->actingAs($admin)
             ->get(route('inbound.index'))
             ->assertOk()
-            ->assertSee('+50 pcs Pending');
+            ->assertSee('+50 pcs Pending')
+            ->assertSee('value="belum_di_rak"', false)
+            ->assertSee('Belum di rak');
 
         // 5. Stok Gudang menampilkan banner Pending Inbound + badge 1 Pending
         $this->actingAs($admin)
