@@ -37,6 +37,7 @@ class InvoicePayment extends Model
         'is_checked',
         'checked_at',
         'checked_by',
+        'created_by',
     ];
 
     protected $casts = [
@@ -54,6 +55,9 @@ class InvoicePayment extends Model
         static::creating(function (self $payment) {
             if (empty($payment->payment_number)) {
                 $payment->payment_number = self::generatePaymentNumber();
+            }
+            if (empty($payment->created_by) && auth()->check() && \Illuminate\Support\Facades\Schema::hasColumn('invoice_payments', 'created_by')) {
+                $payment->created_by = (string) auth()->id();
             }
         });
     }
@@ -132,6 +136,11 @@ class InvoicePayment extends Model
     public function invoice(): BelongsTo
     {
         return $this->belongsTo(Invoice::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by');
     }
 
     /**

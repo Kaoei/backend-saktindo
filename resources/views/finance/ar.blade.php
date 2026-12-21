@@ -56,6 +56,7 @@
 
             $settlementDateParams = array_filter([
                 'type' => 'ar',
+                'entity' => request('tax_type'),
                 'start_date' => request('start_date'),
                 'end_date' => request('end_date'),
             ], fn ($v) => $v !== null && $v !== '');
@@ -80,11 +81,12 @@
                             </li>
                             <li><hr class="dropdown-divider"></li>
                             <li><h6 class="dropdown-header">Laporan Pelunasan Piutang</h6></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', $settlementDateParams) }}" target="_blank">Semua Metode (Dikelompokkan)</a></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'cash'])) }}" target="_blank">Per Cash / Tunai</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', $settlementDateParams) }}" target="_blank">Semua Metode</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'tf_bca'])) }}" target="_blank">Per TF BCA</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'tf_mandiri'])) }}" target="_blank">Per Mandiri</a></li>
                             <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'qris'])) }}" target="_blank">Per QRIS</a></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'transfer_js'])) }}" target="_blank">Per Transfer JS</a></li>
-                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'transfer_sjb'])) }}" target="_blank">Per Transfer SJB</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'cash'])) }}" target="_blank">Per Cash</a></li>
+                            <li><a class="dropdown-item" href="{{ route('finance.report.print', array_merge($settlementDateParams, ['payment_group' => 'giro'])) }}" target="_blank">Per Giro</a></li>
                         </ul>
                     </div>
                     @if(auth()->user()?->canConfirmPayment())

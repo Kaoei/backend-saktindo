@@ -29,6 +29,7 @@ archive/
 archives/
 *.zip
 *.sql
+*.docx
 *.tar
 *.gz
 *.rar

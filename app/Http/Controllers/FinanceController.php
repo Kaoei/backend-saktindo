@@ -523,6 +523,7 @@ class FinanceController extends Controller
             $query->where(function ($q) use ($search) {
                 $q->where('po_number', 'like', "%{$search}%")
                   ->orWhere('reference_number', 'like', "%{$search}%")
+                  ->orWhere('faktur_pajak_number', 'like', "%{$search}%")
                   ->orWhereHas('supplier', function ($sq) use ($search) {
                       $sq->where('name', 'like', "%{$search}%")
                          ->orWhere('company_name', 'like', "%{$search}%");
@@ -1347,7 +1348,7 @@ class FinanceController extends Controller
      */
     public function report(Request $request)
     {
-        $reportData = $this->buildSettlementReportData($request);
+        $reportData = $this->buildSettlementReportData($request, false);
         return view('finance.report', $reportData);
     }
 
@@ -1356,11 +1357,8 @@ class FinanceController extends Controller
      */
     public function printReport(Request $request)
     {
-        $type = in_array($request->query('type'), ['all', 'ar', 'ap'], true)
-            ? $request->query('type')
-            : 'all';
-
-        $reportData = $this->buildSettlementReportData($request);
+        $reportData = $this->buildSettlementReportData($request, true);
+        $type = $reportData['reportType'];
         $reportData['type'] = $type;
         $reportData['printedBy'] = auth()->user()?->name ?? 'Finance';
         $reportData['printedAt'] = now();
@@ -1373,7 +1371,7 @@ class FinanceController extends Controller
             'ap' => 'Hutang-AP',
             default => 'Piutang-dan-Hutang',
         };
-        $filename = 'Laporan-Pelunasan-' . $suffix . '-' . now()->format('Ymd') . '.pdf';
+        $filename = 'Laporan-Keuangan-' . $suffix . '-' . now()->format('Ymd') . '.pdf';
 
         if ($request->boolean('download')) {
             return $pdf->download($filename);
@@ -1462,10 +1460,112 @@ class FinanceController extends Controller
     /**
      * Helper agregasi data laporan pelunasan Piutang (AR) & Hutang (AP)
      */
-    private function buildSettlementReportData(Request $request): array
+    private function buildSettlementReportData(Request $request, bool $forPrint = false): array
     {
-        $startDate = $request->query('start_date');
-        $endDate = $request->query('end_date');
+        $reportType = in_array($request->query('type'), ['all', 'ar', 'ap'], true)
+            ? (string) $request->query('type')
+            : 'all';
+
+        $startDate = null;
+        if ($request->filled('start_date')) {
+            try {
+                $startDate = \Carbon\Carbon::parse((string) $request->query('start_date'))->toDateString();
+            } catch (\Throwable $e) {
+                $startDate = null;
+            }
+        }
+
+        $endDate = null;
+        if ($request->filled('end_date')) {
+            try {
+                $endDate = \Carbon\Carbon::parse((string) $request->query('end_date'))->toDateString();
+            } catch (\Throwable $e) {
+                $endDate = null;
+            }
+        }
+
+        $rawEntity = strtolower(trim((string) ($request->query('entity') ?? '')));
+        $entity = in_array($rawEntity, ['js', 'sjb', 'sjb_pajak', 'sjb_non_pajak'], true) ? $rawEntity : null;
+        $entityLabel = match ($entity) {
+            'js' => 'JS (Jaya Sakti)',
+            'sjb' => 'SJB (Semua)',
+            'sjb_pajak' => 'SJB Pajak (PPN)',
+            'sjb_non_pajak' => 'SJB Non Pajak',
+            default => null,
+        };
+
+        $rawPaymentGroup = strtolower(trim((string) ($request->query('payment_group') ?? $request->query('method') ?? '')));
+        if ($rawPaymentGroup === 'bca') {
+            $rawPaymentGroup = 'tf_bca';
+        } elseif ($rawPaymentGroup === 'mandiri') {
+            $rawPaymentGroup = 'tf_mandiri';
+        }
+        $allowedPaymentGroups = ['tf_bca', 'tf_mandiri', 'qris', 'cash', 'giro', 'transfer_js', 'transfer_sjb'];
+        $paymentGroup = in_array($rawPaymentGroup, $allowedPaymentGroups, true) ? $rawPaymentGroup : null;
+
+        $methodLabels = [
+            'tf_bca' => 'TF BCA',
+            'tf_mandiri' => 'TF MANDIRI',
+            'qris' => 'QRIS',
+            'cash' => 'CASH',
+            'giro' => 'GIRO',
+            'transfer_js' => 'Transfer JS (BCA JS / Mandiri JS)',
+            'transfer_sjb' => 'Transfer SJB (BCA SJB / Mandiri SJB)',
+        ];
+        $paymentGroupLabel = $paymentGroup ? ($methodLabels[$paymentGroup] ?? null) : null;
+
+        $rawUserId = trim((string) ($request->query('user_id') ?? ''));
+        $selectedUser = $rawUserId !== '' ? \App\Models\User::find($rawUserId) : null;
+        $userId = $selectedUser?->id;
+        $userLabel = $selectedUser?->name;
+        $users = $forPrint ? collect() : \App\Models\User::orderBy('name')->get(['id', 'name', 'role']);
+        $hasArCreatedBy = \Illuminate\Support\Facades\Schema::hasColumn('invoice_payments', 'created_by');
+        $hasApCreatedBy = \Illuminate\Support\Facades\Schema::hasColumn('supplier_po_payments', 'created_by');
+
+        $rawInvoiceNumber = $request->query('invoice_number') ?? $request->query('no_faktur') ?? '';
+        $invoiceNumber = is_scalar($rawInvoiceNumber)
+            ? mb_substr(trim((string) $rawInvoiceNumber), 0, 200)
+            : '';
+        $invoiceTerms = $invoiceNumber !== ''
+            ? array_values(array_filter(array_map('trim', explode(',', $invoiceNumber)), static fn (string $v): bool => $v !== ''))
+            : [];
+
+        $applyArInvoiceFilter = static function ($query) use ($invoiceTerms): void {
+            $query->where(function ($q) use ($invoiceTerms) {
+                foreach ($invoiceTerms as $term) {
+                    $q->orWhere('invoice_number', 'like', "%{$term}%")
+                      ->orWhere('faktur_number', 'like', "%{$term}%")
+                      ->orWhere('transferred_from_invoice_number', 'like', "%{$term}%")
+                      ->orWhere('transferred_from_invoice_numbers', 'like', "%{$term}%");
+                }
+            });
+        };
+
+        $applyApInvoiceFilter = static function ($query) use ($invoiceTerms): void {
+            $query->where(function ($q) use ($invoiceTerms) {
+                foreach ($invoiceTerms as $term) {
+                    $q->orWhere('po_number', 'like', "%{$term}%")
+                      ->orWhere('reference_number', 'like', "%{$term}%")
+                      ->orWhere('faktur_pajak_number', 'like', "%{$term}%");
+                }
+            });
+        };
+
+        $applyArEntityToInvoiceQuery = static function ($query) use ($entity): void {
+            if ($entity === 'sjb') {
+                $query->whereIn('tax_type', ['sjb_pajak', 'sjb_non_pajak']);
+            } elseif (in_array($entity, ['js', 'sjb_pajak', 'sjb_non_pajak'], true)) {
+                $query->where('tax_type', $entity);
+            }
+        };
+
+        $applyApNonJsBankFilter = static function ($query): void {
+            $query->where(function ($sq) {
+                $sq->whereNull('bank_name')
+                   ->orWhere('bank_name', 'like', '%SJB%')
+                   ->orWhere('bank_name', 'not like', '%JS%');
+            });
+        };
 
         $driver = DB::connection()->getDriverName();
         $invoiceMonthExpr = $driver === 'sqlite'
@@ -1487,20 +1587,31 @@ class FinanceController extends Controller
         if ($endDate) {
             $arMonthlyQuery->whereDate('invoice_date', '<=', $endDate);
         }
-
-        $arMonthly = $arMonthlyQuery
-            ->groupBy('month')
-            ->orderBy('month', 'desc')
-            ->get();
-
-        // Detailed AR Payments (Pelunasan Piutang)
-        $paymentGroup = $request->query('payment_group');
-        if (!in_array($paymentGroup, ['cash', 'qris', 'transfer_js', 'transfer_sjb', 'giro'], true)) {
-            $paymentGroup = null;
+        if ($entity) {
+            $applyArEntityToInvoiceQuery($arMonthlyQuery);
+        }
+        if ($userId) {
+            $arMonthlyQuery->where(function ($q) use ($userId, $hasArCreatedBy) {
+                $q->whereHas('salesOrder', fn ($sq) => $sq->where('created_by', $userId));
+                if ($hasArCreatedBy) {
+                    $q->orWhereHas('payments', fn ($pq) => $pq->where('created_by', $userId));
+                }
+            });
+        }
+        if (!empty($invoiceTerms)) {
+            $applyArInvoiceFilter($arMonthlyQuery);
         }
 
+        $arMonthly = $reportType === 'ap'
+            ? collect()
+            : $arMonthlyQuery
+                ->groupBy('month')
+                ->orderBy('month', 'desc')
+                ->get();
+
+        // Detailed AR Payments (Pelunasan Piutang)
         $arPaymentsQuery = InvoicePayment::query()
-            ->with(['invoice.salesOrder'])
+            ->with($hasArCreatedBy ? ['invoice.salesOrder.creator', 'user'] : ['invoice.salesOrder.creator'])
             ->latest('payment_date')
             ->latest('id');
 
@@ -1510,52 +1621,79 @@ class FinanceController extends Controller
         if ($endDate) {
             $arPaymentsQuery->whereDate('payment_date', '<=', $endDate);
         }
-        $arPaymentsAll = $arPaymentsQuery->limit(500)->get();
+        if ($entity) {
+            $arPaymentsQuery->whereHas('invoice', $applyArEntityToInvoiceQuery);
+        }
+        if ($paymentGroup) {
+            if ($paymentGroup === 'cash') {
+                $arPaymentsQuery->where('method', 'cash');
+            } elseif ($paymentGroup === 'qris') {
+                $arPaymentsQuery->where('method', 'qris');
+            } elseif ($paymentGroup === 'giro') {
+                $arPaymentsQuery->whereIn('method', ['giro', 'cheque']);
+            } elseif ($paymentGroup === 'tf_bca') {
+                $arPaymentsQuery->whereIn('method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where(function ($bq) {
+                        $bq->where('bank_name', 'like', '%BCA%')
+                           ->orWhereIn('receiving_account', ['bca_sjb', 'bca_js']);
+                    });
+            } elseif ($paymentGroup === 'tf_mandiri') {
+                $arPaymentsQuery->whereIn('method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where(function ($bq) {
+                        $bq->where('bank_name', 'like', '%MANDIRI%')
+                           ->orWhereIn('receiving_account', ['mandiri_sjb', 'mandiri_js']);
+                    });
+            } elseif ($paymentGroup === 'transfer_js') {
+                $arPaymentsQuery->whereIn('method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where(function ($bq) {
+                        $bq->whereIn('receiving_account', ['js', 'bca_js', 'mandiri_js'])
+                           ->orWhere(function ($jq) {
+                               $jq->where('bank_name', 'like', '%JS%')
+                                  ->where('bank_name', 'not like', '%SJB%');
+                           });
+                    });
+            } elseif ($paymentGroup === 'transfer_sjb') {
+                $arPaymentsQuery->whereIn('method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where(function ($bq) {
+                        $bq->whereIn('receiving_account', ['sjb', 'bca_sjb', 'mandiri_sjb'])
+                           ->orWhere('bank_name', 'like', '%SJB%');
+                    });
+            }
+        }
+        if ($userId) {
+            if ($hasArCreatedBy) {
+                $arPaymentsQuery->where(function ($q) use ($userId) {
+                    $q->where('created_by', $userId)
+                      ->orWhere(function ($fb) use ($userId) {
+                          $fb->whereNull('created_by')
+                             ->whereHas('invoice.salesOrder', fn ($sq) => $sq->where('created_by', $userId));
+                      });
+                });
+            } else {
+                $arPaymentsQuery->whereHas('invoice.salesOrder', fn ($sq) => $sq->where('created_by', $userId));
+            }
+        }
+        if (!empty($invoiceTerms)) {
+            $arPaymentsQuery->whereHas('invoice', $applyArInvoiceFilter);
+        }
 
-        $classifyArPayment = static function (InvoicePayment $pay): string {
-            $m = strtolower((string) $pay->method);
-            if ($m === 'cash') {
-                return 'cash';
-            }
-            if ($m === 'qris') {
-                return 'qris';
-            }
-            if ($m === 'giro') {
-                return 'giro';
-            }
-            $acc = strtolower((string) $pay->receiving_account);
-            $bank = strtoupper((string) ($pay->bank_name ?? ''));
-            if ($acc === 'js' || (str_contains($bank, 'JS') && !str_contains($bank, 'SJB'))) {
-                return 'transfer_js';
-            }
-            return 'transfer_sjb';
-        };
+        if ($reportType === 'ap') {
+            $arPaymentsCount = 0;
+            $arPaymentsTotal = 0.0;
+            $arPayments = $forPrint
+                ? collect()
+                : new \Illuminate\Pagination\LengthAwarePaginator(collect(), 0, 25, 1, ['pageName' => 'ar_page']);
+        } else {
+            $arAgg = (clone $arPaymentsQuery)
+                ->reorder()
+                ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total_amount')
+                ->first();
+            $arPaymentsCount = (int) ($arAgg->cnt ?? 0);
+            $arPaymentsTotal = round((float) ($arAgg->total_amount ?? 0), 2);
 
-        $arPayments = $paymentGroup
-            ? $arPaymentsAll->filter(fn (InvoicePayment $p) => $classifyArPayment($p) === $paymentGroup)->values()
-            : $arPaymentsAll;
-
-        $groupDefs = [
-            'cash' => 'Cash / Tunai',
-            'qris' => 'QRIS',
-            'transfer_js' => 'Transfer JS (BCA JS / Mandiri JS)',
-            'transfer_sjb' => 'Transfer SJB (BCA SJB / Mandiri SJB)',
-            'giro' => 'Cek / Giro',
-        ];
-
-        $arGroupedPayments = [];
-        foreach ($groupDefs as $key => $label) {
-            if ($paymentGroup && $paymentGroup !== $key) {
-                continue;
-            }
-            $items = $arPayments->filter(fn (InvoicePayment $p) => $classifyArPayment($p) === $key)->values();
-            $arGroupedPayments[$key] = [
-                'key' => $key,
-                'label' => $label,
-                'count' => $items->count(),
-                'total' => (float) $items->sum('amount'),
-                'items' => $items,
-            ];
+            $arPayments = $forPrint
+                ? $arPaymentsQuery->reorder()->orderBy('payment_date', 'asc')->orderBy('id', 'asc')->get()
+                : $arPaymentsQuery->paginate(25, ['*'], 'ar_page')->withQueryString();
         }
 
         // Monthly AP report summaries from SupplierPO
@@ -1569,13 +1707,49 @@ class FinanceController extends Controller
         if ($endDate) {
             $apMonthlyQuery->whereDate('order_date', '<=', $endDate);
         }
+        if ($entity) {
+            if ($entity === 'js') {
+                $apMonthlyQuery->whereHas('payments', function ($pq) {
+                    $pq->where('bank_name', 'like', '%JS%')->where('bank_name', 'not like', '%SJB%');
+                });
+            } elseif ($entity === 'sjb') {
+                $apMonthlyQuery->where(function ($sq) use ($applyApNonJsBankFilter) {
+                    $sq->whereDoesntHave('payments')
+                       ->orWhereHas('payments', $applyApNonJsBankFilter);
+                });
+            } elseif ($entity === 'sjb_pajak') {
+                $apMonthlyQuery->where(function ($tq) {
+                    $tq->where('tax_type', 'pajak')->orWhere('tax_amount', '>', 0);
+                })->where(function ($sq) use ($applyApNonJsBankFilter) {
+                    $sq->whereDoesntHave('payments')
+                       ->orWhereHas('payments', $applyApNonJsBankFilter);
+                });
+            } elseif ($entity === 'sjb_non_pajak') {
+                $apMonthlyQuery->where('tax_type', '!=', 'pajak')
+                    ->where(function ($tq) {
+                        $tq->whereNull('tax_amount')->orWhere('tax_amount', '<=', 0);
+                    })
+                    ->where(function ($sq) use ($applyApNonJsBankFilter) {
+                        $sq->whereDoesntHave('payments')
+                           ->orWhereHas('payments', $applyApNonJsBankFilter);
+                    });
+            }
+        }
+        if ($userId && $hasApCreatedBy) {
+            $apMonthlyQuery->whereHas('payments', fn ($pq) => $pq->where('created_by', $userId));
+        }
+        if (!empty($invoiceTerms)) {
+            $applyApInvoiceFilter($apMonthlyQuery);
+        }
 
-        $apMonthly = $apMonthlyQuery
-            ->groupBy('month')
-            ->orderBy('month', 'desc')
-            ->get();
+        $apMonthly = $reportType === 'ar'
+            ? collect()
+            : $apMonthlyQuery
+                ->groupBy('month')
+                ->orderBy('month', 'desc')
+                ->get();
 
-        if ($apMonthly->isEmpty() && SupplierPO::count() === 0) {
+        if ($reportType !== 'ar' && $apMonthly->isEmpty() && SupplierPO::count() === 0) {
             $purchaseMonthExpr = $driver === 'sqlite'
                 ? "strftime('%Y-%m', purchase_date)"
                 : "DATE_FORMAT(purchase_date, '%Y-%m')";
@@ -1584,6 +1758,13 @@ class FinanceController extends Controller
                 ->whereNotNull('purchase_date')
                 ->when($startDate, fn ($q) => $q->whereDate('purchase_date', '>=', $startDate))
                 ->when($endDate, fn ($q) => $q->whereDate('purchase_date', '<=', $endDate))
+                ->when(!empty($invoiceTerms), function ($q) use ($invoiceTerms) {
+                    $q->where(function ($sq) use ($invoiceTerms) {
+                        foreach ($invoiceTerms as $term) {
+                            $sq->orWhere('invoice_number', 'like', "%{$term}%");
+                        }
+                    });
+                })
                 ->groupBy('month')
                 ->orderBy('month', 'desc')
                 ->get();
@@ -1601,59 +1782,92 @@ class FinanceController extends Controller
         if ($endDate) {
             $apPaymentsQuery->whereDate('payment_date', '<=', $endDate);
         }
-        $apPaymentsAll = $apPaymentsQuery->limit(500)->get();
+        if ($entity) {
+            if ($entity === 'js') {
+                $apPaymentsQuery->where('bank_name', 'like', '%JS%')
+                    ->where('bank_name', 'not like', '%SJB%');
+            } elseif ($entity === 'sjb') {
+                $applyApNonJsBankFilter($apPaymentsQuery);
+            } elseif ($entity === 'sjb_pajak') {
+                $applyApNonJsBankFilter($apPaymentsQuery);
+                $apPaymentsQuery->whereHas('supplierPo', function ($pq) {
+                    $pq->where('tax_type', 'pajak')->orWhere('tax_amount', '>', 0);
+                });
+            } elseif ($entity === 'sjb_non_pajak') {
+                $applyApNonJsBankFilter($apPaymentsQuery);
+                $apPaymentsQuery->whereHas('supplierPo', function ($pq) {
+                    $pq->where('tax_type', '!=', 'pajak')
+                       ->where(function ($tq) {
+                           $tq->whereNull('tax_amount')->orWhere('tax_amount', '<=', 0);
+                       });
+                });
+            }
+        }
+        if ($paymentGroup) {
+            if ($paymentGroup === 'cash') {
+                $apPaymentsQuery->where('payment_method', 'cash');
+            } elseif ($paymentGroup === 'qris') {
+                $apPaymentsQuery->where('payment_method', 'qris');
+            } elseif ($paymentGroup === 'giro') {
+                $apPaymentsQuery->whereIn('payment_method', ['giro', 'cheque']);
+            } elseif ($paymentGroup === 'tf_bca') {
+                $apPaymentsQuery->whereIn('payment_method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where('bank_name', 'like', '%BCA%');
+            } elseif ($paymentGroup === 'tf_mandiri') {
+                $apPaymentsQuery->whereIn('payment_method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where('bank_name', 'like', '%MANDIRI%');
+            } elseif ($paymentGroup === 'transfer_js') {
+                $apPaymentsQuery->whereIn('payment_method', ['transfer', 'transfer_bank', 'bank_transfer'])
+                    ->where('bank_name', 'like', '%JS%')
+                    ->where('bank_name', 'not like', '%SJB%');
+            } elseif ($paymentGroup === 'transfer_sjb') {
+                $apPaymentsQuery->whereIn('payment_method', ['transfer', 'transfer_bank', 'bank_transfer']);
+                $applyApNonJsBankFilter($apPaymentsQuery);
+            }
+        }
+        if ($userId && $hasApCreatedBy) {
+            $apPaymentsQuery->where('created_by', $userId);
+        }
+        if (!empty($invoiceTerms)) {
+            $apPaymentsQuery->whereHas('supplierPo', $applyApInvoiceFilter);
+        }
 
-        $classifyApPayment = static function (SupplierPoPayment $pay): string {
-            $m = strtolower((string) ($pay->payment_method ?? ''));
-            if ($m === 'cash') {
-                return 'cash';
-            }
-            if ($m === 'qris') {
-                return 'qris';
-            }
-            if (in_array($m, ['giro', 'cheque'], true)) {
-                return 'giro';
-            }
-            $bank = strtoupper((string) ($pay->bank_name ?? ''));
-            if (str_contains($bank, 'JS') && !str_contains($bank, 'SJB')) {
-                return 'transfer_js';
-            }
-            return 'transfer_sjb';
-        };
+        if ($reportType === 'ar') {
+            $apPaymentsCount = 0;
+            $apPaymentsTotal = 0.0;
+            $apPayments = $forPrint
+                ? collect()
+                : new \Illuminate\Pagination\LengthAwarePaginator(collect(), 0, 25, 1, ['pageName' => 'ap_page']);
+        } else {
+            $apAgg = (clone $apPaymentsQuery)
+                ->reorder()
+                ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(amount), 0) as total_amount')
+                ->first();
+            $apPaymentsCount = (int) ($apAgg->cnt ?? 0);
+            $apPaymentsTotal = round((float) ($apAgg->total_amount ?? 0), 2);
 
-        $apPayments = $paymentGroup
-            ? $apPaymentsAll->filter(fn (SupplierPoPayment $p) => $classifyApPayment($p) === $paymentGroup)->values()
-            : $apPaymentsAll;
-
-        $apGroupedPayments = [];
-        foreach ($groupDefs as $key => $label) {
-            if ($paymentGroup && $paymentGroup !== $key) {
-                continue;
-            }
-            $items = $apPayments->filter(fn (SupplierPoPayment $p) => $classifyApPayment($p) === $key)->values();
-            $apGroupedPayments[$key] = [
-                'key' => $key,
-                'label' => $label,
-                'count' => $items->count(),
-                'total' => (float) $items->sum('amount'),
-                'items' => $items,
-            ];
+            $apPayments = $forPrint
+                ? $apPaymentsQuery->reorder()->orderBy('payment_date', 'asc')->orderBy('id', 'asc')->get()
+                : $apPaymentsQuery->paginate(25, ['*'], 'ap_page')->withQueryString();
         }
 
         $summary = [
             'ar_billing' => (float) $arMonthly->sum('total_billing'),
             'ar_collected' => (float) $arMonthly->sum('total_collected'),
             'ar_outstanding' => max(0, (float) $arMonthly->sum('total_billing') - (float) $arMonthly->sum('total_collected')),
-            'ar_payments_total' => (float) $arPayments->sum('amount'),
+            'ar_payments_total' => $arPaymentsTotal,
+            'ar_payments_count' => $arPaymentsCount,
             'ap_purchase' => (float) $apMonthly->sum('total_purchase'),
             'ap_paid' => (float) $apMonthly->sum('total_paid'),
             'ap_outstanding' => max(0, (float) $apMonthly->sum('total_purchase') - (float) $apMonthly->sum('total_paid')),
-            'ap_payments_total' => (float) $apPayments->sum('amount'),
+            'ap_payments_total' => $apPaymentsTotal,
+            'ap_payments_count' => $apPaymentsCount,
         ];
 
-        $paymentGroupLabel = $paymentGroup ? ($groupDefs[$paymentGroup] ?? null) : null;
-
-        $arBatchCodes = $arPayments->pluck('batch_code')->filter()->unique()->values();
+        $arCollection = $arPayments instanceof \Illuminate\Pagination\AbstractPaginator
+            ? $arPayments->getCollection()
+            : $arPayments;
+        $arBatchCodes = $arCollection->pluck('batch_code')->filter()->unique()->values();
         $arBatchCounts = $arBatchCodes->isNotEmpty()
             ? InvoicePayment::whereIn('batch_code', $arBatchCodes)
                 ->selectRaw('batch_code, COUNT(*) as cnt')
@@ -1661,7 +1875,10 @@ class FinanceController extends Controller
                 ->pluck('cnt', 'batch_code')
             : collect();
 
-        $apBatchCodes = $apPayments->pluck('batch_code')->filter()->unique()->values();
+        $apCollection = $apPayments instanceof \Illuminate\Pagination\AbstractPaginator
+            ? $apPayments->getCollection()
+            : $apPayments;
+        $apBatchCodes = $apCollection->pluck('batch_code')->filter()->unique()->values();
         $apBatchCounts = $apBatchCodes->isNotEmpty()
             ? SupplierPoPayment::whereIn('batch_code', $apBatchCodes)
                 ->selectRaw('batch_code, COUNT(*) as cnt')
@@ -1670,19 +1887,24 @@ class FinanceController extends Controller
             : collect();
 
         return compact(
+            'reportType',
+            'entity',
+            'entityLabel',
+            'userId',
+            'userLabel',
+            'users',
             'arMonthly',
             'apMonthly',
             'arPayments',
             'apPayments',
-            'arGroupedPayments',
-            'apGroupedPayments',
             'paymentGroup',
             'paymentGroupLabel',
             'arBatchCounts',
             'apBatchCounts',
             'summary',
             'startDate',
-            'endDate'
+            'endDate',
+            'invoiceNumber'
         );
     }
 

@@ -40,6 +40,9 @@ class SupplierPoPayment extends Model
             if (empty($payment->payment_number)) {
                 $payment->payment_number = self::generatePaymentNumber();
             }
+            if (empty($payment->created_by) && auth()->check() && \Illuminate\Support\Facades\Schema::hasColumn('supplier_po_payments', 'created_by')) {
+                $payment->created_by = (string) auth()->id();
+            }
         });
     }
 

@@ -6,12 +6,28 @@
 
 @section('content')
 @php
+    $activeReportType = in_array(($reportType ?? 'all'), ['all', 'ar', 'ap'], true) ? $reportType : 'all';
     $queryParams = array_filter([
+        'entity' => $entity ?? null,
         'start_date' => $startDate ?? null,
         'end_date' => $endDate ?? null,
         'payment_group' => $paymentGroup ?? null,
-    ]);
+        'user_id' => $userId ?? null,
+        'invoice_number' => $invoiceNumber ?? null,
+    ], fn ($v) => $v !== null && $v !== '');
+    $hasActiveFilter = $activeReportType !== 'all'
+        || !empty($entity)
+        || !empty($startDate)
+        || !empty($endDate)
+        || !empty($paymentGroup)
+        || !empty($userId)
+        || !empty($invoiceNumber);
     $isSuperAdmin = auth()->user()?->role === \App\Models\User::ROLE_SUPER_ADMIN;
+    $arTxCount = (int) ($summary['ar_payments_count'] ?? (is_countable($arPayments ?? []) ? count($arPayments) : 0));
+    $apTxCount = (int) ($summary['ap_payments_count'] ?? (is_countable($apPayments ?? []) ? count($apPayments) : 0));
+    $totalFilteredTxCount = ($activeReportType === 'ar')
+        ? $arTxCount
+        : (($activeReportType === 'ap') ? $apTxCount : ($arTxCount + $apTxCount));
 @endphp
 
 @if(session('status'))
@@ -27,57 +43,152 @@
     </div>
 @endif
 
-<div class="card border-0 shadow-sm mb-4">
-    <div class="card-body py-3 d-flex flex-wrap justify-content-between align-items-end gap-3">
-        <form method="GET" action="{{ route('finance.report') }}" class="d-flex flex-wrap align-items-end gap-2">
-            <div>
-                <label for="report-start-date" class="form-label small fw-semibold mb-1">Tanggal Awal</label>
-                <input type="date" id="report-start-date" name="start_date" value="{{ $startDate ?? '' }}" class="form-control form-control-sm">
-            </div>
-            <div>
-                <label for="report-end-date" class="form-label small fw-semibold mb-1">Tanggal Akhir</label>
-                <input type="date" id="report-end-date" name="end_date" value="{{ $endDate ?? '' }}" class="form-control form-control-sm">
-            </div>
-            <div>
-                <label for="report-payment-group" class="form-label small fw-semibold mb-1">Metode Pembayaran</label>
-                <select id="report-payment-group" name="payment_group" class="form-select form-select-sm">
-                    <option value="">Semua Metode (Dikelompokkan)</option>
-                    <option value="cash" @selected(($paymentGroup ?? '') === 'cash')>Cash / Tunai</option>
-                    <option value="qris" @selected(($paymentGroup ?? '') === 'qris')>QRIS</option>
-                    <option value="transfer_js" @selected(($paymentGroup ?? '') === 'transfer_js')>Transfer JS</option>
-                    <option value="transfer_sjb" @selected(($paymentGroup ?? '') === 'transfer_sjb')>Transfer SJB</option>
-                    <option value="giro" @selected(($paymentGroup ?? '') === 'giro')>Cek / Giro</option>
+<div class="card border-0 shadow-sm mb-3">
+    <div class="card-body py-3">
+        <form method="GET" action="{{ route('finance.report') }}" class="row g-2 align-items-end m-0">
+            <div class="col-6 col-md-3 col-xl-2">
+                <label for="report-type" class="form-label small fw-semibold mb-1">AR / AP</label>
+                <select id="report-type" name="type" class="form-select form-select-sm no-select2">
+                    <option value="all" @selected($activeReportType === 'all')>Semua (AR &amp; AP)</option>
+                    <option value="ar" @selected($activeReportType === 'ar')>Piutang (AR)</option>
+                    <option value="ap" @selected($activeReportType === 'ap')>Hutang (AP)</option>
                 </select>
             </div>
-            <button type="submit" class="btn btn-sm btn-primary">Filter</button>
-            @if(!empty($startDate) || !empty($endDate) || !empty($paymentGroup))
-                <a href="{{ route('finance.report') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
-            @endif
-        </form>
+            <div class="col-6 col-md-3 col-xl-2">
+                <label for="report-entity" class="form-label small fw-semibold mb-1">Entitas</label>
+                <select id="report-entity" name="entity" class="form-select form-select-sm no-select2">
+                    <option value="">Semua Entitas</option>
+                    <option value="js" @selected(($entity ?? '') === 'js')>JS (Jaya Sakti)</option>
+                    <option value="sjb" @selected(($entity ?? '') === 'sjb')>SJB (Semua)</option>
+                    <option value="sjb_pajak" @selected(($entity ?? '') === 'sjb_pajak')>SJB Pajak</option>
+                    <option value="sjb_non_pajak" @selected(($entity ?? '') === 'sjb_non_pajak')>SJB Non Pajak</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-3 col-xl-2">
+                <label for="report-start-date" class="form-label small fw-semibold mb-1">Periode Dari</label>
+                <input type="date" id="report-start-date" name="start_date" value="{{ $startDate ?? '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-6 col-md-3 col-xl-2">
+                <label for="report-end-date" class="form-label small fw-semibold mb-1">Periode Sampai</label>
+                <input type="date" id="report-end-date" name="end_date" value="{{ $endDate ?? '' }}" class="form-control form-control-sm">
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="report-payment-group" class="form-label small fw-semibold mb-1">Metode</label>
+                <select id="report-payment-group" name="payment_group" class="form-select form-select-sm no-select2">
+                    <option value="">Semua Metode</option>
+                    <option value="tf_bca" @selected(($paymentGroup ?? '') === 'tf_bca')>TF BCA</option>
+                    <option value="tf_mandiri" @selected(($paymentGroup ?? '') === 'tf_mandiri')>MANDIRI</option>
+                    <option value="qris" @selected(($paymentGroup ?? '') === 'qris')>QRIS</option>
+                    <option value="cash" @selected(($paymentGroup ?? '') === 'cash')>CASH</option>
+                    <option value="giro" @selected(($paymentGroup ?? '') === 'giro')>GIRO</option>
+                </select>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+                <label for="report-user-id" class="form-label small fw-semibold mb-1">User</label>
+                <select id="report-user-id" name="user_id" class="form-select form-select-sm no-select2">
+                    <option value="">Semua User</option>
+                    @foreach(($users ?? []) as $u)
+                        <option value="{{ $u->id }}" @selected(($userId ?? '') == $u->id)>{{ $u->name }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="col-12 col-md-4 col-xl-3">
+                <label for="report-invoice-number" class="form-label small fw-semibold mb-1">No. Faktur / No. Inv</label>
+                <input type="text"
+                       id="report-invoice-number"
+                       name="invoice_number"
+                       value="{{ $invoiceNumber ?? '' }}"
+                       maxlength="200"
+                       class="form-control form-control-sm"
+                       placeholder="Cari No. Faktur / Inv / PO...">
+            </div>
+            <div class="col-12 col-xl-9 d-flex flex-wrap justify-content-between align-items-center gap-2 pt-1">
+                <div class="d-flex align-items-center gap-2">
+                    <button type="submit" class="btn btn-sm btn-primary fw-semibold">
+                        <i class="feather icon-filter me-1"></i> Filter
+                    </button>
+                    @if($hasActiveFilter)
+                        <a href="{{ route('finance.report') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+                    @endif
+                </div>
 
-        <div class="d-flex flex-wrap gap-2">
-            <a href="{{ route('finance.report.print', array_merge(['type' => 'ar'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-outline-success fw-semibold">
-                <i class="feather icon-printer me-1"></i> Print Laporan Piutang (AR)
-            </a>
-            <a href="{{ route('finance.report.print', array_merge(['type' => 'ap'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-outline-danger fw-semibold">
-                <i class="feather icon-printer me-1"></i> Print Laporan Hutang (AP)
-            </a>
-            <a href="{{ route('finance.report.print', array_merge(['type' => 'all'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-dark fw-semibold">
-                <i class="feather icon-printer me-1"></i> Print Laporan AR &amp; AP (PDF)
-            </a>
+                <div class="d-flex flex-wrap gap-2">
+                    <a href="{{ route('finance.report.print', array_merge(['type' => 'ar'], $queryParams)) }}"
+                       target="_blank"
+                       class="btn btn-sm {{ $activeReportType === 'ar' ? 'btn-success text-white' : 'btn-outline-success' }} fw-semibold">
+                        <i class="feather icon-printer me-1"></i> Print Laporan Piutang (AR)
+                    </a>
+                    <a href="{{ route('finance.report.print', array_merge(['type' => 'ap'], $queryParams)) }}"
+                       target="_blank"
+                       class="btn btn-sm {{ $activeReportType === 'ap' ? 'btn-danger text-white' : 'btn-outline-danger' }} fw-semibold">
+                        <i class="feather icon-printer me-1"></i> Print Laporan Hutang (AP)
+                    </a>
+                    <a href="{{ route('finance.report.print', array_merge(['type' => 'all'], $queryParams)) }}"
+                       target="_blank"
+                       class="btn btn-sm {{ $activeReportType === 'all' ? 'btn-dark' : 'btn-outline-dark' }} fw-semibold">
+                        <i class="feather icon-printer me-1"></i> Print Laporan AR &amp; AP (PDF)
+                    </a>
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="row g-3 mb-4">
+    @if($activeReportType !== 'ap')
+        <div class="{{ $activeReportType === 'ar' ? 'col-md-6' : 'col-md-4' }}">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3">
+                    <div class="text-muted small fw-semibold text-uppercase">TOTAL Penerimaan (AR)</div>
+                    <div class="fs-4 fw-bold text-success mt-1">Rp. {{ number_format($summary['ar_payments_total'] ?? 0, 0, ',', '.') }}</div>
+                    <small class="text-muted">{{ number_format($arTxCount, 0, ',', '.') }} pembayaran piutang</small>
+                </div>
+            </div>
+        </div>
+    @endif
+    @if($activeReportType !== 'ar')
+        <div class="{{ $activeReportType === 'ap' ? 'col-md-6' : 'col-md-4' }}">
+            <div class="card border-0 shadow-sm h-100">
+                <div class="card-body py-3">
+                    <div class="text-muted small fw-semibold text-uppercase">TOTAL Pembayaran (AP)</div>
+                    <div class="fs-4 fw-bold text-danger mt-1">Rp. {{ number_format($summary['ap_payments_total'] ?? 0, 0, ',', '.') }}</div>
+                    <small class="text-muted">{{ number_format($apTxCount, 0, ',', '.') }} pembayaran hutang</small>
+                </div>
+            </div>
+        </div>
+    @endif
+    <div class="{{ $activeReportType === 'all' ? 'col-md-4' : 'col-md-6' }}">
+        <div class="card border-0 shadow-sm h-100">
+            <div class="card-body py-3">
+                <div class="text-muted small fw-semibold text-uppercase">Total Pembayaran (Transaksi)</div>
+                <div class="fs-4 fw-bold text-dark mt-1">{{ number_format($totalFilteredTxCount, 0, ',', '.') }}</div>
+                <small class="text-muted">
+                    {{ $entityLabel ?: 'Semua Entitas' }}
+                    &bull; {{ $paymentGroupLabel ?: 'Semua Metode' }}
+                    &bull; {{ $userLabel ?: 'Semua User' }}
+                </small>
+            </div>
         </div>
     </div>
 </div>
 
 <div class="row">
+    @if($activeReportType !== 'ap')
     <!-- AR Monthly Report -->
-    <div class="col-md-6 mb-4">
+    <div class="{{ $activeReportType === 'ar' ? 'col-12' : 'col-md-6' }} mb-4">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <div>
                     <h5 class="card-title mb-0 fw-semibold">Laporan Piutang Bulanan (AR)</h5>
-                    @if(!empty($paymentGroupLabel))
-                        <small class="text-muted">Mencakup semua metode pembayaran</small>
+                    @if(!empty($invoiceNumber) || !empty($paymentGroupLabel))
+                        <small class="text-muted">
+                            @if(!empty($invoiceNumber))
+                                No. Faktur: <strong class="text-dark">{{ $invoiceNumber }}</strong>{{ !empty($paymentGroupLabel) ? ' • ' : '' }}
+                            @endif
+                            @if(!empty($paymentGroupLabel))
+                                Mencakup semua metode pembayaran
+                            @endif
+                        </small>
                     @endif
                 </div>
                 <a href="{{ route('finance.report.print', array_merge(['type' => 'ar'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-outline-dark">
@@ -114,15 +225,24 @@
             </div>
         </div>
     </div>
+    @endif
 
+    @if($activeReportType !== 'ar')
     <!-- AP Monthly Report -->
-    <div class="col-md-6 mb-4">
+    <div class="{{ $activeReportType === 'ap' ? 'col-12' : 'col-md-6' }} mb-4">
         <div class="card border-0 shadow-sm h-100">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <div>
                     <h5 class="card-title mb-0 fw-semibold">Laporan Hutang Bulanan (AP)</h5>
-                    @if(!empty($paymentGroupLabel))
-                        <small class="text-muted">Mencakup semua metode pembayaran</small>
+                    @if(!empty($invoiceNumber) || !empty($paymentGroupLabel))
+                        <small class="text-muted">
+                            @if(!empty($invoiceNumber))
+                                No. Faktur: <strong class="text-dark">{{ $invoiceNumber }}</strong>{{ !empty($paymentGroupLabel) ? ' • ' : '' }}
+                            @endif
+                            @if(!empty($paymentGroupLabel))
+                                Mencakup semua metode pembayaran
+                            @endif
+                        </small>
                     @endif
                 </div>
                 <a href="{{ route('finance.report.print', array_merge(['type' => 'ap'], $queryParams)) }}" target="_blank" class="btn btn-sm btn-outline-dark">
@@ -163,27 +283,29 @@
             </div>
         </div>
     </div>
+    @endif
 </div>
 
 <div class="row">
+    @if($activeReportType !== 'ap')
     <!-- Rincian Pelunasan Piutang -->
     <div class="col-12 mb-4">
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h5 class="card-title mb-0 fw-semibold">Riwayat Pelunasan Piutang (AR)</h5>
-                <span class="badge bg-success">Total: Rp {{ number_format($summary['ar_payments_total'] ?? 0, 0, ',', '.') }}</span>
+                <span class="badge bg-success">Total: Rp {{ number_format($summary['ar_payments_total'] ?? 0, 0, ',', '.') }} ({{ number_format($arTxCount, 0, ',', '.') }} transaksi)</span>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th>Tanggal</th>
                                 <th>No. Payment</th>
-                                <th>No. Invoice</th>
+                                <th>Tanggal</th>
+                                <th>No. Inv</th>
                                 <th>Customer</th>
-                                <th>Metode</th>
-                                <th>Rekening</th>
+                                <th>Metode / Rekening</th>
+                                <th>User</th>
                                 <th class="text-end">Nominal</th>
                                 <th class="text-center">Periksa</th>
                                 <th class="text-center">Kwitansi</th>
@@ -191,17 +313,26 @@
                         </thead>
                         <tbody>
                             @forelse($arPayments ?? [] as $pay)
+                                @php
+                                    $arUserName = $pay->user?->name ?? ($pay->invoice?->salesOrder?->creator?->name ?? '-');
+                                @endphp
                                 <tr>
-                                    <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
                                     <td class="fw-semibold">{{ $pay->payment_number }}</td>
-                                    <td>{{ $pay->invoice?->invoice_number ?? '-' }}</td>
-                                    <td>{{ $pay->invoice?->salesOrder?->customer_name ?? '-' }}</td>
-                                    <td>{{ ucfirst(str_replace('_', ' ', (string) $pay->method)) }}</td>
+                                    <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
                                     <td>
-                                        <span class="fw-semibold text-dark">
-                                            {{ $pay->bank_name ?: strtoupper((string) ($pay->receiving_account ?? '-')) }}
-                                        </span>
+                                        <div class="fw-medium text-dark">{{ $pay->invoice?->invoice_number ?? '-' }}</div>
+                                        @if(!empty($pay->invoice?->faktur_number))
+                                            <div class="text-muted" style="font-size: 11px;">FP: {{ $pay->invoice->faktur_number }}</div>
+                                        @endif
                                     </td>
+                                    <td>{{ $pay->invoice?->salesOrder?->customer_name ?? '-' }}</td>
+                                    <td>
+                                        <div>{{ ucfirst(str_replace('_', ' ', (string) $pay->method)) }}</div>
+                                        <small class="fw-semibold text-dark">
+                                            {{ $pay->bank_name ?: strtoupper((string) ($pay->receiving_account ?? '-')) }}
+                                        </small>
+                                    </td>
+                                    <td><span class="small text-dark">{{ $arUserName }}</span></td>
                                     <td class="text-end fw-bold text-success">
                                         Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}
                                         @if($pay->change_amount !== null && (float) $pay->change_amount > 0)
@@ -268,27 +399,35 @@
                     </table>
                 </div>
             </div>
+            @if(($arPayments ?? null) instanceof \Illuminate\Pagination\AbstractPaginator && $arPayments->hasPages())
+                <div class="card-footer bg-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <small class="text-muted">Menampilkan {{ $arPayments->firstItem() }}–{{ $arPayments->lastItem() }} dari {{ number_format($arPayments->total()) }} pelunasan AR</small>
+                    <div>{{ $arPayments->links() }}</div>
+                </div>
+            @endif
         </div>
     </div>
+    @endif
 
+    @if($activeReportType !== 'ar')
     <!-- Rincian Pelunasan Hutang -->
     <div class="col-12 mb-4">
         <div class="card border-0 shadow-sm">
             <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
                 <h5 class="card-title mb-0 fw-semibold">Riwayat Pelunasan Hutang Supplier (AP)</h5>
-                <span class="badge bg-danger">Total: Rp {{ number_format($summary['ap_payments_total'] ?? 0, 0, ',', '.') }}</span>
+                <span class="badge bg-danger">Total: Rp {{ number_format($summary['ap_payments_total'] ?? 0, 0, ',', '.') }} ({{ number_format($apTxCount, 0, ',', '.') }} transaksi)</span>
             </div>
             <div class="card-body p-0">
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0">
                         <thead class="table-light">
                             <tr>
-                                <th>Tanggal</th>
                                 <th>No. Payment</th>
-                                <th>No. PO Supplier</th>
+                                <th>Tanggal</th>
+                                <th>No. Inv / PO</th>
                                 <th>Supplier</th>
-                                <th>Metode</th>
-                                <th>Referensi</th>
+                                <th>Metode / Bank</th>
+                                <th>User</th>
                                 <th class="text-end">Nominal</th>
                                 <th class="text-center">Bukti</th>
                             </tr>
@@ -296,12 +435,27 @@
                         <tbody>
                             @forelse($apPayments ?? [] as $pay)
                                 <tr>
-                                    <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
                                     <td class="fw-semibold">{{ $pay->payment_number ?? '-' }}</td>
-                                    <td>{{ $pay->supplierPo?->po_number ?? '-' }}</td>
+                                    <td>{{ $pay->payment_date ? \Carbon\Carbon::parse($pay->payment_date)->format('d/m/Y') : '-' }}</td>
+                                    <td>
+                                        <div class="fw-medium text-dark">{{ $pay->supplierPo?->reference_number ?: ($pay->supplierPo?->po_number ?? '-') }}</div>
+                                        @if(!empty($pay->supplierPo?->reference_number) && !empty($pay->supplierPo?->po_number) && $pay->supplierPo->reference_number !== $pay->supplierPo->po_number)
+                                            <div class="text-muted" style="font-size: 11px;">PO: {{ $pay->supplierPo->po_number }}</div>
+                                        @endif
+                                        @if(!empty($pay->supplierPo?->faktur_pajak_number))
+                                            <div class="text-muted" style="font-size: 11px;">FP: {{ $pay->supplierPo->faktur_pajak_number }}</div>
+                                        @endif
+                                    </td>
                                     <td>{{ $pay->supplierPo?->supplier?->name ?? '-' }}</td>
-                                    <td>{{ ucfirst(str_replace('_', ' ', (string) ($pay->payment_method ?? '-'))) }}</td>
-                                    <td>{{ $pay->reference_number ?: '-' }}</td>
+                                    <td>
+                                        <div>{{ ucfirst(str_replace('_', ' ', (string) ($pay->payment_method ?? '-'))) }}</div>
+                                        @if($pay->bank_name || $pay->reference_number)
+                                            <small class="text-muted">
+                                                {{ $pay->bank_name ?: '' }}{{ ($pay->bank_name && $pay->reference_number) ? ' • ' : '' }}{{ $pay->reference_number ?: '' }}
+                                            </small>
+                                        @endif
+                                    </td>
+                                    <td><span class="small text-dark">{{ $pay->user?->name ?? '-' }}</span></td>
                                     <td class="text-end fw-bold text-danger">Rp {{ number_format((float) $pay->amount, 0, ',', '.') }}</td>
                                     <td class="text-center text-nowrap">
                                         @if($pay->supplier_po_id)
@@ -348,8 +502,15 @@
                     </table>
                 </div>
             </div>
+            @if(($apPayments ?? null) instanceof \Illuminate\Pagination\AbstractPaginator && $apPayments->hasPages())
+                <div class="card-footer bg-white py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                    <small class="text-muted">Menampilkan {{ $apPayments->firstItem() }}–{{ $apPayments->lastItem() }} dari {{ number_format($apPayments->total()) }} pelunasan AP</small>
+                    <div>{{ $apPayments->links() }}</div>
+                </div>
+            @endif
         </div>
     </div>
+    @endif
 </div>
 
 @if($isSuperAdmin)
