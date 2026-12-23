@@ -128,6 +128,7 @@ class ProductController extends Controller
             'sub_category' => 'nullable|string|max:255',
             'price' => 'nullable|numeric|min:0',
             'unit' => 'nullable|string|max:50',
+            'min_stock' => 'nullable|integer|min:0',
             'initial_qty' => 'nullable|integer|min:0',
             'rack_id' => 'nullable|exists:raks,rak_kode',
             'gudang_type' => 'nullable|string|max:100',
@@ -178,7 +179,7 @@ class ProductController extends Controller
                     $supplier = Supplier::create(['name' => 'Supplier General', 'status' => 'active']);
                 }
 
-                $product = SupplierProduct::create([
+                $productData = [
                     'supplier_id' => $supplier->id,
                     'sku' => $sku,
                     'item_name' => $itemName,
@@ -188,7 +189,11 @@ class ProductController extends Controller
                     'last_purchase_price' => $request->price ?? 0,
                     'unit' => $request->unit ?: 'pcs',
                     'status' => 'active'
-                ]);
+                ];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('supplier_products', 'min_stock')) {
+                    $productData['min_stock'] = $request->filled('min_stock') ? (int) $request->min_stock : 50;
+                }
+                $product = SupplierProduct::create($productData);
 
                 $rackId = $request->rack_id ?: Rak::value('rak_kode');
                 $initialQty = (int) ($request->initial_qty ?? 0);
@@ -352,6 +357,7 @@ class ProductController extends Controller
             'sub_category' => 'nullable|string|max:255',
             'price' => 'nullable|numeric|min:0',
             'unit' => 'nullable|string|max:50',
+            'min_stock' => 'nullable|integer|min:0',
             'product_description' => 'nullable|string',
             'product_id' => 'nullable|string|max:100',
             'tts_product_url' => 'nullable|url|max:1000',
@@ -429,7 +435,7 @@ class ProductController extends Controller
                     }
                 }
 
-                $product->update([
+                $updateData = [
                     'item_name' => $itemName,
                     'sku' => $request->sku,
                     'brand' => $brandName,
@@ -443,7 +449,11 @@ class ProductController extends Controller
                     'notes' => array_key_exists('product_description', $validated)
                         ? $validated['product_description']
                         : $product->notes,
-                ]);
+                ];
+                if (\Illuminate\Support\Facades\Schema::hasColumn('supplier_products', 'min_stock') && $request->filled('min_stock')) {
+                    $updateData['min_stock'] = (int) $request->min_stock;
+                }
+                $product->update($updateData);
 
                 // If stock allocations section was submitted from edit form (including when all rows were removed)
                 if ($request->boolean('stock_allocations_submitted') || ($request->has('stock_allocations') && is_array($request->stock_allocations))) {

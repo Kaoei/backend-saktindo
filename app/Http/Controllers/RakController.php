@@ -29,12 +29,14 @@ class RakController extends Controller
             'rak_kode' => 'required|string|max:255|unique:raks,rak_kode',
             'location' => 'required|string|max:255',
             'gudang' => 'nullable|string|max:100',
+            'is_temporary' => 'nullable|boolean',
         ]);
 
         Rak::create([
             'rak_kode' => $request->rak_kode,
             'location' => $request->location,
             'gudang' => strtolower($request->gudang ?? 'js'),
+            'is_temporary' => $request->boolean('is_temporary'),
         ]);
 
         return redirect()
@@ -65,6 +67,7 @@ class RakController extends Controller
             ],
             'location' => 'required|string|max:255',
             'gudang' => 'nullable|string|max:100',
+            'is_temporary' => 'nullable|boolean',
         ]);
 
         $rak = Rak::findOrFail($rak_kode);
@@ -72,20 +75,24 @@ class RakController extends Controller
         $newKode = trim((string) $request->rak_kode);
         $newLocation = $request->location;
         $newGudang = strtolower($request->gudang ?? ($rak->gudang ?? 'js'));
+        $newIsTemporary = $request->has('is_temporary')
+            ? $request->boolean('is_temporary')
+            : (bool) ($rak->is_temporary ?? false);
 
         if ($newKode === $oldKode) {
             $rak->update([
                 'location' => $newLocation,
                 'gudang' => $newGudang,
+                'is_temporary' => $newIsTemporary,
             ]);
         } else {
-            \Illuminate\Support\Facades\DB::transaction(function () use ($rak, $oldKode, $newKode, $newLocation, $newGudang) {
+            \Illuminate\Support\Facades\DB::transaction(function () use ($rak, $oldKode, $newKode, $newLocation, $newGudang, $newIsTemporary) {
                 $now = now();
                 \Illuminate\Support\Facades\DB::table('raks')->insert([
                     'rak_kode' => $newKode,
                     'location' => $newLocation,
                     'gudang' => $newGudang,
-                    'is_temporary' => (bool) ($rak->is_temporary ?? false),
+                    'is_temporary' => $newIsTemporary,
                     'created_at' => $rak->created_at ?? $now,
                     'updated_at' => $now,
                 ]);

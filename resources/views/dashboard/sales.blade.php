@@ -12,7 +12,7 @@
         <div class="card border-0 shadow-sm bg-light-danger text-danger h-100">
             <div class="card-body py-3 d-flex align-items-center justify-content-between">
                 <div>
-                    <h6 class="mb-1 text-danger fw-bold">Stok Minimum (&lt; 50)</h6>
+                    <h6 class="mb-1 text-danger fw-bold">Stok Minimum</h6>
                     <span class="h4 mb-0 fw-bold">{{ $lowStockProducts->count() }}</span> <span class="small">Produk</span>
                 </div>
                 <i class="feather icon-alert-triangle f-30"></i>
@@ -61,24 +61,29 @@
     <div class="modal-dialog modal-lg modal-dialog-centered">
         <div class="modal-content text-dark">
             <div class="modal-header">
-                <h5 class="modal-title">Detail Stok Minimum (&lt; 50)</h5>
+                <h5 class="modal-title">Detail Stok Minimum</h5>
                 <button type="button" class="close" data-dismiss="modal" aria-label="Close">
                     <span aria-hidden="true">&times;</span>
                 </button>
             </div>
             <div class="modal-body p-0">
+                <div class="table-responsive">
                 <table class="table table-striped mb-0">
-                    <thead><tr><th>Nama Produk</th><th>Rak</th><th class="text-end">Stok Saat Ini</th></tr></thead>
+                    <thead><tr><th>Nama Produk</th><th>Rak</th><th class="text-end">Total Stok</th><th class="text-end">Min Stok</th></tr></thead>
                     <tbody>
-                        @foreach($lowStockProducts as $p)
+                        @forelse($lowStockProducts as $p)
                             <tr>
-                                <td>{{ $p->supplierProduct->name ?? 'N/A' }}</td>
-                                <td>{{ $p->rack->rak_kode ?? '-' }} ({{ strtoupper($p->rack->gudang ?? 'JS') }})</td>
+                                <td>{{ $p->item_name ?? $p->supplierProduct?->item_name ?? 'N/A' }}</td>
+                                <td><small>{{ $p->rack_summary ?? ($p->rack->rak_kode ?? '-') }}</small></td>
                                 <td class="text-end fw-bold text-danger">{{ number_format($p->qty, 0) }}</td>
+                                <td class="text-end text-muted">{{ number_format($p->min_stock ?? 50, 0) }}</td>
                             </tr>
-                        @endforeach
+                        @empty
+                            <tr><td colspan="4" class="text-center text-muted py-3">Semua produk berada di atas stok minimum.</td></tr>
+                        @endforelse
                     </tbody>
                 </table>
+                </div>
             </div>
         </div>
     </div>

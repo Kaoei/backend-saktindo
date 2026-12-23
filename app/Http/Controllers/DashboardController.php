@@ -19,8 +19,8 @@ class DashboardController extends Controller
         $user = auth()->user();
         $role = $user->role;
 
-        // Alerts (All roles get low stock alerts by default, but customized below)
-        $lowStockProducts = GudangProduct::with(['supplierProduct', 'rack'])->where('qty', '<', 50)->get();
+        // Alerts (computed via SSOT helpers without N+1 queries)
+        $lowStockProducts = $this->getLowStockProducts();
 
         $unpaidClients = $this->getUnpaidClientsData();
 
@@ -50,21 +50,7 @@ class DashboardController extends Controller
                     ->where('due_date', '<=', now()->addDays(7))
                     ->get();
 
-                $orderedPendingStock = SalesOrderItem::query()
-                    ->select('product_code', 'product_name', 'unit', DB::raw('SUM(quantity) as total_ordered'))
-                    ->where('stock_status', 'pending')
-                    ->whereHas('salesOrder', function ($q) {
-                        $q->whereNotIn('order_status', ['completed', 'cancelled']);
-                    })
-                    ->groupBy('product_code', 'product_name', 'unit')
-                    ->get()
-                    ->map(function ($item) {
-                        $item->current_stock = (float) GudangProduct::where('supplier_product_id', $item->product_code)->sum('qty');
-                        $sp = SupplierProduct::find($item->product_code);
-                        $item->last_purchase_price = $sp ? (float) $sp->last_purchase_price : 0;
-                        $item->supplier_product_id = $item->product_code;
-                        return $item;
-                    });
+                $orderedPendingStock = $this->getOrderedPendingStock();
 
                 $totalRevenue = Invoice::sum('grand_total');
                 $totalOutstandingAR = Invoice::where('status', 'outstanding')->sum('outstanding_amount');
@@ -89,21 +75,7 @@ class DashboardController extends Controller
                     ->whereNotIn('order_status', ['completed', 'cancelled'])
                     ->get();
 
-                $orderedPendingStock = SalesOrderItem::query()
-                    ->select('product_code', 'product_name', 'unit', DB::raw('SUM(quantity) as total_ordered'))
-                    ->where('stock_status', 'pending')
-                    ->whereHas('salesOrder', function ($q) {
-                        $q->whereNotIn('order_status', ['completed', 'cancelled']);
-                    })
-                    ->groupBy('product_code', 'product_name', 'unit')
-                    ->get()
-                    ->map(function ($item) {
-                        $item->current_stock = (float) GudangProduct::where('supplier_product_id', $item->product_code)->sum('qty');
-                        $sp = SupplierProduct::find($item->product_code);
-                        $item->last_purchase_price = $sp ? (float) $sp->last_purchase_price : 0;
-                        $item->supplier_product_id = $item->product_code;
-                        return $item;
-                    });
+                $orderedPendingStock = $this->getOrderedPendingStock();
 
                 $totalCustomers = Master_customer::count();
                 $totalOrders = SalesOrder::count();
@@ -123,26 +95,8 @@ class DashboardController extends Controller
                 ));
 
             case $isGudangUser: // Warehouse / Gudang (built-in or custom role)
-                $temporaryRackProducts = GudangProduct::with(['supplierProduct', 'rack'])
-                    ->whereHas('rack', fn($q) => $q->where('is_temporary', true))
-                    ->where('created_at', '<=', now()->subDays(3))
-                    ->get();
-
-                $orderedPendingStock = SalesOrderItem::query()
-                    ->select('product_code', 'product_name', 'unit', DB::raw('SUM(quantity) as total_ordered'))
-                    ->where('stock_status', 'pending')
-                    ->whereHas('salesOrder', function ($q) {
-                        $q->whereNotIn('order_status', ['completed', 'cancelled']);
-                    })
-                    ->groupBy('product_code', 'product_name', 'unit')
-                    ->get()
-                    ->map(function ($item) {
-                        $item->current_stock = (float) GudangProduct::where('supplier_product_id', $item->product_code)->sum('qty');
-                        $sp = SupplierProduct::find($item->product_code);
-                        $item->last_purchase_price = $sp ? (float) $sp->last_purchase_price : 0;
-                        $item->supplier_product_id = $item->product_code;
-                        return $item;
-                    });
+                $temporaryRackProducts = $this->getTemporaryRackProducts();
+                $orderedPendingStock = $this->getOrderedPendingStock();
 
                 $totalPhysicalProducts = GudangProduct::sum('qty');
                 $recentOrders = SalesOrder::latest()->limit(5)->get();
@@ -168,26 +122,8 @@ class DashboardController extends Controller
                     ->where('due_date', '<=', now()->addDays(7))
                     ->get();
 
-                $temporaryRackProducts = GudangProduct::with(['supplierProduct', 'rack'])
-                    ->whereHas('rack', fn($q) => $q->where('is_temporary', true))
-                    ->where('created_at', '<=', now()->subDays(3))
-                    ->get();
-
-                $orderedPendingStock = SalesOrderItem::query()
-                    ->select('product_code', 'product_name', 'unit', DB::raw('SUM(quantity) as total_ordered'))
-                    ->where('stock_status', 'pending')
-                    ->whereHas('salesOrder', function ($q) {
-                        $q->whereNotIn('order_status', ['completed', 'cancelled']);
-                    })
-                    ->groupBy('product_code', 'product_name', 'unit')
-                    ->get()
-                    ->map(function ($item) {
-                        $item->current_stock = (float) GudangProduct::where('supplier_product_id', $item->product_code)->sum('qty');
-                        $sp = SupplierProduct::find($item->product_code);
-                        $item->last_purchase_price = $sp ? (float) $sp->last_purchase_price : 0;
-                        $item->supplier_product_id = $item->product_code;
-                        return $item;
-                    });
+                $temporaryRackProducts = $this->getTemporaryRackProducts();
+                $orderedPendingStock = $this->getOrderedPendingStock();
 
                 $totalCustomers = Master_customer::count();
                 $totalOrders = SalesOrder::count();
@@ -216,6 +152,116 @@ class DashboardController extends Controller
                     'unpaidClients'
                 ));
         }
+    }
+
+    /**
+     * Aggregate total stock per product across all racks and compare against per-product min_stock.
+     * Setting min_stock = 0 on a product disables its low-stock alert.
+     */
+    private function getLowStockProducts()
+    {
+        $hasMinStock = \Illuminate\Support\Facades\Schema::hasColumn('supplier_products', 'min_stock');
+
+        $rows = GudangProduct::with(['supplierProduct', 'rack'])
+            ->whereNotNull('supplier_product_id')
+            ->get()
+            ->groupBy('supplier_product_id');
+
+        $lowStock = collect();
+
+        foreach ($rows as $supplierProductId => $rackRows) {
+            $first = $rackRows->first();
+            $sp = $first?->supplierProduct;
+            $minStock = $hasMinStock && $sp && $sp->min_stock !== null
+                ? (int) $sp->min_stock
+                : 50;
+
+            if ($minStock <= 0) {
+                continue;
+            }
+
+            $totalQty = (int) $rackRows->sum('qty');
+            if ($totalQty >= $minStock) {
+                continue;
+            }
+
+            $rackLabels = $rackRows
+                ->map(function (GudangProduct $gp) {
+                    $code = $gp->rack->rak_kode ?? $gp->rack_id ?? '-';
+                    $gudang = strtoupper((string) ($gp->rack->gudang ?? $gp->gudang_type ?? 'JS'));
+                    return "{$code} ({$gudang}: " . number_format((int) $gp->qty, 0) . ')';
+                })
+                ->values()
+                ->implode(', ');
+
+            $lowStock->push((object) [
+                'supplier_product_id' => $supplierProductId,
+                'item_name' => $sp->item_name ?? $sp->sku ?? 'N/A',
+                'supplierProduct' => $sp,
+                'rack' => $first?->rack,
+                'rack_summary' => $rackLabels !== '' ? $rackLabels : '-',
+                'qty' => $totalQty,
+                'min_stock' => $minStock,
+            ]);
+        }
+
+        return $lowStock->sortBy('qty')->values();
+    }
+
+    /**
+     * Return ordered items marked pending whose live total warehouse stock is still strictly below ordered qty.
+     */
+    private function getOrderedPendingStock()
+    {
+        $items = SalesOrderItem::query()
+            ->select('product_code', 'product_name', 'unit', DB::raw('SUM(quantity) as total_ordered'))
+            ->where('stock_status', 'pending')
+            ->whereHas('salesOrder', function ($q) {
+                $q->whereNotIn('order_status', ['completed', 'cancelled']);
+            })
+            ->groupBy('product_code', 'product_name', 'unit')
+            ->get();
+
+        if ($items->isEmpty()) {
+            return collect();
+        }
+
+        $codes = $items->pluck('product_code')->filter()->unique()->values();
+        $stocksByCode = GudangProduct::whereIn('supplier_product_id', $codes)
+            ->selectRaw('supplier_product_id, SUM(qty) as total_qty')
+            ->groupBy('supplier_product_id')
+            ->pluck('total_qty', 'supplier_product_id');
+
+        $productsByCode = SupplierProduct::whereIn('id', $codes)
+            ->get(['id', 'last_purchase_price'])
+            ->keyBy('id');
+
+        return $items
+            ->map(function ($item) use ($stocksByCode, $productsByCode) {
+                $currentStock = (float) ($stocksByCode[$item->product_code] ?? 0);
+                $sp = $productsByCode->get($item->product_code);
+                $item->current_stock = $currentStock;
+                $item->shortage = (float) $item->total_ordered - $currentStock;
+                $item->last_purchase_price = $sp ? (float) $sp->last_purchase_price : 0;
+                $item->supplier_product_id = $item->product_code;
+                return $item;
+            })
+            ->filter(fn ($item) => $item->shortage > 0)
+            ->sortByDesc('shortage')
+            ->values();
+    }
+
+    /**
+     * Return items still sitting in a temporary rack (with qty > 0) that have not been moved for > 3 days.
+     */
+    private function getTemporaryRackProducts()
+    {
+        return GudangProduct::with(['supplierProduct', 'rack'])
+            ->whereHas('rack', fn ($q) => $q->where('is_temporary', true))
+            ->where('qty', '>', 0)
+            ->where('updated_at', '<=', now()->subDays(3))
+            ->orderBy('updated_at', 'asc')
+            ->get();
     }
 
     private function getUnpaidClientsData()

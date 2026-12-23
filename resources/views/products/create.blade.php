@@ -231,12 +231,17 @@
                                     <label class="form-label fw-bold">Satuan Unit</label>
                                     <input name="unit" type="text" class="form-control" value="{{ old('unit', 'pcs') }}" placeholder="pcs / box / meter">
                                 </div>
-                                <div class="col-md-6 mb-3">
+                                <div class="col-md-4 mb-3">
+                                    <label class="form-label fw-bold">Stok Minimum (Alert)</label>
+                                    <input name="min_stock" type="number" class="form-control" value="{{ old('min_stock', 50) }}" min="0" placeholder="50">
+                                    <small class="text-muted">Batas alert stok menipis di dashboard (isi 0 untuk menonaktifkan alert).</small>
+                                </div>
+                                <div class="col-md-4 mb-3">
                                     <label class="form-label fw-bold">Stok Awal Gudang (Qty)</label>
                                     <input name="initial_qty" type="number" class="form-control" value="{{ old('initial_qty', 0) }}" min="0">
                                     <small class="text-muted">Jumlah stok awal yang langsung dialokasikan ke rak gudang.</small>
                                 </div>
-                                <div class="col-md-6 mb-3">
+                                <div class="col-md-4 mb-3">
                                     <label class="form-label fw-bold">Pilih Rak Gudang</label>
                                     <select name="rack_id" class="form-select bg-white">
                                         <option value="">-- Pilih Rak Penyimpanan --</option>

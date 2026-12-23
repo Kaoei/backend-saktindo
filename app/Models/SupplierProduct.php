@@ -27,6 +27,7 @@ class SupplierProduct extends Model
         'unit',
         'last_purchase_price',
         'minimum_order_qty',
+        'min_stock',
         'lead_time_days',
         'status',
         'notes',
@@ -35,6 +36,7 @@ class SupplierProduct extends Model
     protected $casts = [
         'last_purchase_price' => 'decimal:2',
         'minimum_order_qty' => 'integer',
+        'min_stock' => 'integer',
         'lead_time_days' => 'integer',
     ];
 

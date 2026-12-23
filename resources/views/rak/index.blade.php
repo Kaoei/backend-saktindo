@@ -76,6 +76,9 @@
                                            title="Klik untuk langsung melihat produk di rak {{ $rak->rak_kode }}">
                                             <i class="feather icon-layers me-1"></i> {{ $rak->rak_kode }}
                                         </a>
+                                        @if($rak->is_temporary)
+                                            <span class="badge bg-warning text-dark ms-1" title="Rak Sementara (Alert > 3 Hari)">Sementara</span>
+                                        @endif
                                     </td>
                                     <td>{{ $rak->location ?? '-' }}</td>
                                     <td>

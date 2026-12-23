@@ -88,6 +88,15 @@
                         @error('gudang') <div class="invalid-feedback">{{ $message }}</div> @enderror
                     </div>
 
+                    <div class="mb-3">
+                        <input type="hidden" name="is_temporary" value="0">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" id="is_temporary" name="is_temporary" value="1" @checked(old('is_temporary'))>
+                            <label class="form-check-label fw-semibold" for="is_temporary">Rak Sementara (Temporary / Transit)</label>
+                        </div>
+                        <small class="text-muted">Jika dicentang, barang yang tersimpan di rak ini lebih dari 3 hari akan muncul di alert Dashboard Gudang &amp; Admin.</small>
+                    </div>
+
                     <div class="d-flex gap-2 mt-4">
                         <button type="submit" class="btn btn-primary">
                             Simpan Rak

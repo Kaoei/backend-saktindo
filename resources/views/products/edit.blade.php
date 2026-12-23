@@ -233,6 +233,11 @@
                                     <label class="form-label fw-bold">Satuan Unit</label>
                                     <input name="unit" type="text" class="form-control" value="{{ old('unit', $product->unit ?: 'pcs') }}" placeholder="pcs / box / meter">
                                 </div>
+                                <div class="col-md-4 mb-3">
+                                    <label class="form-label fw-bold">Stok Minimum (Alert)</label>
+                                    <input name="min_stock" type="number" class="form-control" value="{{ old('min_stock', $product->min_stock ?? 50) }}" min="0" placeholder="50">
+                                    <small class="text-muted">Batas alert stok menipis di dashboard (isi 0 untuk menonaktifkan alert).</small>
+                                </div>
                                 <div class="col-md-12 mb-3">
                                     <div class="alert alert-light-primary border border-primary-subtle d-flex align-items-center justify-content-between flex-wrap gap-2 p-3 rounded">
                                         <div>
