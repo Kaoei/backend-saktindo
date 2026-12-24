@@ -291,7 +291,10 @@ class CashPaymentWithChangeTest extends TestCase
         $this->actingAs($this->financeUser)->get(route('finance.ar'))
             ->assertOk()
             ->assertSee('ar-modal-cash-change-box')
-            ->assertSee('btn-ar-modal-exact-cash');
+            ->assertSee('btn-ar-modal-exact-cash')
+            ->assertSee('batch-cash-fields')
+            ->assertSee('batch-cash-received')
+            ->assertDontSee('class="text-muted d-block mt-1" id="ar-modal-cash-hint"', false);
 
         $this->actingAs($this->financeUser)->get(route('finance.payment.form', $invoice->id))
             ->assertOk()
@@ -301,16 +304,65 @@ class CashPaymentWithChangeTest extends TestCase
         $this->actingAs($this->financeUser)->get(route('finance.receivables'))
             ->assertOk()
             ->assertSee('ar-modal-cash-change-box')
-            ->assertSee('btn-ar-modal-exact-cash');
+            ->assertSee('btn-ar-modal-exact-cash')
+            ->assertDontSee('class="text-muted d-block mt-1" id="ar-modal-cash-hint"', false);
 
         $this->actingAs($this->financeUser)->get(route('sales-finance.invoices.js'))
             ->assertOk()
             ->assertSee('sf-modal-cash-change-box')
-            ->assertSee('btn-sf-modal-exact-cash');
+            ->assertSee('btn-sf-modal-exact-cash')
+            ->assertDontSee('class="text-muted d-block mt-1" id="sf-modal-cash-hint"', false);
 
         $this->actingAs($this->financeUser)->get(route('sales-finance.show', $so->id))
             ->assertOk()
             ->assertSee('so-cash-change-box')
-            ->assertSee('btn-so-exact-cash');
+            ->assertSee('btn-so-exact-cash')
+            ->assertDontSee('class="text-muted d-block mt-1" id="so-cash-hint"', false);
+    }
+
+    public function test_ar_batch_cash_payment_records_exact_cash_received_and_change_without_double_counting(): void
+    {
+        [, $inv1] = $this->createInvoice('009', 10000.00);
+        [, $inv2] = $this->createInvoice('010', 20000.00);
+
+        // Underpayment for batch cash must be rejected cleanly with zero partial writes
+        $rejectRes = $this->actingAs($this->financeUser)->post(route('finance.payment.batch'), [
+            'invoice_ids' => [$inv1->id, $inv2->id],
+            'payment_date' => '2026-12-24',
+            'method' => 'cash',
+            'receiving_account' => 'js',
+            'cash_received' => 25000,
+        ]);
+        $rejectRes->assertRedirect()->assertSessionHas('error');
+        $this->assertEquals(0, InvoicePayment::whereIn('invoice_id', [$inv1->id, $inv2->id])->count());
+
+        // Exact example: total 30.000 paid with 50.000 cash -> kembalian 20.000
+        $okRes = $this->actingAs($this->financeUser)->post(route('finance.payment.batch'), [
+            'invoice_ids' => [$inv1->id, $inv2->id],
+            'payment_date' => '2026-12-24',
+            'method' => 'cash',
+            'receiving_account' => 'js',
+            'cash_received' => 50000,
+        ]);
+        $okRes->assertRedirect();
+        $okRes->assertSessionHas('status', function (string $msg) {
+            return str_contains($msg, '50.000') && str_contains($msg, '20.000');
+        });
+
+        $inv1->refresh();
+        $inv2->refresh();
+        $this->assertSame('paid', $inv1->status);
+        $this->assertSame('paid', $inv2->status);
+
+        $payments = InvoicePayment::whereIn('invoice_id', [$inv1->id, $inv2->id])->orderBy('id')->get();
+        $this->assertCount(2, $payments);
+        $this->assertSame('30000.00', number_format((float) $payments->sum('amount'), 2, '.', ''));
+        $this->assertSame('50000.00', number_format((float) $payments->sum('cash_received'), 2, '.', ''));
+        $this->assertSame('20000.00', number_format((float) $payments->sum('change_amount'), 2, '.', ''));
+
+        $batchCode = (string) $payments->first()->batch_code;
+        $this->assertNotSame('', $batchCode);
+        $receiptRes = $this->actingAs($this->financeUser)->get(route('finance.ar.batch-receipt', $batchCode));
+        $receiptRes->assertOk();
     }
 }

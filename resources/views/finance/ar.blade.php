@@ -523,26 +523,26 @@
                         <button type="button" id="btn-ar-modal-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
                     </div>
                     <input type="number" name="amount" id="modal-payment-amount" class="form-control" min="0" step="any" required>
-                    <small class="text-muted d-block mt-1" id="ar-modal-cash-hint" style="display: none;">
-                        Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                    <small class="form-text text-muted mt-1" id="ar-modal-cash-hint" style="display: none;">
+                        Masukkan uang tunai yang diterima dari customer (contoh: tagihan 30.000, bayar 50.000 &rarr; kembalian 20.000).
                     </small>
                 </div>
-                <div id="ar-modal-cash-change-box" class="border rounded p-2 mb-3 bg-light" style="display: none;">
+                <div id="ar-modal-cash-change-box" class="border rounded p-3 mb-3 bg-light" style="display: none;">
                     <div class="d-flex justify-content-between align-items-center small mb-1">
                         <span class="text-muted">Tagihan Efektif</span>
                         <span class="fw-semibold text-dark" id="ar-cash-net-due">Rp 0</span>
                     </div>
                     <div class="d-flex justify-content-between align-items-center small mb-1">
-                        <span class="text-muted">Uang Tunai Diterima</span>
+                        <span class="text-muted">Nominal Bayar (Uang Diterima)</span>
                         <span class="fw-semibold text-dark" id="ar-cash-received">Rp 0</span>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center small mb-1">
+                    <div class="d-flex justify-content-between align-items-center small mb-2">
                         <span class="text-muted">Nominal Dibukukan (Pelunasan)</span>
                         <span class="fw-semibold text-primary" id="ar-cash-booked">Rp 0</span>
                     </div>
-                    <div class="d-flex justify-content-between align-items-center pt-1 border-top">
+                    <div class="d-flex justify-content-between align-items-center pt-2 border-top">
                         <span class="fw-bold text-dark" id="ar-cash-change-label">Kembalian</span>
-                        <span class="fw-bold fs-6 text-success" id="ar-cash-change-amount">Rp 0</span>
+                        <span class="fw-bold fs-5 text-success" id="ar-cash-change-amount">Rp 0</span>
                     </div>
                 </div>
                 <div class="card bg-light border p-2 mb-3">
@@ -698,6 +698,32 @@
                         <label class="form-label fw-semibold">Nomor Referensi (Opsional)</label>
                         <input type="text" name="reference_number" class="form-control" placeholder="No. Transfer / Bukti Setor">
                     </div>
+                    <div class="col-12" id="batch-cash-fields" style="display: none;">
+                        <div class="border rounded p-3 bg-light">
+                            <div class="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                                <label for="batch-cash-received" class="form-label fw-semibold mb-0">Nominal Bayar / Uang Tunai Diterima (Rp) <span class="text-danger">*</span></label>
+                                <button type="button" id="btn-batch-exact-cash" class="btn btn-xs btn-outline-secondary">Uang Pas</button>
+                            </div>
+                            <input type="number" name="cash_received" id="batch-cash-received" class="form-control" min="0" step="any" placeholder="Contoh: 50000">
+                            <small class="form-text text-muted">
+                                Masukkan uang tunai yang diterima dari customer (boleh lebih besar dari total tagihan untuk menghitung kembalian).
+                            </small>
+                            <div class="mt-2 pt-2 border-top small">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-muted">Total Tagihan Gabungan</span>
+                                    <span class="fw-semibold text-dark" id="batch-cash-net-due">Rp 0</span>
+                                </div>
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="text-muted">Uang Tunai Diterima</span>
+                                    <span class="fw-semibold text-dark" id="batch-cash-received-display">Rp 0</span>
+                                </div>
+                                <div class="d-flex justify-content-between align-items-center pt-1 border-top">
+                                    <span class="fw-bold text-dark" id="batch-cash-change-label">Kembalian</span>
+                                    <span class="fw-bold fs-6 text-success" id="batch-cash-change-amount">Rp 0</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                     <div class="col-12">
                         <label class="form-label fw-semibold">Catatan (Opsional)</label>
                         <textarea name="notes" class="form-control" rows="2" placeholder="Catatan pelunasan batch"></textarea>
@@ -847,6 +873,8 @@
                 $('#select-all-ar-invoices').prop('checked', $visibleCbs.length > 0 && checkedVisible === $visibleCbs.length);
             }
 
+            let currentArBatchTotal = 0;
+
             function refreshBatchUI() {
                 const count = selectedAr.size;
                 $('#selected-ar-count').text(count);
@@ -873,8 +901,16 @@
                     );
                 });
 
+                currentArBatchTotal = Math.round(total * 100) / 100;
                 $('#batch-modal-list').html(rows.length ? rows.join('') : 'Belum ada invoice dipilih.');
-                $('#batch-modal-total').text(fmtRp(total));
+                $('#batch-modal-total').text(fmtRp(currentArBatchTotal));
+                if ($('#batch-payment-method').val() === 'cash') {
+                    const currentCash = parseFloat($('#batch-cash-received').val());
+                    if (!Number.isFinite(currentCash) || currentCash <= 0) {
+                        $('#batch-cash-received').val(currentArBatchTotal > 0 ? currentArBatchTotal : '');
+                    }
+                    updateBatchCashChangePreview();
+                }
                 saveSelectedAr();
             }
 
@@ -938,13 +974,66 @@
             syncVisibleArCheckboxes();
             refreshBatchUI();
 
+            function updateBatchCashChangePreview() {
+                const isCash = $('#batch-payment-method').val() === 'cash';
+                $('#batch-cash-fields').toggle(isCash);
+                $('#batch-cash-received').prop('required', isCash);
+                if (!isCash) {
+                    return;
+                }
+
+                const netDue = Math.round(currentArBatchTotal * 100) / 100;
+                const rawVal = $('#batch-cash-received').val();
+                const received = rawVal === '' ? netDue : Math.max(0, parseFloat(rawVal) || 0);
+                const change = Math.round((received - netDue) * 100) / 100;
+
+                $('#batch-cash-net-due').text(formatIdrAr(netDue));
+                $('#batch-cash-received-display').text(formatIdrAr(received));
+
+                if (change > 0) {
+                    $('#batch-cash-change-label').text('Kembalian');
+                    $('#batch-cash-change-amount').removeClass('text-danger').addClass('text-success').text(formatIdrAr(change));
+                } else if (change < 0) {
+                    $('#batch-cash-change-label').text('Kekurangan Uang Tunai');
+                    $('#batch-cash-change-amount').removeClass('text-success').addClass('text-danger').text(formatIdrAr(Math.abs(change)));
+                } else {
+                    $('#batch-cash-change-label').text('Kembalian');
+                    $('#batch-cash-change-amount').removeClass('text-danger').addClass('text-success').text('Rp 0 (Uang Pas)');
+                }
+            }
+
             $('#batch-payment-method').on('change', function () {
-                const isGiro = $(this).val() === 'giro';
+                const method = $(this).val();
+                const isGiro = method === 'giro';
                 $('#batch-giro-fields').toggle(isGiro);
                 $('#batch-giro-bank, #batch-giro-number, #batch-giro-due-date').prop('required', isGiro);
+
+                if (method === 'cash') {
+                    if (!$('#batch-cash-received').val() && currentArBatchTotal > 0) {
+                        $('#batch-cash-received').val(currentArBatchTotal);
+                    }
+                    if (!$('#batch-receiving-account').val()) {
+                        $('#batch-receiving-account').val('sjb').trigger('change');
+                    }
+                }
+                updateBatchCashChangePreview();
             });
 
-            $('#arBatchPaymentForm').on('submit', function () {
+            $('#batch-cash-received').on('input change', updateBatchCashChangePreview);
+            $('#btn-batch-exact-cash').on('click', function () {
+                $('#batch-cash-received').val(Math.round(currentArBatchTotal * 100) / 100).trigger('input');
+            });
+
+            $('#arBatchPaymentForm').on('submit', function (e) {
+                if ($('#batch-payment-method').val() === 'cash') {
+                    const received = parseFloat($('#batch-cash-received').val());
+                    if (Number.isFinite(received) && received + 0.01 < currentArBatchTotal) {
+                        e.preventDefault();
+                        updateBatchCashChangePreview();
+                        $('#batch-cash-received').focus();
+                        return false;
+                    }
+                }
                 $('#btn-submit-batch-payment').prop('disabled', true).html('<span class="spinner-border spinner-border-sm me-1"></span>Memproses...');
             });
 
@@ -967,7 +1056,7 @@
                 const inputVal = Math.max(0, parseFloat($('#modal-payment-amount').val()) || 0);
 
                 if (method === 'cash' && roundingType !== 'overpayment') {
-                    $('#ar-modal-amount-label').html('Uang Tunai Diterima (Rp) <span class="text-danger">*</span>');
+                    $('#ar-modal-amount-label').html('Nominal Bayar / Uang Tunai Diterima (Rp) <span class="text-danger">*</span>');
                     $('#ar-modal-cash-hint').show();
                     $('#btn-ar-modal-exact-cash').show();
                     $('#ar-modal-cash-change-box').show();
@@ -999,6 +1088,11 @@
                     $('#ar-modal-cash-hint').hide();
                     $('#btn-ar-modal-exact-cash').hide();
                     $('#ar-modal-cash-change-box').hide();
+                    if (activeModalOutstanding > 0 && roundingType !== 'overpayment') {
+                        $('#modal-payment-amount').attr('max', activeModalOutstanding);
+                    } else {
+                        $('#modal-payment-amount').removeAttr('max');
+                    }
                 }
             }
 

@@ -1416,8 +1416,8 @@
                         <button type="button" id="btn-sf-modal-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
                     </div>
                     <input type="number" name="amount" id="sf-modal-payment-amount" class="form-control" min="0" step="any" required>
-                    <small class="text-muted d-block mt-1" id="sf-modal-cash-hint" style="display: none;">
-                        Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                    <small class="form-text text-muted mt-1" id="sf-modal-cash-hint" style="display: none;">
+                        Masukkan uang tunai yang diterima dari customer (contoh: tagihan 30.000, bayar 50.000 &rarr; kembalian 20.000).
                     </small>
                 </div>
                 <div id="sf-modal-cash-change-box" class="border rounded p-2 mb-3 bg-light" style="display: none;">
@@ -1707,6 +1707,11 @@
                 $('#sf-modal-cash-hint').hide();
                 $('#btn-sf-modal-exact-cash').hide();
                 $('#sf-modal-cash-change-box').hide();
+                if (sfActiveOutstanding > 0 && roundingType !== 'overpayment') {
+                    $('#sf-modal-payment-amount').attr('max', sfActiveOutstanding);
+                } else {
+                    $('#sf-modal-payment-amount').removeAttr('max');
+                }
             }
         }
 
@@ -1721,7 +1726,7 @@
             }
 
             if (method === 'cash' && !$('#sf-modal-receiving-account').val()) {
-                $('#sf-modal-receiving-account').val(sfActiveTaxType === 'js' ? 'js' : 'sjb');
+                $('#sf-modal-receiving-account').val(sfActiveTaxType === 'js' ? 'js' : 'sjb').trigger('change');
             }
 
             updateSfModalCashChange();

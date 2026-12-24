@@ -1970,6 +1970,7 @@ class FinanceController extends Controller
             'giro_number' => ['required_if:method,giro', 'nullable', 'string', 'max:100'],
             'giro_due_date' => ['required_if:method,giro', 'nullable', 'date'],
             'giro_status' => ['nullable', 'in:pending,cleared,rejected'],
+            'cash_received' => ['nullable', 'numeric', 'min:0', 'max:9999999999999.99'],
         ], [
             'invoice_ids.required' => 'Pilih minimal 1 invoice piutang untuk dilunasi.',
             'invoice_ids.min' => 'Pilih minimal 1 invoice piutang untuk dilunasi.',
@@ -1986,21 +1987,66 @@ class FinanceController extends Controller
                     throw new \RuntimeException('Tidak ada invoice valid yang ditemukan.');
                 }
 
-                $batchCode = InvoicePayment::generateBatchCode();
-                $settledCount = 0;
-                $totalSettled = 0.0;
-                $settledNumbers = [];
-                $batchRef = trim((string) ($data['reference_number'] ?? ''));
+                $eligibleInvoices = [];
+                $totalSettledDec = '0.00';
 
                 foreach ($invoices as $invoice) {
                     if ($invoice->status === 'cancelled' || !empty($invoice->merged_into_invoice_id)) {
                         throw new \RuntimeException("Invoice {$invoice->invoice_number} sudah dibatalkan/dialihkan.");
                     }
 
-                    $outstanding = round((float) $invoice->outstanding_amount, 2);
-                    if ($outstanding <= 0 || $invoice->status === 'paid') {
+                    $outstandingDec = number_format(round((float) $invoice->outstanding_amount, 2), 2, '.', '');
+                    if (bccomp($outstandingDec, '0.00', 2) <= 0 || $invoice->status === 'paid') {
                         continue;
                     }
+
+                    $eligibleInvoices[] = [
+                        'invoice' => $invoice,
+                        'outstanding' => $outstandingDec,
+                    ];
+                    $totalSettledDec = bcadd($totalSettledDec, $outstandingDec, 2);
+                }
+
+                if (empty($eligibleInvoices)) {
+                    throw new \RuntimeException('Semua invoice yang dipilih sudah berstatus lunas.');
+                }
+
+                $isCash = $data['method'] === 'cash';
+                $batchCashReceivedDec = null;
+                $batchChangeDec = null;
+                if ($isCash) {
+                    $rawCash = $data['cash_received'] ?? null;
+                    if ($rawCash === null || $rawCash === '') {
+                        $batchCashReceivedDec = $totalSettledDec;
+                    } else {
+                        $batchCashReceivedDec = number_format(round((float) $rawCash, 2), 2, '.', '');
+                    }
+
+                    if (bccomp(bcadd($batchCashReceivedDec, '0.01', 2), $totalSettledDec, 2) < 0) {
+                        throw new \RuntimeException(
+                            'Nominal uang tunai diterima (Rp '
+                            . number_format((float) $batchCashReceivedDec, 0, ',', '.')
+                            . ') kurang dari total tagihan gabungan (Rp '
+                            . number_format((float) $totalSettledDec, 0, ',', '.')
+                            . ').'
+                        );
+                    }
+
+                    $changeCandidate = bcsub($batchCashReceivedDec, $totalSettledDec, 2);
+                    $batchChangeDec = bccomp($changeCandidate, '0.00', 2) > 0 ? $changeCandidate : '0.00';
+                }
+
+                $batchCode = InvoicePayment::generateBatchCode();
+                $settledCount = 0;
+                $settledNumbers = [];
+                $batchRef = trim((string) ($data['reference_number'] ?? ''));
+                $lastIndex = count($eligibleInvoices) - 1;
+
+                foreach ($eligibleInvoices as $idx => $entry) {
+                    /** @var Invoice $invoice */
+                    $invoice = $entry['invoice'];
+                    $outstandingDec = $entry['outstanding'];
+                    $outstanding = (float) $outstandingDec;
 
                     $paymentNumber = InvoicePayment::generatePaymentNumber();
 
@@ -2009,6 +2055,19 @@ class FinanceController extends Controller
                         $data['bank_name'] ?? null,
                         $data['method']
                     );
+
+                    // Allocate cash_received / change_amount without double-counting across batch rows
+                    $rowCashReceived = null;
+                    $rowChangeAmount = null;
+                    if ($isCash) {
+                        if ($idx === $lastIndex) {
+                            $rowChangeAmount = $batchChangeDec;
+                            $rowCashReceived = bcadd($outstandingDec, $batchChangeDec, 2);
+                        } else {
+                            $rowChangeAmount = '0.00';
+                            $rowCashReceived = $outstandingDec;
+                        }
+                    }
 
                     $payment = InvoicePayment::create([
                         'invoice_id' => $invoice->id,
@@ -2021,15 +2080,22 @@ class FinanceController extends Controller
                         'giro_number' => $data['method'] === 'giro' ? ($data['giro_number'] ?? null) : null,
                         'giro_due_date' => $data['method'] === 'giro' ? ($data['giro_due_date'] ?? null) : null,
                         'giro_status' => $data['method'] === 'giro' ? ($data['giro_status'] ?? 'pending') : null,
-                        'amount' => $outstanding,
+                        'amount' => $outstandingDec,
+                        'cash_received' => $rowCashReceived,
+                        'change_amount' => $rowChangeAmount,
                         'reference_number' => $batchRef !== '' ? $batchRef : null,
                         'notes' => trim((string) ($data['notes'] ?? '')) ?: 'Pelunasan batch (multi-invoice)',
                     ]);
 
-                    $newPaid = round((float) $invoice->paid_amount + $outstanding, 2);
+                    $grandTotalDec = number_format((float) $invoice->grand_total, 2, '.', '');
+                    $newPaidDec = bcadd(number_format((float) $invoice->paid_amount, 2, '.', ''), $outstandingDec, 2);
+                    if (bccomp($newPaidDec, $grandTotalDec, 2) > 0) {
+                        $newPaidDec = $grandTotalDec;
+                    }
+
                     $invoice->update([
-                        'paid_amount' => $newPaid,
-                        'outstanding_amount' => 0,
+                        'paid_amount' => $newPaidDec,
+                        'outstanding_amount' => '0.00',
                         'status' => 'paid',
                     ]);
 
@@ -2037,29 +2103,36 @@ class FinanceController extends Controller
                         'payment_number' => $payment->payment_number,
                         'batch_code' => $batchCode,
                         'amount' => $outstanding,
+                        'cash_received' => $rowCashReceived !== null ? (float) $rowCashReceived : null,
+                        'change_amount' => $rowChangeAmount !== null ? (float) $rowChangeAmount : null,
                         'method' => $data['method'],
                         'receiving_account' => $data['receiving_account'],
                     ]);
 
                     $settledCount++;
-                    $totalSettled = round($totalSettled + $outstanding, 2);
                     $settledNumbers[] = $invoice->invoice_number;
-                }
-
-                if ($settledCount === 0) {
-                    throw new \RuntimeException('Semua invoice yang dipilih sudah berstatus lunas.');
                 }
 
                 return [
                     'batch_code' => $batchCode,
                     'count' => $settledCount,
-                    'total' => $totalSettled,
+                    'total' => (float) $totalSettledDec,
+                    'cash_received' => $batchCashReceivedDec !== null ? (float) $batchCashReceivedDec : null,
+                    'change_amount' => $batchChangeDec !== null ? (float) $batchChangeDec : null,
                     'numbers' => $settledNumbers,
                 ];
             });
 
             $fmtTotal = 'Rp ' . number_format($summary['total'], 0, ',', '.');
-            $redirect = back()->with('status', "Berhasil melunasi {$summary['count']} invoice sekaligus (Total: {$fmtTotal}).");
+            $statusMsg = "Berhasil melunasi {$summary['count']} invoice sekaligus (Total: {$fmtTotal}).";
+            if ($summary['change_amount'] !== null && $summary['change_amount'] > 0) {
+                $statusMsg = "Berhasil melunasi {$summary['count']} invoice sekaligus (Total: {$fmtTotal}, uang diterima Rp "
+                    . number_format($summary['cash_received'], 0, ',', '.')
+                    . ', kembalian Rp '
+                    . number_format($summary['change_amount'], 0, ',', '.')
+                    . ').';
+            }
+            $redirect = back()->with('status', $statusMsg);
             if ($summary['count'] > 1) {
                 $redirect->with('ar_batch_receipt_url', route('finance.ar.batch-receipt', $summary['batch_code']))
                     ->with('ar_batch_code', $summary['batch_code']);

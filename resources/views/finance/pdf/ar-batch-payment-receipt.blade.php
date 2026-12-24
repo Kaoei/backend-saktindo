@@ -180,6 +180,20 @@
         <td>Total Nominal Pelunasan (Batch)</td>
         <td class="text-right">Rp {{ number_format($totalPaidBatch, 0, ',', '.') }}</td>
     </tr>
+    @php
+        $batchCashReceivedSum = (float) $payments->sum(fn ($p) => (float) ($p->cash_received ?? 0));
+        $batchChangeSum = (float) $payments->sum(fn ($p) => (float) ($p->change_amount ?? 0));
+    @endphp
+    @if($batchChangeSum > 0)
+        <tr>
+            <td>Uang Tunai Diterima</td>
+            <td class="text-right">Rp {{ number_format($batchCashReceivedSum, 0, ',', '.') }}</td>
+        </tr>
+        <tr>
+            <td><strong>Kembalian</strong></td>
+            <td class="text-right"><strong>Rp {{ number_format($batchChangeSum, 0, ',', '.') }}</strong></td>
+        </tr>
+    @endif
     <tr>
         <td>Sisa Tagihan Gabungan (Outstanding)</td>
         <td class="text-right">Rp {{ number_format($totalOutstanding, 0, ',', '.') }}</td>

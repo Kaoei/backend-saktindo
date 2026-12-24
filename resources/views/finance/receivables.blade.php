@@ -269,8 +269,8 @@
                         <button type="button" id="btn-rec-exact-cash" class="btn btn-xs btn-outline-secondary" style="display: none;">Uang Pas</button>
                     </div>
                     <input type="number" name="amount" id="modal-payment-amount" class="form-control" min="0.01" step="0.01" required>
-                    <small class="text-muted d-block mt-1" id="rec-cash-hint" style="display: none;">
-                        Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                    <small class="form-text text-muted mt-1" id="rec-cash-hint" style="display: none;">
+                        Masukkan uang tunai yang diterima dari customer (contoh: tagihan 30.000, bayar 50.000 &rarr; kembalian 20.000).
                     </small>
                 </div>
                 <div id="rec-cash-change-box" class="border rounded p-2 mb-3 bg-light" style="display: none;">
@@ -392,7 +392,7 @@ $(function () {
             $('#modal-giro-bank, #modal-giro-number, #modal-giro-due-date').prop('required', false);
         }
         if (method === 'cash' && !$('#modal-receiving-account').val()) {
-            $('#modal-receiving-account').val(activeTaxType === 'js' ? 'js' : 'sjb');
+            $('#modal-receiving-account').val(activeTaxType === 'js' ? 'js' : 'sjb').trigger('change');
         }
         updateRecCashChange();
     }

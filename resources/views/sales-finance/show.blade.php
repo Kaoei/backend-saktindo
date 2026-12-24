@@ -1178,8 +1178,8 @@
                                 value="{{ old('amount', $invoice->outstanding_amount) }}"
                                 required
                             >
-                            <small class="text-muted d-block mt-1" id="so-cash-hint" style="display: none;">
-                                Untuk pembayaran tunai, masukkan uang yang diterima dari customer (boleh lebih dari tagihan untuk menghitung kembalian).
+                            <small class="form-text text-muted mt-1" id="so-cash-hint" style="display: none;">
+                                Masukkan uang tunai yang diterima dari customer (contoh: tagihan 30.000, bayar 50.000 &rarr; kembalian 20.000).
                             </small>
                         </div>
 
@@ -1976,7 +1976,7 @@ $(function() {
         }
 
         if (method === 'cash' && !$('#so-receiving-account').val()) {
-            $('#so-receiving-account').val('{{ ($invoice?->tax_type ?? '') === 'js' ? 'js' : 'sjb' }}');
+            $('#so-receiving-account').val('{{ ($invoice?->tax_type ?? '') === 'js' ? 'js' : 'sjb' }}').trigger('change');
         }
 
         updateSoCashChange();
