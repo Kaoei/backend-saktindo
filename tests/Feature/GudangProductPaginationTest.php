@@ -21,10 +21,10 @@ class GudangProductPaginationTest extends TestCase
         $rackJs = Rak::create(['rak_kode' => 'R-JS-01', 'location' => 'Lantai 1', 'gudang' => 'js']);
         $rackSjb = Rak::create(['rak_kode' => 'R-SJB-01', 'location' => 'Lantai 2', 'gudang' => 'sjb']);
 
+        $targetSpId = null;
         for ($i = 1; $i <= 35; $i++) {
             $pad = str_pad((string) $i, 3, '0', STR_PAD_LEFT);
             $sp = SupplierProduct::create([
-                'id' => "SPR-PAG-{$pad}",
                 'supplier_id' => $supplier->id,
                 'item_name' => "Produk Uji Paginasi {$pad}",
                 'sku' => "SKU-PAG-{$pad}",
@@ -33,6 +33,9 @@ class GudangProductPaginationTest extends TestCase
                 'last_purchase_price' => 10000 + $i,
                 'status' => 'active',
             ]);
+            if ($i === 33) {
+                $targetSpId = $sp->id;
+            }
 
             GudangProduct::create([
                 'id' => "GP-PAG-{$pad}",
@@ -81,6 +84,6 @@ class GudangProductPaginationTest extends TestCase
         $optSearch->assertOk()
             ->assertJsonPath('pagination.more', false)
             ->assertJsonCount(1, 'results')
-            ->assertJsonPath('results.0.id', 'SPR-PAG-033');
+            ->assertJsonPath('results.0.id', $targetSpId);
     }
 }
