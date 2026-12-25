@@ -280,6 +280,7 @@ Route::middleware('auth')->group(function () {
     Route::prefix('gudang-product')->name('gudang-product.')->middleware('role:' . User::ROLE_SUPER_ADMIN . ',' . User::ROLE_GUDANG)->group(function () {
         Route::get('/export', [GudangProductController::class, 'export'])->name('export');
         Route::get('/download-template', [GudangProductController::class, 'downloadTemplate'])->name('download-template');
+        Route::get('/product-options', [GudangProductController::class, 'productOptions'])->name('productOptions');
         Route::post('/import', [GudangProductController::class, 'import'])->name('import');
         Route::get('/import', [GudangProductController::class, 'importPage'])->name('importPage');
 

@@ -22,22 +22,95 @@ class GudangProductController extends Controller
 {
     public function index(Request $request)
     {
+        $search = trim((string) $request->input('search', ''));
+        $gudang = strtoupper(trim((string) $request->input('gudang', '')));
+        $allowedPerPage = [10, 25, 50, 100];
+        $perPage = (int) $request->input('per_page', 25);
+        if (!in_array($perPage, $allowedPerPage, true)) {
+            $perPage = 25;
+        }
+
         $query = GudangProduct::with([
-            'supplierProduct.gudangProducts.rack',
-            'supplierProduct.inbounds.supplierPo',
-            'rack',
+            'supplierProduct:id,item_name,sku,brand,unit',
+            'rack:rak_kode,location,gudang',
         ]);
 
-        if ($request->filled('gudang')) {
-            $query->whereHas('rack', function ($q) use ($request) {
-                $q->where('gudang', $request->gudang);
+        if ($gudang !== '') {
+            $query->where(function ($q) use ($gudang) {
+                $q->whereRaw("UPPER(COALESCE(gudang_type, '')) = ?", [$gudang])
+                    ->orWhereHas('rack', function ($rq) use ($gudang) {
+                        $rq->whereRaw("UPPER(COALESCE(gudang, '')) = ?", [$gudang]);
+                    });
             });
         }
 
-        $products = $query->latest()->get();
+        if ($search !== '') {
+            $like = '%' . $search . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('id', 'like', $like)
+                    ->orWhere('rack_id', 'like', $like)
+                    ->orWhere('gudang_type', 'like', $like)
+                    ->orWhereHas('supplierProduct', function ($spq) use ($like) {
+                        $spq->where('item_name', 'like', $like)
+                            ->orWhere('sku', 'like', $like)
+                            ->orWhere('brand', 'like', $like);
+                    })
+                    ->orWhereHas('rack', function ($rq) use ($like) {
+                        $rq->where('rak_kode', 'like', $like)
+                            ->orWhere('location', 'like', $like);
+                    })
+                    ->orWhereHas('supplierProduct.inbounds', function ($inq) use ($like) {
+                        $inq->where('invoice_number', 'like', $like)
+                            ->orWhereHas('supplierPo', function ($poq) use ($like) {
+                                $poq->where('po_number', 'like', $like);
+                            });
+                    });
+            });
+        }
 
-        $totalProduk = $products->count();
-        $totalQty = $products->sum('qty');
+        // O(1) SQL aggregates instead of loading all 3,800+ rows into PHP memory
+        $totalProduk = (clone $query)->count();
+        $totalQty = (int) ((clone $query)->sum('qty') ?? 0);
+
+        $products = $query
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->paginate($perPage)
+            ->withQueryString();
+
+        // Batch-load sibling racks and inbound metadata ONLY for the current page's products (max 25–100 IDs)
+        $pageProductIds = $products->getCollection()
+            ->pluck('supplier_product_id')
+            ->filter()
+            ->unique()
+            ->values();
+
+        $otherRacksByProduct = collect();
+        $latestInboundByProduct = collect();
+        $partialInboundByProduct = collect();
+
+        if ($pageProductIds->isNotEmpty()) {
+            $otherRacksByProduct = GudangProduct::with('rack:rak_kode,location,gudang')
+                ->whereIn('supplier_product_id', $pageProductIds)
+                ->where('qty', '>', 0)
+                ->get(['id', 'supplier_product_id', 'rack_id', 'qty'])
+                ->groupBy('supplier_product_id');
+
+            $pageInbounds = InBound::with('supplierPo:id,po_number')
+                ->whereIn('supplier_product_id', $pageProductIds)
+                ->orderByDesc('received_date')
+                ->orderByDesc('id')
+                ->get(['id', 'supplier_product_id', 'supplier_po_id', 'invoice_number', 'received_date', 'status', 'qty_received', 'qty_allocated'])
+                ->groupBy('supplier_product_id');
+
+            foreach ($pageInbounds as $spId => $rows) {
+                $latestInboundByProduct->put($spId, $rows->first());
+                $partialRow = $rows->firstWhere('status', 'partial');
+                if ($partialRow) {
+                    $partialInboundByProduct->put($spId, $partialRow);
+                }
+            }
+        }
 
         $totalJS = GudangProduct::where(function ($q) {
             $q->where('gudang_type', 'JS')
@@ -99,26 +172,33 @@ class GudangProductController extends Controller
             ->take(3)
             ->get();
 
-        $racks = Rak::orderBy('rak_kode')->get();
-        $brands = Brand::orderBy('name')->get();
-        $categories = Category::orderBy('name')->get();
-        $subCategories = SubCategory::orderBy('name')->get();
-        $supplierProducts = SupplierProduct::orderBy('item_name')->get(['id', 'sku', 'item_name', 'brand', 'category', 'sub_category', 'last_purchase_price']);
+        $racks = Rak::orderBy('rak_kode')->get(['rak_kode', 'location', 'gudang']);
+        $brands = Brand::orderBy('name')->get(['name']);
+        $categories = Category::orderBy('name')->get(['name']);
 
-        $partialInbounds = InBound::with(['supplierProduct', 'supplierPo'])
-            ->where('status', 'partial')
-            ->latest()
-            ->get();
-        $pendingInbounds = InBound::with(['supplierProduct', 'supplierPo'])
-            ->where('status', 'pending')
-            ->where('qty_received', '>', 0)
+        $partialQuery = InBound::where('status', 'partial');
+        $partialInboundsCount = (clone $partialQuery)->count();
+        $partialInbounds = $partialQuery
+            ->with(['supplierProduct:id,item_name,unit'])
+            ->latest('id')
+            ->take(4)
+            ->get(['id', 'supplier_product_id', 'qty_received', 'qty_allocated', 'status']);
+
+        $pendingQuery = InBound::where('status', 'pending')->where('qty_received', '>', 0);
+        $pendingInboundsCount = (clone $pendingQuery)->count();
+        $totalPendingBannerQty = (int) ((clone $pendingQuery)->sum('qty_received') ?? 0);
+        $pendingInbounds = $pendingQuery
+            ->with(['supplierProduct:id,item_name,unit'])
             ->latest('received_date')
             ->latest('id')
-            ->get();
-        $pendingInboundsCount = $pendingInbounds->count();
+            ->take(6)
+            ->get(['id', 'supplier_product_id', 'qty_received', 'received_date', 'status']);
 
         return view('gudang_product.index', compact(
             'products',
+            'otherRacksByProduct',
+            'latestInboundByProduct',
+            'partialInboundByProduct',
             'totalProduk',
             'totalQty',
             'totalJS',
@@ -130,12 +210,64 @@ class GudangProductController extends Controller
             'racks',
             'brands',
             'categories',
-            'subCategories',
-            'supplierProducts',
             'partialInbounds',
+            'partialInboundsCount',
             'pendingInbounds',
-            'pendingInboundsCount'
+            'pendingInboundsCount',
+            'totalPendingBannerQty',
+            'search',
+            'gudang',
+            'perPage'
         ));
+    }
+
+    /**
+     * Lightweight paginated JSON endpoint for Select2 AJAX inside Manual Stock modal.
+     */
+    public function productOptions(Request $request)
+    {
+        $term = trim((string) $request->input('q', ''));
+        $page = max(1, (int) $request->input('page', 1));
+        $perPage = 30;
+
+        $query = SupplierProduct::query()->orderBy('item_name');
+
+        if ($term !== '') {
+            $like = '%' . $term . '%';
+            $query->where(function ($q) use ($like) {
+                $q->where('item_name', 'like', $like)
+                    ->orWhere('sku', 'like', $like)
+                    ->orWhere('brand', 'like', $like);
+            });
+        }
+
+        $paginator = $query->paginate(
+            $perPage,
+            ['id', 'sku', 'item_name', 'brand', 'category', 'sub_category', 'last_purchase_price'],
+            'page',
+            $page
+        );
+
+        $results = $paginator->getCollection()->map(function ($sp) {
+            $skuText = $sp->sku ? " (SKU: {$sp->sku})" : '';
+            return [
+                'id' => $sp->id,
+                'text' => $sp->item_name . $skuText,
+                'item_name' => $sp->item_name,
+                'sku' => $sp->sku ?? '',
+                'brand' => $sp->brand ?? '',
+                'category' => $sp->category ?? '',
+                'sub_category' => $sp->sub_category ?? '',
+                'last_purchase_price' => (float) ($sp->last_purchase_price ?? 0),
+            ];
+        })->values();
+
+        return response()->json([
+            'results' => $results,
+            'pagination' => [
+                'more' => $paginator->hasMorePages(),
+            ],
+        ]);
     }
 
     /**

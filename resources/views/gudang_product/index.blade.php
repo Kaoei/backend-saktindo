@@ -6,49 +6,10 @@
 ])
 
 @push('styles')
-<link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/dataTables.bootstrap5.min.css">
 <style>
-    .dataTables_wrapper .dataTables_filter {
-        margin-bottom: 1.25rem;
-        text-align: right;
-    }
-    .dataTables_wrapper .dataTables_filter label {
-        font-weight: 500;
-        color: #495057;
-    }
-    .dataTables_wrapper .dataTables_filter input {
-        border: 1px solid #dbe2ea;
-        border-radius: 8px;
-        padding: 6px 14px;
-        margin-left: 8px;
-        font-size: 0.9rem;
-        outline: none;
-        transition: all 0.2s ease-in-out;
-        min-width: 250px;
-    }
-    .dataTables_wrapper .dataTables_filter input:focus {
-        border-color: #4680ff;
-        box-shadow: 0 0 0 0.2rem rgba(70, 128, 255, 0.15);
-    }
-    .dataTables_wrapper .dataTables_length {
-        margin-bottom: 1.25rem;
-        font-weight: 500;
-        color: #495057;
-    }
-    .dataTables_wrapper .dataTables_length select {
-        border: 1px solid #dbe2ea;
-        border-radius: 8px;
-        padding: 5px 10px;
-        margin: 0 6px;
-        outline: none;
-    }
-    .dataTables_wrapper .dataTables_info {
-        padding-top: 1rem;
+    .gudang-filter-bar .form-control,
+    .gudang-filter-bar .form-select {
         font-size: 0.875rem;
-        color: #6c757d;
-    }
-    .dataTables_wrapper .dataTables_paginate {
-        padding-top: 1rem;
     }
 </style>
 @endpush
@@ -224,8 +185,8 @@
                         @if(($pendingInboundsCount ?? 0) > 0)
                             <span class="badge bg-warning text-dark ms-1" title="{{ $pendingInboundsCount }} barang masuk belum dialokasikan ke rak">{{ $pendingInboundsCount }} Pending</span>
                         @endif
-                        @if(isset($partialInbounds) && $partialInbounds->count() > 0)
-                            <span class="badge bg-info text-white ms-1" title="{{ $partialInbounds->count() }} barang baru masuk sebagian">{{ $partialInbounds->count() }} Partial</span>
+                        @if(($partialInboundsCount ?? 0) > 0)
+                            <span class="badge bg-info text-white ms-1" title="{{ $partialInboundsCount }} barang baru masuk sebagian">{{ $partialInboundsCount }} Partial</span>
                         @endif
                     </a>
                 </div>
@@ -233,24 +194,21 @@
 
             <div class="card-body">
 
-                @if(isset($pendingInbounds) && $pendingInbounds->count() > 0)
-                    @php
-                        $totalPendingBannerQty = (int) $pendingInbounds->sum('qty_received');
-                    @endphp
+                @if(($pendingInboundsCount ?? 0) > 0)
                     <div class="alert alert-warning border border-warning d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3 shadow-sm" role="alert">
                         <div>
                             <div class="fw-bold text-dark">
                                 <i class="feather icon-clock me-1 text-warning"></i>
-                                Terdapat {{ $pendingInbounds->count() }} Barang Masuk Pending (Total +{{ number_format($totalPendingBannerQty) }} qty Belum Masuk Rak):
+                                Terdapat {{ $pendingInboundsCount }} Barang Masuk Pending (Total +{{ number_format($totalPendingBannerQty ?? 0) }} qty Belum Masuk Rak):
                             </div>
                             <div class="small text-muted mt-1 d-flex flex-wrap gap-1">
-                                @foreach($pendingInbounds->take(6) as $pnd)
+                                @foreach($pendingInbounds as $pnd)
                                     <a href="{{ route('gudang-product.create', ['inbound_id' => $pnd->id]) }}" class="badge bg-white text-dark border text-decoration-none" title="Klik untuk masukkan ke rak gudang">
                                         {{ $pnd->supplierProduct->item_name ?? '-' }} (<b>+{{ (int) $pnd->qty_received }}</b> {{ $pnd->supplierProduct->unit ?? 'pcs' }}) <i class="feather icon-arrow-right ms-1 text-primary"></i>
                                     </a>
                                 @endforeach
-                                @if($pendingInbounds->count() > 6)
-                                    <a href="{{ route('gudang-product.create') }}" class="badge bg-warning text-dark text-decoration-none">+{{ $pendingInbounds->count() - 6 }} lainnya</a>
+                                @if($pendingInboundsCount > $pendingInbounds->count())
+                                    <a href="{{ route('gudang-product.create') }}" class="badge bg-warning text-dark text-decoration-none">+{{ $pendingInboundsCount - $pendingInbounds->count() }} lainnya</a>
                                 @endif
                             </div>
                         </div>
@@ -260,22 +218,22 @@
                     </div>
                 @endif
 
-                @if(isset($partialInbounds) && $partialInbounds->count() > 0)
+                @if(($partialInboundsCount ?? 0) > 0)
                     <div class="alert alert-warning border border-warning d-flex align-items-center justify-content-between flex-wrap gap-2 mb-4 shadow-sm" role="alert">
                         <div>
                             <div class="fw-bold text-dark">
                                 <i class="feather icon-alert-circle me-1 text-warning"></i>
-                                Terdapat {{ $partialInbounds->count() }} Dokumen Barang Masuk yang Baru Masuk Setengah / Sebagian (Status: Partial):
+                                Terdapat {{ $partialInboundsCount }} Dokumen Barang Masuk yang Baru Masuk Setengah / Sebagian (Status: Partial):
                             </div>
                             <div class="small text-muted mt-1">
-                                @foreach($partialInbounds->take(4) as $pi)
+                                @foreach($partialInbounds as $pi)
                                     @php $sisa = max(0, (int)$pi->qty_received - (int)$pi->qty_allocated); @endphp
                                     <a href="{{ route('gudang-product.create', ['inbound_id' => $pi->id]) }}" class="badge bg-white text-dark border me-1 text-decoration-none" title="Klik untuk masukkan sisa ke rak">
                                         {{ $pi->supplierProduct->item_name ?? '-' }} (Sisa: <b>{{ $sisa }}</b> pcs) <i class="feather icon-arrow-right ms-1 text-primary"></i>
                                     </a>
                                 @endforeach
-                                @if($partialInbounds->count() > 4)
-                                    <span class="text-muted small">+{{ $partialInbounds->count() - 4 }} lainnya</span>
+                                @if($partialInboundsCount > $partialInbounds->count())
+                                    <span class="text-muted small">+{{ $partialInboundsCount - $partialInbounds->count() }} lainnya</span>
                                 @endif
                             </div>
                         </div>
@@ -291,6 +249,40 @@
                         <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
                     </div>
                 @endif
+
+                {{-- Filter & Search Server-Side --}}
+                <form method="GET" action="{{ route('gudang-product.index') }}" class="gudang-filter-bar row g-2 align-items-end mb-3 p-3 rounded bg-light border">
+                    <div class="col-md-5 col-lg-5">
+                        <label for="filter-search" class="form-label small fw-semibold mb-1">Cari Produk</label>
+                        <input type="text" id="filter-search" name="search" value="{{ $search ?? request('search') }}" class="form-control form-control-sm" placeholder="Ketik nama barang, SKU, brand, rak, No. PO, SJ...">
+                    </div>
+                    <div class="col-sm-4 col-md-3 col-lg-2">
+                        <label for="filter-gudang" class="form-label small fw-semibold mb-1">Gudang</label>
+                        <select id="filter-gudang" name="gudang" class="form-select form-select-sm no-select2" onchange="this.form.submit()">
+                            <option value="">Semua Gudang</option>
+                            <option value="JS" @selected(($gudang ?? '') === 'JS')>Gudang JS</option>
+                            <option value="SJB" @selected(($gudang ?? '') === 'SJB')>Gudang SJB</option>
+                            <option value="RK" @selected(($gudang ?? '') === 'RK')>Gudang RK</option>
+                            <option value="NEARBY" @selected(($gudang ?? '') === 'NEARBY')>Gudang NEARBY</option>
+                        </select>
+                    </div>
+                    <div class="col-sm-4 col-md-2 col-lg-2">
+                        <label for="filter-per-page" class="form-label small fw-semibold mb-1">Tampilkan</label>
+                        <select id="filter-per-page" name="per_page" class="form-select form-select-sm no-select2" onchange="this.form.submit()">
+                            @foreach([10, 25, 50, 100] as $opt)
+                                <option value="{{ $opt }}" @selected(($perPage ?? 25) === $opt)>{{ $opt }} / hal</option>
+                            @endforeach
+                        </select>
+                    </div>
+                    <div class="col-sm-4 col-md-2 col-lg-3 d-flex gap-2">
+                        <button type="submit" class="btn btn-sm btn-primary flex-grow-1 fw-semibold">
+                            <i class="feather icon-search me-1"></i> Cari
+                        </button>
+                        @if(($search ?? '') !== '' || ($gudang ?? '') !== '' || (($perPage ?? 25) !== 25))
+                            <a href="{{ route('gudang-product.index') }}" class="btn btn-sm btn-outline-secondary">Reset</a>
+                        @endif
+                    </div>
+                </form>
 
                 <div class="table-responsive">
                     <table id="gudang-product-table" class="table table-hover align-middle">
@@ -313,18 +305,22 @@
                         <tbody>
                             @forelse($products as $product)
                                 @php
-                                    $otherGudangProducts = $product->supplierProduct?->gudangProducts?->where('id', '!=', $product->id)->where('qty', '>', 0);
-                                    $otherCount = $otherGudangProducts ? $otherGudangProducts->count() : 0;
+                                    $spId = $product->supplier_product_id;
+                                    $siblingRacks = ($spId && isset($otherRacksByProduct[$spId])) ? $otherRacksByProduct[$spId] : collect();
+                                    $otherGudangProducts = $siblingRacks->where('id', '!=', $product->id);
+                                    $otherCount = $otherGudangProducts->count();
                                     $otherDetails = [];
-                                    $totalProductStock = $product->qty;
+                                    $totalProductStock = (int) $product->qty;
                                     if ($otherCount > 0) {
                                         foreach ($otherGudangProducts as $ogp) {
-                                            $totalProductStock += $ogp->qty;
+                                            $totalProductStock += (int) $ogp->qty;
                                             $otherDetails[] = ($ogp->rack->rak_kode ?? $ogp->rack_id ?? '-') . ' (' . $ogp->qty . ' pcs)';
                                         }
                                     }
                                     $otherDetailsText = count($otherDetails) > 0 ? implode(', ', $otherDetails) : '';
-                                    $latestInbound = $product->supplierProduct?->inbounds?->sortByDesc('received_date')?->first();
+                                    $latestInbound = $spId ? ($latestInboundByProduct[$spId] ?? null) : null;
+                                    $partialInboundItem = $spId ? ($partialInboundByProduct[$spId] ?? null) : null;
+                                    $remainingInboundQty = $partialInboundItem ? max(0, (int)$partialInboundItem->qty_received - (int)$partialInboundItem->qty_allocated) : 0;
                                 @endphp
                                 <tr>
                                     <td>{{ $product->id }}</td>
@@ -380,10 +376,6 @@
                                         <span class="badge bg-success">
                                             {{ ucfirst($product->status) }}
                                         </span>
-                                        @php
-                                            $partialInboundItem = $product->supplierProduct?->inbounds?->firstWhere('status', 'partial');
-                                            $remainingInboundQty = $partialInboundItem ? max(0, (int)$partialInboundItem->qty_received - (int)$partialInboundItem->qty_allocated) : 0;
-                                        @endphp
                                         @if($partialInboundItem && $remainingInboundQty > 0)
                                             <div class="mt-1">
                                                 <a href="{{ route('gudang-product.create', ['inbound_id' => $partialInboundItem->id]) }}" 
@@ -438,10 +430,29 @@
                                     </td>
                                 </tr>
                             @empty
+                                <tr>
+                                    <td colspan="11" class="text-center py-5 text-muted">
+                                        <div class="fw-semibold mb-1">Data produk gudang tidak ditemukan.</div>
+                                        @if(($search ?? '') !== '' || ($gudang ?? '') !== '')
+                                            <a href="{{ route('gudang-product.index') }}" class="btn btn-sm btn-outline-primary mt-2">Tampilkan Semua Produk</a>
+                                        @endif
+                                    </td>
+                                </tr>
                             @endforelse
                         </tbody>
                     </table>
                 </div>
+
+                @if(method_exists($products, 'links'))
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-2 border-top">
+                        <small class="text-muted">
+                            Menampilkan {{ $products->firstItem() ?? 0 }} - {{ $products->lastItem() ?? 0 }} dari {{ number_format($products->total(), 0, ',', '.') }} produk
+                        </small>
+                        <div>
+                            {{ $products->links() }}
+                        </div>
+                    </div>
+                @endif
 
             </div>
         </div>
@@ -540,19 +551,8 @@
                             <label class="form-label fw-bold text-primary mb-1">
                                 <i class="feather icon-search me-1"></i>Pilih Produk Yang Sudah Ada (Opsional)
                             </label>
-                            <select id="select-existing-product" class="form-select border-primary shadow-sm">
+                            <select id="select-existing-product" class="form-select border-primary shadow-sm no-select2">
                                 <option value="">-- Ketik Produk Baru Manual --</option>
-                                @foreach($supplierProducts ?? [] as $sp)
-                                    <option value="{{ $sp->id }}"
-                                        data-name="{{ $sp->item_name }}"
-                                        data-sku="{{ $sp->sku }}"
-                                        data-brand="{{ $sp->brand }}"
-                                        data-category="{{ $sp->category }}"
-                                        data-subcategory="{{ $sp->sub_category }}"
-                                        data-price="{{ $sp->last_purchase_price }}">
-                                        {{ $sp->item_name }} (SKU: {{ $sp->sku }})
-                                    </option>
-                                @endforeach
                             </select>
                             <input type="hidden" name="supplier_product_id" id="hidden_supplier_product_id">
                             <small class="text-muted">Pilih jika ingin menambahkan stok di rak baru untuk produk yang sudah terdaftar.</small>
@@ -707,13 +707,8 @@
                         </div>
                         <div class="col-md-7 mb-3">
                             <label class="form-label fw-semibold">Rak Tujuan <span class="text-danger">*</span></label>
-                            <select name="target_rack_id" id="split_target_rack" class="form-select" required>
+                            <select name="target_rack_id" id="split_target_rack" class="form-select no-select2" required>
                                 <option value="">-- Pilih Rak Tujuan --</option>
-                                @foreach($racks ?? [] as $rack)
-                                    <option value="{{ $rack->rak_kode }}" data-gudang="{{ strtoupper($rack->gudang ?? '') }}">
-                                        {{ $rack->rak_kode }} - {{ $rack->location }} [{{ strtoupper($rack->gudang ?? '-') }}]
-                                    </option>
-                                @endforeach
                             </select>
                             <small class="text-muted" id="split_rack_count_hint">Menampilkan rak sesuai Gudang Tujuan yang dipilih.</small>
                         </div>
@@ -735,39 +730,48 @@
 
 @push('scripts')
 
-<script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
-<script src="https://cdn.datatables.net/1.13.8/js/dataTables.bootstrap5.min.js"></script>
-
 <script>
 $(function () {
     const racksData = @json($racks ?? []);
+    const productOptionsUrl = @json(route('gudang-product.productOptions'));
 
-    $('#gudang-product-table').DataTable({
-        pageLength: 25,
-        lengthMenu: [[10, 25, 50, 100, -1], [10, 25, 50, 100, "Semua"]],
-        language: {
-            search: "Cari Produk:",
-            searchPlaceholder: "Ketik nama barang, SKU, brand, rak...",
-            lengthMenu: "Tampilkan _MENU_ data",
-            zeroRecords: "Data produk gudang tidak ditemukan.",
-            info: "Menampilkan _START_ - _END_ dari _TOTAL_ produk",
-            infoEmpty: "Menampilkan 0 - 0 dari 0 produk",
-            infoFiltered: "(disaring dari _MAX_ total produk)",
-            paginate: {
-                first: "Pertama",
-                last: "Terakhir",
-                next: "▶",
-                previous: "◀"
-            },
-            emptyTable: 'Belum ada produk gudang.'
-        },
-        columnDefs: [
-            {
-                orderable: false,
-                targets: [10]
+    // Initialize AJAX Select2 for existing product picker inside Manual Stock modal (prevents loading 2,800+ options into DOM)
+    function initExistingProductSelect2() {
+        const $el = $('#select-existing-product');
+        if (!$el.length || !$.fn.select2 || $el.hasClass('select2-hidden-accessible')) {
+            return;
+        }
+        $el.select2({
+            theme: 'bootstrap-5',
+            width: '100%',
+            dropdownParent: $('#manualInputModal'),
+            placeholder: '-- Cari Produk Existing (Nama / SKU / Brand) --',
+            allowClear: true,
+            ajax: {
+                url: productOptionsUrl,
+                dataType: 'json',
+                delay: 250,
+                data: function (params) {
+                    return {
+                        q: params.term || '',
+                        page: params.page || 1
+                    };
+                },
+                processResults: function (data) {
+                    return {
+                        results: data.results || [],
+                        pagination: {
+                            more: Boolean(data.pagination && data.pagination.more)
+                        }
+                    };
+                },
+                cache: true
             }
-        ]
-    });
+        });
+    }
+
+    initExistingProductSelect2();
+    $('#manualInputModal').on('shown.bs.modal', initExistingProductSelect2);
 
     // Inisialisasi tooltips
     if (typeof bootstrap !== 'undefined' && bootstrap.Tooltip) {
@@ -887,19 +891,16 @@ $(function () {
         }
     });
 
-    // Auto-fill when selecting existing product in manual input
-    $('#select-existing-product').on('change', function() {
-        const $opt = $(this).find('option:selected');
-        const id = $(this).val();
-
-        if (id) {
-            $('#hidden_supplier_product_id').val(id);
-            $('#manual_item_name').val($opt.data('name') || '');
-            $('#manual_sku').val($opt.data('sku') || '');
-            $('#manual_brand').val($opt.data('brand') || '');
-            $('#manual_category').val($opt.data('category') || '');
-            $('#manual_sub_category').val($opt.data('subcategory') || '');
-            $('#manual_price').val($opt.data('price') || 0);
+    // Auto-fill when selecting existing product in manual input (supports Select2 AJAX object)
+    function applySelectedProductMeta(item) {
+        if (item && item.id) {
+            $('#hidden_supplier_product_id').val(item.id);
+            $('#manual_item_name').val(item.item_name || '');
+            $('#manual_sku').val(item.sku || '');
+            $('#manual_brand').val(item.brand || '');
+            $('#manual_category').val(item.category || '');
+            $('#manual_sub_category').val(item.sub_category || '');
+            $('#manual_price').val(item.last_purchase_price || 0);
         } else {
             $('#hidden_supplier_product_id').val('');
             $('#manual_item_name').val('');
@@ -908,6 +909,16 @@ $(function () {
             $('#manual_category').val('');
             $('#manual_sub_category').val('');
             $('#manual_price').val('');
+        }
+    }
+
+    $('#select-existing-product').on('select2:select', function (e) {
+        applySelectedProductMeta(e.params && e.params.data ? e.params.data : null);
+    }).on('select2:clear', function () {
+        applySelectedProductMeta(null);
+    }).on('change', function () {
+        if (!$(this).val()) {
+            applySelectedProductMeta(null);
         }
     });
 
