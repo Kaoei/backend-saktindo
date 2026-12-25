@@ -52,13 +52,13 @@ class GudangProductPaginationTest extends TestCase
             ->assertSee('350', false)
             ->assertDontSee('value="SPR-PAG-001"', false); // Existing product picker is AJAX, not inline options
 
-        $this->assertSame(25, substr_count($page1->getContent(), 'btn-split-rack'));
+        $this->assertSame(25, substr_count($page1->getContent(), 'btn-split-rack"'));
 
         // Page 2 renders remaining 10 rows
         $page2 = $this->actingAs($admin)->get(route('gudang-product.index', ['page' => 2]));
         $page2->assertOk()
             ->assertSee('Menampilkan 26 - 35 dari 35 produk', false);
-        $this->assertSame(10, substr_count($page2->getContent(), 'btn-split-rack'));
+        $this->assertSame(10, substr_count($page2->getContent(), 'btn-split-rack"'));
 
         // Filter by gudang SJB returns 15 rows
         $sjb = $this->actingAs($admin)->get(route('gudang-product.index', ['gudang' => 'SJB']));
