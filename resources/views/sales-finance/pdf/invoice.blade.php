@@ -360,6 +360,15 @@
             border: 2px solid #000000;
         }
 
+        .items-table thead {
+            display: table-header-group;
+        }
+
+        .items-table tbody tr {
+            page-break-inside: avoid;
+            break-inside: avoid;
+        }
+
         .items-table th,
         .items-table td {
             font-size: 16px;
@@ -467,33 +476,42 @@
         }
 
         .page-container {
-            padding: {{ $isHtmlPrint ? '14mm 8mm 6mm 8mm' : '8mm 8mm 4mm 8mm' }};
+            padding: {{ $isHtmlPrint ? '12mm 10mm 8mm 10mm' : '8mm 8mm 4mm 8mm' }};
+        }
+
+        .invoice-totals-footer {
+            page-break-inside: avoid;
+            break-inside: avoid;
+            clear: both;
+            margin-top: 6px;
         }
 
         @if($isHtmlPrint && in_array($paperSize, ['continuous_half', 'b5_landscape'], true))
-        .page-container {
+        .page-container.single-page-layout {
             width: 100%;
             min-height: {{ $paperSize === 'b5_landscape' ? '170mm' : '526px' }};
-            padding: 14mm 8mm 6mm 8mm;
+            padding: 12mm 10mm 8mm 10mm;
             display: flex;
             flex-direction: column;
         }
-        .header-table, .ref-table, .subtotal-table, .bottom-section, .footer-table {
+        .page-container.single-page-layout .header-table,
+        .page-container.single-page-layout .ref-table,
+        .page-container.single-page-layout .invoice-totals-footer {
             flex-shrink: 0;
         }
-        .items-flex-wrapper {
+        .page-container.single-page-layout .items-flex-wrapper {
             flex: 1 1 auto;
             display: flex;
             flex-direction: column;
             min-height: 0;
         }
-        .items-flex-wrapper .items-table {
+        .page-container.single-page-layout .items-flex-wrapper .items-table {
             height: 100%;
         }
-        .items-flex-wrapper .items-table tr.spacer-row {
+        .page-container.single-page-layout .items-flex-wrapper .items-table tr.spacer-row {
             height: 100%;
         }
-        .items-flex-wrapper .items-table tr.spacer-row td {
+        .page-container.single-page-layout .items-flex-wrapper .items-table tr.spacer-row td {
             height: auto !important;
         }
         @endif
@@ -514,6 +532,39 @@
                 -webkit-font-smoothing: none !important;
                 -webkit-print-color-adjust: exact !important;
                 print-color-adjust: exact !important;
+            }
+            /* Standard block flow during print prevents Chromium flexbox fragmentation overlapping totals on top of item rows */
+            .page-container,
+            .page-container.single-page-layout {
+                display: block !important;
+                width: 100% !important;
+                min-height: 0 !important;
+                height: auto !important;
+                padding: 10mm 10mm 8mm 10mm !important;
+            }
+            .page-container.single-page-layout .items-flex-wrapper,
+            .items-flex-wrapper {
+                display: block !important;
+                flex: none !important;
+                height: auto !important;
+                min-height: 0 !important;
+            }
+            .page-container.single-page-layout .items-flex-wrapper .items-table,
+            .items-flex-wrapper .items-table {
+                height: auto !important;
+            }
+            .items-table thead {
+                display: table-header-group !important;
+            }
+            .items-table tbody tr {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+            }
+            .invoice-totals-footer {
+                page-break-inside: avoid !important;
+                break-inside: avoid !important;
+                clear: both !important;
+                margin-top: 6px !important;
             }
             .page-container,
             .page-container td,
@@ -570,7 +621,84 @@
         </div>
     @endif
 
-    <div class="page-container">
+    @php
+        // Konsolidasi item lebih awal agar dapat menentukan layout single-page vs multi-page sebelum merender container
+        $rawDisplayItems = $customItemsList ?? $items;
+        $consolidatedItems = collect();
+        foreach ($rawDisplayItems as $item) {
+            $pName = is_array($item) ? ($item['name'] ?? $item['item_name'] ?? $item['product_name'] ?? '') : ($item->product_name ?? '');
+            $pCode = is_array($item) ? ($item['code'] ?? $item['product_code'] ?? '') : ($item->product_code ?? '');
+            $pQty = (float) (is_array($item) ? ($item['qty'] ?? $item['quantity'] ?? 0) : ($item->quantity ?? 0));
+            $pUnit = is_array($item) ? ($item['unit'] ?? 'PCS') : ($item->unit ?? 'PCS');
+            $rawPrice = is_array($item) ? ($item['price'] ?? $item['unit_price'] ?? 0) : ($item->unit_price ?? 0);
+            $pPrice = function_exists('parseFlexibleMoney') ? parseFlexibleMoney($rawPrice) : (float) $rawPrice;
+
+            $d1 = (float) (is_array($item) ? ($item['discount_1'] ?? $item['discount1'] ?? 0) : ($item->discount_1 ?? $item->discount ?? 0));
+            $d2 = (float) (is_array($item) ? ($item['discount_2'] ?? $item['discount2'] ?? 0) : ($item->discount_2 ?? 0));
+
+            $pTotal = is_array($item) && isset($item['subtotal']) && $item['subtotal'] !== ''
+                ? (function_exists('parseFlexibleMoney') ? parseFlexibleMoney($item['subtotal']) : (float) $item['subtotal'])
+                : (is_array($item) && isset($item['line_total']) && $item['line_total'] !== ''
+                    ? (function_exists('parseFlexibleMoney') ? parseFlexibleMoney($item['line_total']) : (float) $item['line_total'])
+                    : ($pPrice * (1 - $d1/100) * (1 - $d2/100) * $pQty));
+            if ($pTotal <= 0 && !is_array($item)) {
+                $pTotal = (float) ($item->line_total ?? ($pPrice * $pQty));
+            }
+
+            $key = trim(strtolower($pName)) . '|' . round($pPrice, 2) . '|' . round($d1, 2) . '|' . round($d2, 2) . '|' . strtoupper(trim($pUnit));
+            if ($consolidatedItems->has($key)) {
+                $existing = $consolidatedItems->get($key);
+                $existing['qty'] += $pQty;
+                $existing['total'] += $pTotal;
+                $consolidatedItems->put($key, $existing);
+            } else {
+                $discs = [];
+                if ($d1 > 0) $discs[] = rtrim(rtrim(number_format($d1, 2), '0'), '.');
+                if ($d2 > 0) $discs[] = rtrim(rtrim(number_format($d2, 2), '0'), '.');
+                $discDisplay = !empty($discs) ? implode('+ ', $discs) : '0+ 0';
+
+                $consolidatedItems->put($key, [
+                    'name' => $pName,
+                    'code' => $pCode,
+                    'unit' => $pUnit,
+                    'qty' => $pQty,
+                    'price' => $pPrice,
+                    'd1' => $d1,
+                    'd2' => $d2,
+                    'disc_display' => $discDisplay,
+                    'total' => $pTotal,
+                ]);
+            }
+        }
+        $displayItems = $consolidatedItems->values();
+        $rowCount = count($displayItems);
+
+        $estimatedLines = 0;
+        foreach ($displayItems as $it) {
+            $nameLen = strlen($it['name'] ?? '');
+            $lines = max(1, (int) ceil($nameLen / 34));
+            $estimatedLines += $lines;
+        }
+        $maxSinglePageLines = match ($paperSize) {
+            'continuous_half' => 6,
+            'b5_landscape'    => 9,
+            'a4_landscape'    => 11,
+            default           => 16,
+        };
+        $isMultiPage = $estimatedLines > $maxSinglePageLines;
+
+        $targetHeightPx = match ($paperSize) {
+            'continuous_half' => $isHtmlPrint ? 130 : 70,
+            'b5_landscape'    => $isHtmlPrint ? 190 : 140,
+            'a4_landscape'    => 220,
+            default           => 340,
+        };
+        $usedHeightPx = $estimatedLines * 24;
+        $spacerHeightPx = $isMultiPage ? 0 : max(0, $targetHeightPx - $usedHeightPx);
+        $showSpacerRow = !$isMultiPage && $spacerHeightPx >= 8;
+    @endphp
+
+    <div class="page-container {{ ($isHtmlPrint && !$isMultiPage && in_array($paperSize, ['continuous_half', 'b5_landscape'], true)) ? 'single-page-layout' : '' }}">
         {{-- HEADER --}}
         <table class="header-table">
             <tr>
@@ -633,74 +761,6 @@
         </table>
 
         {{-- TABEL BARANG --}}
-        @php
-            $rawDisplayItems = $customItemsList ?? $items;
-            $consolidatedItems = collect();
-            foreach ($rawDisplayItems as $item) {
-                $pName = is_array($item) ? ($item['name'] ?? $item['item_name'] ?? $item['product_name'] ?? '') : ($item->product_name ?? '');
-                $pCode = is_array($item) ? ($item['code'] ?? $item['product_code'] ?? '') : ($item->product_code ?? '');
-                $pQty = (float) (is_array($item) ? ($item['qty'] ?? $item['quantity'] ?? 0) : ($item->quantity ?? 0));
-                $pUnit = is_array($item) ? ($item['unit'] ?? 'PCS') : ($item->unit ?? 'PCS');
-                $rawPrice = is_array($item) ? ($item['price'] ?? $item['unit_price'] ?? 0) : ($item->unit_price ?? 0);
-                $pPrice = function_exists('parseFlexibleMoney') ? parseFlexibleMoney($rawPrice) : (float) $rawPrice;
-
-                $d1 = (float) (is_array($item) ? ($item['discount_1'] ?? $item['discount1'] ?? 0) : ($item->discount_1 ?? $item->discount ?? 0));
-                $d2 = (float) (is_array($item) ? ($item['discount_2'] ?? $item['discount2'] ?? 0) : ($item->discount_2 ?? 0));
-
-                $pTotal = is_array($item) && isset($item['subtotal']) && $item['subtotal'] !== ''
-                    ? (function_exists('parseFlexibleMoney') ? parseFlexibleMoney($item['subtotal']) : (float) $item['subtotal'])
-                    : (is_array($item) && isset($item['line_total']) && $item['line_total'] !== ''
-                        ? (function_exists('parseFlexibleMoney') ? parseFlexibleMoney($item['line_total']) : (float) $item['line_total'])
-                        : ($pPrice * (1 - $d1/100) * (1 - $d2/100) * $pQty));
-                if ($pTotal <= 0 && !is_array($item)) {
-                    $pTotal = (float) ($item->line_total ?? ($pPrice * $pQty));
-                }
-
-                // Konsolidasi barang yang identik (nama produk, harga satuan, diskon, dan satuan sama)
-                $key = trim(strtolower($pName)) . '|' . round($pPrice, 2) . '|' . round($d1, 2) . '|' . round($d2, 2) . '|' . strtoupper(trim($pUnit));
-                if ($consolidatedItems->has($key)) {
-                    $existing = $consolidatedItems->get($key);
-                    $existing['qty'] += $pQty;
-                    $existing['total'] += $pTotal;
-                    $consolidatedItems->put($key, $existing);
-                } else {
-                    $discs = [];
-                    if ($d1 > 0) $discs[] = rtrim(rtrim(number_format($d1, 2), '0'), '.');
-                    if ($d2 > 0) $discs[] = rtrim(rtrim(number_format($d2, 2), '0'), '.');
-                    $discDisplay = !empty($discs) ? implode('+ ', $discs) : '0+ 0';
-
-                    $consolidatedItems->put($key, [
-                        'name' => $pName,
-                        'code' => $pCode,
-                        'unit' => $pUnit,
-                        'qty' => $pQty,
-                        'price' => $pPrice,
-                        'd1' => $d1,
-                        'd2' => $d2,
-                        'disc_display' => $discDisplay,
-                        'total' => $pTotal,
-                    ]);
-                }
-            }
-            $displayItems = $consolidatedItems->values();
-            $rowCount = count($displayItems);
-            
-            // Hitung tinggi spacer yang pas agar tidak meluber ke halaman 2 (terutama B5 Landscape / Continuous Half PDF)
-            $targetHeightPx = match ($paperSize) {
-                'continuous_half' => $isHtmlPrint ? 130 : 70,
-                'b5_landscape'    => $isHtmlPrint ? 190 : 140,
-                'a4_landscape'    => 220,
-                default           => 340,
-            };
-            $estimatedLines = 0;
-            foreach ($displayItems as $it) {
-                $nameLen = strlen($it['name'] ?? '');
-                $lines = max(1, (int)ceil($nameLen / 34));
-                $estimatedLines += $lines;
-            }
-            $usedHeightPx = $estimatedLines * 24;
-            $spacerHeightPx = max(8, $targetHeightPx - $usedHeightPx);
-        @endphp
         <div class="items-flex-wrapper">
         <table class="items-table">
             <thead>
@@ -715,7 +775,7 @@
             </thead>
             <tbody>
                 @foreach ($displayItems as $index => $item)
-                    <tr>
+                    <tr class="{{ (!$showSpacerRow && $index === $rowCount - 1) ? 'last-row' : '' }}">
                         <td class="center">{{ $index + 1 }}</td>
                         <td>{{ $item['name'] }}</td>
                         <td class="center">{{ number_format($item['qty'], 2, ',', '.') }} {{ strtoupper($item['unit']) }}</td>
@@ -725,19 +785,22 @@
                     </tr>
                 @endforeach
 
-                {{-- Spacer Row Full Sampai Bawah: garis vertikal tembus tanpa garis horizontal antar baris --}}
-                <tr class="spacer-row last-row">
-                    <td style="height: {{ $spacerHeightPx }}px;">&nbsp;</td>
-                    <td></td>
-                    <td></td>
-                    <td></td>
-                    <td></td>
-                    <td></td>
-                </tr>
+                @if($showSpacerRow)
+                    {{-- Spacer Row hanya untuk faktur 1 halaman agar garis vertikal rapi sampai bawah tanpa merusak paginasi multi-halaman --}}
+                    <tr class="spacer-row last-row">
+                        <td style="height: {{ $spacerHeightPx }}px;">&nbsp;</td>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                        <td></td>
+                    </tr>
+                @endif
             </tbody>
         </table>
         </div>
 
+        <div class="invoice-totals-footer">
         {{-- SUBTOTAL / TERBILANG --}}
         <table class="subtotal-table">
             <tr>
@@ -813,10 +876,13 @@
                     User : {{ $userName }}, Tgl Cetak : {{ now()->format('d/m/Y H:i:s') }} ,Komp : {{ $computerName }}
                 </td>
                 <td style="width: 25%; text-align: right;">
-                    Page 1 of 1
+                    @if(!$isHtmlPrint || !$isMultiPage)
+                        Page 1 of 1
+                    @endif
                 </td>
             </tr>
         </table>
+        </div>
     </div>
 
     @if($isHtmlPrint)

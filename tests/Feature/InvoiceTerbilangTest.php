@@ -154,5 +154,55 @@ class InvoiceTerbilangTest extends TestCase
         $response->assertSee('446.219,83');
         $response->assertSee('Empat Ratus Empat Puluh Enam Ribu Dua Ratus Sembilan Belas Koma Delapan Puluh Tiga Rupiah');
     }
+
+    public function test_multi_page_invoice_print_disables_flex_and_spacer_row_to_prevent_footer_overlap(): void
+    {
+        $items = [];
+        for ($i = 1; $i <= 23; $i++) {
+            $items[] = [
+                'name' => "BARANG MULTI PAGE #{$i}",
+                'qty' => 1,
+                'unit' => 'PCS',
+                'price' => 10000,
+                'discount_1' => 0,
+                'discount_2' => 0,
+                'subtotal' => 10000,
+            ];
+        }
+
+        // 23-item multi-page HTML print must NOT use single-page-layout flex container or blank spacer row
+        $multiRes = $this->actingAs($this->user)
+            ->post(route('sales-finance.invoices.pdf', $this->invoice), [
+                'action' => 'print_html',
+                'paper_size' => 'b5_landscape',
+                'items' => $items,
+                'subtotal' => 230000,
+                'grand_total' => 230000,
+            ]);
+
+        $multiRes->assertOk()
+            ->assertSee('class="page-container "', false)
+            ->assertDontSee('class="page-container single-page-layout"', false)
+            ->assertDontSee('<tr class="spacer-row last-row">', false)
+            ->assertSee('class="invoice-totals-footer"', false)
+            ->assertSee('display: block !important;', false)
+            ->assertSee('break-inside: avoid !important;', false)
+            ->assertSee('<tr class="last-row">', false);
+
+        // Short 1-item invoice keeps single-page-layout and spacer-row
+        $singleRes = $this->actingAs($this->user)
+            ->post(route('sales-finance.invoices.pdf', $this->invoice), [
+                'action' => 'print_html',
+                'paper_size' => 'b5_landscape',
+                'items' => [$items[0]],
+                'subtotal' => 10000,
+                'grand_total' => 10000,
+            ]);
+
+        $singleRes->assertOk()
+            ->assertSee('class="page-container single-page-layout"', false)
+            ->assertSee('<tr class="spacer-row last-row">', false)
+            ->assertSee('Page 1 of 1', false);
+    }
 }
 
