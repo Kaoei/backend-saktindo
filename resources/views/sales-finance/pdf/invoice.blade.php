@@ -337,13 +337,16 @@
             width: 100%;
             margin-top: 4px;
             border-collapse: collapse;
-            font-size: 16px;
+            font-size: 14.5px;
             font-weight: 400;
         }
 
         .ref-table td {
-            padding: 2px 10px 2px 0;
+            padding: 2px 12px 2px 0;
             vertical-align: top;
+        }
+        .ref-table td.nowrap {
+            white-space: nowrap;
         }
         .ref-table td:last-child {
             padding-right: 0;
@@ -747,15 +750,15 @@
         {{-- NO FAKTUR / NO REFF / KETERANGAN --}}
         <table class="ref-table">
             <tr>
-                <td style="width: 37%;">
+                <td class="nowrap" style="width: 38%;">
                     <span class="label-bold">No. Faktur :</span>
                     {{ $invoiceNumber }}
                 </td>
-                <td style="width: 35%;">
+                <td class="nowrap" style="width: 36%;">
                     <span class="label-bold">No Reff :</span>
                     {{ $poNumber }}
                 </td>
-                <td style="width: 28%;">
+                <td style="width: 26%;">
                     <span class="label-bold">Keterangan :</span>
                     {{ $notesText }}
                 </td>
