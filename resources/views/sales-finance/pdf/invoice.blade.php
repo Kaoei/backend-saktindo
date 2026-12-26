@@ -342,7 +342,11 @@
         }
 
         .ref-table td {
-            padding: 2px 0;
+            padding: 2px 10px 2px 0;
+            vertical-align: top;
+        }
+        .ref-table td:last-child {
+            padding-right: 0;
         }
 
         .label-bold {
@@ -406,6 +410,10 @@
             text-align: right;
         }
 
+        .items-table td.nowrap {
+            white-space: nowrap;
+        }
+
         .items-table tr.last-row td {
             border-bottom: 2px solid #000000;
         }
@@ -461,11 +469,14 @@
         .total-line {
             display: flex;
             justify-content: space-between;
+            align-items: baseline;
+            gap: 8px;
             font-weight: 400;
-            font-size: 16px;
+            font-size: 15.5px;
             border-bottom: 2px solid #000000;
             padding-bottom: 2px;
             margin-top: 22px;
+            white-space: nowrap;
             font-variant-numeric: tabular-nums;
         }
 
@@ -736,15 +747,15 @@
         {{-- NO FAKTUR / NO REFF / KETERANGAN --}}
         <table class="ref-table">
             <tr>
-                <td style="width: 38%;">
+                <td style="width: 37%;">
                     <span class="label-bold">No. Faktur :</span>
                     {{ $invoiceNumber }}
                 </td>
-                <td style="width: 32%;">
+                <td style="width: 35%;">
                     <span class="label-bold">No Reff :</span>
                     {{ $poNumber }}
                 </td>
-                <td style="width: 30%;">
+                <td style="width: 28%;">
                     <span class="label-bold">Keterangan :</span>
                     {{ $notesText }}
                 </td>
@@ -766,11 +777,11 @@
             <thead>
                 <tr>
                     <th style="width: 5%;">No</th>
-                    <th style="width: 38%;">Nama Barang</th>
-                    <th style="width: 13%;">Qty</th>
-                    <th style="width: 15%;">Harga</th>
-                    <th style="width: 10%;">Disc</th>
-                    <th style="width: 19%;">Jumlah</th>
+                    <th style="width: 35%;">Nama Barang</th>
+                    <th style="width: 14%;">Qty</th>
+                    <th style="width: 18%;">Harga</th>
+                    <th style="width: 8%;">Disc</th>
+                    <th style="width: 20%;">Jumlah</th>
                 </tr>
             </thead>
             <tbody>
@@ -778,10 +789,10 @@
                     <tr class="{{ (!$showSpacerRow && $index === $rowCount - 1) ? 'last-row' : '' }}">
                         <td class="center">{{ $index + 1 }}</td>
                         <td>{{ $item['name'] }}</td>
-                        <td class="center">{{ number_format($item['qty'], 2, ',', '.') }} {{ strtoupper($item['unit']) }}</td>
-                        <td class="right">{{ number_format($item['price'], 2, ',', '.') }}</td>
-                        <td class="center">{{ $item['disc_display'] }}</td>
-                        <td class="right">{{ number_format($item['total'], 2, ',', '.') }}</td>
+                        <td class="center nowrap">{{ number_format($item['qty'], 2, ',', '.') }} {{ strtoupper($item['unit']) }}</td>
+                        <td class="right nowrap">{{ number_format($item['price'], 2, ',', '.') }}</td>
+                        <td class="center nowrap">{{ $item['disc_display'] }}</td>
+                        <td class="right nowrap">{{ number_format($item['total'], 2, ',', '.') }}</td>
                     </tr>
                 @endforeach
 
@@ -820,7 +831,7 @@
         <table class="bottom-section">
             <tr>
                 {{-- KIRI: Jatuh Tempo & Perhatian --}}
-                <td style="width: 48%; vertical-align: top;">
+                <td style="width: 45%; vertical-align: top;">
                     <div style="font-size: 13.5px; margin-bottom: 5px;">
                         <span class="label-bold">Jatuh Tempo pada Tanggal :</span>
                         {{ $dueDateObj ? $dueDateObj->translatedFormat('l, j F, Y') : ($invoiceDateObj ? $invoiceDateObj->translatedFormat('l, j F, Y') : '-') }}
@@ -840,7 +851,7 @@
                 </td>
 
                 {{-- TENGAH: Tanda Tangan (Sesuai Arahan User) --}}
-                <td style="width: 24%; text-align: center; vertical-align: top;">
+                <td style="width: 23%; text-align: center; vertical-align: top;">
                     <div class="signature-block">
                         <div style="font-size: 15px;">Hormat Kami</div>
                         <div class="signature-space"></div>
@@ -850,7 +861,7 @@
                 </td>
 
                 {{-- KANAN: PPN (jika ada) & Total Rp --}}
-                <td style="width: 28%; vertical-align: top;">
+                <td style="width: 32%; vertical-align: top;">
                     <div class="total-box">
                         @if($taxAmount > 0 || $isSjbPajak)
                             <table style="width: 100%; border-collapse: collapse; margin-top: 6px; margin-bottom: 4px; font-size: 16px; font-variant-numeric: tabular-nums;">
